@@ -93,7 +93,7 @@ def test_the_mesh_and_solver_host_fields_accept_the_wsl_form() -> None:
 
 @pytest.mark.skipif(os.name != "nt", reason="a /mnt path only exists for a Windows host")
 def test_a_windows_path_becomes_a_mnt_path() -> None:
-    assert _to_wsl_path(Path(r"D:\WSL\OF14_windows\agent")) == "/mnt/d/WSL/OF14_windows/agent"
+    assert _to_wsl_path(Path(r"D:\work\agent")) == "/mnt/d/work/agent"
     # A path with a space is not split, because `env` receives it as one argv.
     assert _to_wsl_path(Path(r"C:\Data\a b\stokes")) == "/mnt/c/Data/a b/stokes"
     with pytest.raises(RunnerUnavailable):

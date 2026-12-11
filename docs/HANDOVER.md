@@ -1,7 +1,7 @@
 # Stokes Handover
 
 **Updated:** 24 November 2026 (Sydney)
-**Working copy:** `D:\WSL\OF14_windows\stokes-windows` (branch `windows`)
+**Working copy:** a local clone (branch `windows`)
 
 Read `CLAUDE.md` first, then `docs/00-open-questions.md` and the ADR for the area you change.
 
@@ -50,7 +50,7 @@ Linux/WSL, and to keep both branches level.
   (the 2026-11-22 source snapshot with the CI fixes of 2026-11-23), each code branch with its release
   (`windows-2026-11-22`, `linux-2026-11-22`). Older snapshot branches and the 2026-11-09 releases were
   removed.
-- **Packaging:** the local FoamWin installer and zip under `D:\WSL\OF14_windows\pkg\windows` are the
+- **Packaging:** the local FoamWin installer and zip are the
   20 Oct build with the 31 Oct cfMesh programs copied in by hand; not rebuilt.
 - **FoamWin:** GitHub `main` is `ff964c48`: the fix branch is merged, plus coupledSimpleFoam (serial
   and PETSc), native speed fixes and Gmsh in the portable ZIP, all under Unreleased in its

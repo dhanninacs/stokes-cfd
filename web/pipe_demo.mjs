@@ -6,7 +6,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 const URL = process.argv[2];
-const OUT = process.argv[3] || '/home/chandra/r101/shots';
+const OUT = process.argv[3] || '.local/r101/shots';
 mkdirSync(OUT, { recursive: true });
 
 const body = (page) => page.innerText('body');
