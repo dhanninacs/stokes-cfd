@@ -6,7 +6,7 @@
  *
  * The house text rule: a few words on the control, the sentence in the tooltip.
  */
-import { useEffect } from "react";
+import { useEffect, type ReactNode } from "react";
 import { Button } from "../components/ui";
 import { Tooltip } from "../components/Tooltip";
 import { fieldLabel, fieldUnits } from "../panels/fieldsModel";
@@ -21,12 +21,12 @@ const WIDTH = 280;
 const HEIGHT = 132;
 
 /** The Line button: lit while a pick waits for a click. */
-export function LineButton() {
+export function LineButton({ className, children = "Line" }: { className?: string; children?: ReactNode } = {}) {
   const picking = useStore((s) => isLinePicking(s.line.phase));
   return (
     <Tooltip label="Click two points on the model to plot the field along the line between them" side="top">
-      <Button active={picking} aria-pressed={picking} onClick={pressLineButton} data-ws="guided-line">
-        Line
+      <Button className={className} active={picking} aria-pressed={picking} onClick={pressLineButton} data-ws="guided-line">
+        {children}
       </Button>
     </Tooltip>
   );

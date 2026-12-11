@@ -2,9 +2,10 @@
  * The Run card's time (ADR-0022 addendum 2026-11-24): steady or transient, and a transient run's end time and
  * time step.
  *
- * Shown when it matters: a boundary value varies in time (the set-up check's `setup.profile_steady` says the
- * steady run would use its time-mean), or the run is transient already. **The switch follows the finding's
- * fix**: Transient is offered only when the fix is `solve.configure {transient: true}`. A conjugate case is
+ * The Steady/Transient switch is always on the card (a transient flow such as a vortex street needs it with no
+ * time profile at all); the times show once the run is transient, and the warning when a boundary value varies
+ * in time (the set-up check's `setup.profile_steady` says the steady run would use its time-mean). **Where the
+ * finding's fix says the run must stay steady** (a conjugate case), Transient is not offered. A conjugate case is
  * written steady only for now, so there the finding has no such fix, the card says the run uses the mean and
  * offers no Transient (a transient conjugate run is refused at compile). The switch and the two times go
  * through `solve.configure`, as the card's other fields do; a time takes a number in seconds or quantity text
@@ -145,14 +146,13 @@ export default function RunTime({ settings, setup, active, action }: { settings:
   const transient = settings?.params.transient === true;
   const { steady, short } = timeFindings(setup);
   const suggestion = useWriteSuggestion(settings, transient);
-  if (!transient && steady === null) return null;
   const end = seconds(settings?.params.end_time);
   const step = seconds(settings?.params.delta_t);
   const every = seconds(settings?.params.write_time);
   const note = suggestion === null ? null : saveEveryNote(suggestion);
   // The switch is offered where the check's fix says the run can go that way (not to transient on a conjugate case).
   const towards = fixSwitchesTo(steady);
-  const offerSwitch = transient || towards === true;
+  const offerSwitch = transient || towards !== false;
   const set = (values: Record<string, unknown>) =>
     void action.run(async () => {
       if (settings === null) await configureSolve({});

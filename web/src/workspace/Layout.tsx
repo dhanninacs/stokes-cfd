@@ -455,6 +455,14 @@ function SplitBody({ state }: { state: SideState }) {
    */
   const [openOverlay, setOpenOverlay] = useState<string | null>(null);
   const overlay = useDetailsOverlay(state.side);
+  // **A tab asked for from elsewhere comes forward here too** (a Guided card's "settings in the full tree" link
+  // asks for Details): the overlay follows the dock's requested tab when it changes, as the tabs body does.
+  const requested = useWorkspace((s) => s.activeTab[state.side]);
+  useEffect(() => {
+    if (requested !== undefined && state.panels.some((p) => p.def.id === requested)) setOpenOverlay(requested);
+    // `state.panels` changes on every layout edit; only a new request moves the overlay.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [requested]);
   const picked = state.panels.find((p) => p.def.id === openOverlay) ?? state.panels[0];
   return (
     /*

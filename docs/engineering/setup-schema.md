@@ -455,6 +455,12 @@ tables live in `stokes/physics/conditions/templates.py`: `external` maps `inlet`
   made, or set to those faces.
 - `velocity` (quantity text such as `"2 [m/s]"`, or an SI number) is written to the velocity inlet's
   `velocity`; the result warns when it reached no boundary.
+- A picked inlet or outlet that faces back into its own body is a warning, not a refusal: a line from
+  the middle of the picked faces along their outward normal meets the body again, so they are a
+  hole's or a recess's wall rather than an opening on the outside. On a body cut by a boolean (a wind
+  tunnel less its buildings) the face numbers do not follow the outer shape, and an outlet on a
+  building's front draws the flow into the building (2026-12-09). An opening at the bottom of a
+  recess is legitimate, hence a warning.
 - Every face of the target that is in no boundary-kind tag afterwards goes to a `walls` tag (made or
   extended) → `wall` no-slip; `walls_faces` says how many faces the command gave it.
 - For `internal`, the target's faces leave the extraction's `caps` tag: the ones the inlet and the

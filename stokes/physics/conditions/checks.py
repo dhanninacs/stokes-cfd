@@ -112,6 +112,7 @@ each may be zero, all three may not."""
 PHYSICS_TEXT: dict[str, str] = {
     "energy": "the energy equation",
     "turbulence": "the turbulence models",
+    "species": "species transport",
 }
 """What each physics model reads as, in the sentence of ``setup.needs_physics``."""
 
@@ -547,11 +548,23 @@ def _partner(report: _Report, project: Project, node: Node, spec: ConditionSpec)
 
 
 def _energy_solved(project: Any) -> bool:
-    """Whether `/solver/settings` solves the energy equation (ADR-0027 decision 2)."""
+    """Whether `/solver/settings` solves the energy equation (ADR-0027 decision 2); the species
+    engine always does (ADR-0052)."""
     from stokes.engines.model import SETTINGS_PATH
 
     settings = project.find(SETTINGS_PATH)
-    return settings is not None and bool(settings.params.get("energy"))
+    if settings is None:
+        return False
+    return bool(settings.params.get("energy")) or _species_solved(project)
+
+
+def _species_solved(project: Any) -> bool:
+    """Whether `/solver/settings` runs the species engine (ADR-0052)."""
+    from stokes.compile.of14.species import ENGINE
+    from stokes.engines.model import SETTINGS_PATH
+
+    settings = project.find(SETTINGS_PATH)
+    return settings is not None and settings.params.get("engine") == ENGINE
 
 
 def _turbulence_solved(project: Any) -> bool:
@@ -595,7 +608,13 @@ def _temperatures_chosen(project: Any) -> bool:
 def _physics(report: _Report, node: Node, spec: ConditionSpec) -> None:
     """``setup.needs_physics`` (decision 2.7): a parameter in use that needs energy or
     turbulence, information until ``/physics/models`` exists. One finding per boundary."""
-    used = {use.name for use in spec.uses(node.params)}
+    # **An empty composition is not in use** (ADR-0052): every inlet carries the parameter, but only
+    # one that names a mixture asks for species transport.
+    used = {
+        use.name
+        for use in spec.uses(node.params)
+        if not (isinstance(node.params.get(use.name), str) and not node.params[use.name].strip())
+    }
     # **The energy row is dropped once the solver solves energy** (ADR-0027): the finding says
     # "choose it in Physics", which is no longer the open question when the solver setting is on.
     energy = _energy_solved(report.project)
@@ -604,7 +623,11 @@ def _physics(report: _Report, node: Node, spec: ConditionSpec) -> None:
     # k-omega SST still told every inlet to "choose the turbulence models in Physics", which read
     # as turbulence not being connected at all.
     turbulence = _turbulence_solved(report.project)
-    solved = {"energy": energy, "turbulence": turbulence}
+    solved = {
+        "energy": energy,
+        "turbulence": turbulence,
+        "species": _species_solved(report.project),
+    }
     wanted = [
         PHYSICS_TEXT.get(physics, physics)
         for physics, names in spec.needs.items()

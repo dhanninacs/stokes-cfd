@@ -33,7 +33,7 @@ def a_host(tmp_path: Path) -> SshHost:
     return SshHost(
         name="isolated",
         host="127.0.0.1",
-        user="chandra",
+        user="tester",
         port=22,
         key=str(tmp_path / "id_test"),
         python="python3",
@@ -128,7 +128,7 @@ def test_a_configs_proxycommand_cannot_run(tmp_path: Path) -> None:
         "-p",
         "22",
         "-l",
-        "chandra",
+        "tester",
         "--",
         "127.0.0.1",
         "true",
@@ -136,7 +136,7 @@ def test_a_configs_proxycommand_cannot_run(tmp_path: Path) -> None:
     host = SshHost(
         name="isolated",
         host="127.0.0.1",
-        user="chandra",
+        user="tester",
         port=22,
         key=str(key),
         python="python3",

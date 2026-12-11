@@ -794,7 +794,8 @@ This is `workspace.get`'s `document` with no user or project file, and what
     "compute": {
       "host": "",
       "install": "",
-      "auto": true
+      "auto": true,
+      "confirm_gpu_python": ""
     },
     "mesh": {
       "stepper": "shown"

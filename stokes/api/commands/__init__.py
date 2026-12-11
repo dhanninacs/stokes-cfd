@@ -33,6 +33,7 @@ from stokes.api.commands import (  # noqa: F401
     setup,
     shape_apply,
     solve,
+    species,
     study,
     tutorial_open,
     units,

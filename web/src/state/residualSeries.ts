@@ -147,6 +147,8 @@ export function residualLabel(name: string): string {
   const dot = name.indexOf(".");
   if (dot > 0 && dot < name.length - 1) return `${name.slice(0, dot)} · ${residualLabel(name.slice(dot + 1))}`;
   if (name === "e" || name === "h") return `Energy (${name})`;
+  // The species engine folds every species into one line: the largest initial residual (ADR-0052).
+  if (name === "Yi") return "Species (max)";
   return name;
 }
 

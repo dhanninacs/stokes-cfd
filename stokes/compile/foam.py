@@ -121,16 +121,16 @@ class Raw:
 # `Tuple_` and `List_` carry a trailing underscore to avoid shadowing the builtins: `Tuple` and
 # `List`
 # are what a reader expects from `typing`, and these are neither. The names are the brief's decided
-# design (T-142), so the lint is answered here rather than by renaming them.
+# design (T-142), so the lint is answered in pyproject.toml rather than by renaming them.
 @dataclass(frozen=True)
-class Tuple_:  # noqa: N801
+class Tuple_:
     """Items printed inline in parentheses: ``(1 1 1)``."""
 
     items: tuple[Value, ...]
 
 
 @dataclass(frozen=True)
-class List_:  # noqa: N801
+class List_:
     """Items printed as a block, one per line: ``(\n    ...\n)``.
 
     A `List_` of `Entry` items whose values are `Dict` is how a ``boundary`` block is written:

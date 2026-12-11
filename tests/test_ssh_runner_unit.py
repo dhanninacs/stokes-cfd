@@ -31,7 +31,7 @@ def a_record(name: str = "buildbox") -> SshHost:
     return SshHost(
         name=name,
         host="10.0.0.5",
-        user="chandra",
+        user="tester",
         port=22,
         key="/keys/id_ed25519",
         python="python3",

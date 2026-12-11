@@ -36,6 +36,9 @@ ADR_PARAMS: list[Row] = [  # ADR-0022 decision 2.4, in its order
     ("total_pressure", "quantity", "pressure", 0.0),
     ("temperature", "quantity", "temperature", 300.0),
     ("backflow_temperature", "quantity", "temperature", 300.0),
+    # The mixtures the species engine reads (ADR-0052): text, empty for none.
+    ("composition", "string", None, ""),
+    ("backflow_composition", "string", None, ""),
     ("turbulence", "enum", None, "intensity_ratio"),
     ("intensity", "number", None, 0.05),
     ("viscosity_ratio", "number", None, 10.0),

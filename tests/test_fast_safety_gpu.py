@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 
 from stokes.fast.case import FastCase
-from stokes.fast.grid import CELLS_ACROSS, grid_for
+from stokes.fast.grid import CELLS_ACROSS, cell_limit, grid_for
 from stokes.fast.ports import INLET, OUTLET, port_from_triangles
 from stokes.fast.runner import FastRunner
 from stokes.fast.zones import connected
@@ -76,7 +76,10 @@ def test_a_union_whose_parts_share_a_face_is_one_fluid(fidelity: int) -> None:
     seam = _seam(fidelity) * 1e-3
     on_seam = np.isclose(grid.origin[0] + (np.arange(grid.nx) + 0.5) * grid.dx, seam, atol=1e-9)
     assert on_seam.sum() == 1  # the grid puts a plane of centres on the seam
-    device, _info = open_device()
+    device, info = open_device()
+    if grid.cells > cell_limit(info.max_binding):
+        device.destroy()
+        pytest.skip(f"{grid.cells:,} cells do not fit this GPU's largest binding")
     lattice = Lattice(device, grid)
     try:
         table, masks = pack_ports([], 1.0, {})

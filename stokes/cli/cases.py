@@ -24,6 +24,10 @@ from typing import Any
 
 #: How long `case results --time` waits for the host to read the fields at that time.
 RESULTS_WAIT_S = 120.0
+#: How often `case run` asks after a run the command's own wait gave back still going.
+RUN_POLL_S = 5.0
+#: The run states that are not yet an outcome.
+_ACTIVE = ("queued", "running", "cancelling")
 
 CASE_VERBS: tuple[tuple[str, str], ...] = (
     ("import", "import an OpenFOAM case from the tutorial folder or a folder (one undo step)"),
@@ -119,10 +123,23 @@ def dispatch(session: Any, args: argparse.Namespace) -> tuple[Any, bool]:  # Any
             reply = session.execute(
                 "run.start", case=args.case, force=args.force, wait=True, **extra
             )
-            status = session.execute("run.status", run=reply["run"])
+            status = _run_to_end(session, reply["run"])
             return {**reply, "state": status["state"], "iterations": status.get("iterations")}, True
         case _:
             return _results(session, args), False
+
+
+def _run_to_end(session: Any, run: str) -> Any:  # Any: Session; JSON reply
+    """`run.status` once the run has an outcome.
+
+    `run.start`'s wait gives up after `WAIT_LIMIT_S` (two hours) with the run still going, and the
+    CLI's process owns the job: returning then ended a long run with it. Keep asking instead.
+    """
+    while True:
+        status = session.execute("run.status", run=run)
+        if status.get("state") not in _ACTIVE:
+            return status
+        time.sleep(RUN_POLL_S)
 
 
 def _results(session: Any, args: argparse.Namespace) -> Any:  # Any: Session; JSON reply

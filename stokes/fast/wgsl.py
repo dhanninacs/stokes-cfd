@@ -30,7 +30,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from stokes.fast.errors import FastInvalid
-from stokes.fast.lattice import CX, CY, CZ, W
+from stokes.fast.lattice import CX, CY, CZ, PRANDTL_TURBULENT, W
 from stokes.fast.ports import PORT_STRIDE
 
 #: How far off a port's plane (in cells) a wall crossing may lie and still be the port's. A whole
@@ -69,7 +69,13 @@ _NAME = re.compile(r"^_[0-9]+$")
 
 
 def compile_field(text: str) -> str:
-    """The WGSL function ``phi`` of a field's text."""
+    """The WGSL function ``phi`` of a field's text. A text whose first line starts ``sdf`` is an
+    imported body's sampled field (``stokes.fast.sdf``): its ``phi`` reads the masks' buffer."""
+    head = text.lstrip().partition("\n")[0]
+    if head.startswith("sdf "):
+        from stokes.fast.sdf import compile_sampled
+
+        return compile_sampled(head, _f32)
     lines: list[str] = []
     defined: set[str] = set()
     last = ""
@@ -140,7 +146,7 @@ def _f32(value: float) -> str:
 
 # --------------------------------------------------------------------------------- shared parts
 
-#: The uniform block every shader binds, 24 four-byte words (96 bytes). The order is the order
+#: The uniform block every shader binds, 28 four-byte words (112 bytes). The order is the order
 #: ``stokes.fast.device.params_bytes`` packs. ``ramp`` (0 to 1) scales every inlet's velocity: a flow
 #: started at full speed from rest sends a pressure wave that a low-viscosity lattice does not damp.
 #: ``smag`` is the closure's constant with a turbulent preview on (``stokes.fast.lattice.closure_constant``:
@@ -151,6 +157,10 @@ def _f32(value: float) -> str:
 #: ``base`` is the number of lattice steps taken before block 0 of the clock in this pass (a pass
 #: of steps reads this block from a buffer written before it, so nothing here can change from
 #: step to step: the step's own number within the pass is ``CLOCK``'s).
+#: ``wall`` is 1 with the wall function on (the turbulent preview's, ADR-0047 addendum 6),
+#: ``react`` 1 for the reacting preview (``stokes.fast.reacting``: the temperature's buffer holds the
+#: mixture fraction and the flow takes the flame's expansion), ``wall_kappa`` and ``wall_b``
+#: Spalding's constants.
 PARAMS = """
 struct Params {
   nx: u32, ny: u32, nz: u32, n: u32,
@@ -159,11 +169,12 @@ struct Params {
   init_flag: u32, axis: u32, plane: u32, guard: u32,
   ramp: f32, smag: f32, closure: u32, ema: f32,
   zbase: u32, nzones: u32, thermal: u32, base: u32,
+  wall: u32, react: u32, wall_kappa: f32, wall_b: f32,
 };
 """
 
 #: Words in the uniform block.
-PARAM_WORDS = 24
+PARAM_WORDS = 28
 
 #: **The lattice's clock**: which step of its pass a step is. A run of steps is one compute
 #: pass, so what changes with every step cannot be written by the host between two of them. The
@@ -344,8 +355,22 @@ def _comp(d: int, axis: int) -> int:
     return (CX, CY, CZ)[axis][d]
 
 
-def _offset(d: int, nx: int, ny: int) -> int:
-    return CX[d] + nx * (CY[d] + ny * CZ[d])
+def _offset(d: int, nx: int, ny: int, flat: int = -1) -> int:
+    """How far, in cells of the flat buffer, a cell's neighbour along ``c_d`` is. Along a 2D
+    case's ``flat`` axis (one cell, wrapping onto itself) the neighbour is the cell itself."""
+    c = [CX[d], CY[d], CZ[d]]
+    if flat >= 0:
+        c[flat] = 0
+    return c[0] + nx * (c[1] + ny * c[2])
+
+
+def strides(flat: int = -1) -> tuple[str, str, str]:
+    """The three axes' strides in the flat buffer as WGSL expressions; ``0u`` along a 2D case's
+    ``flat`` axis, which has one cell and wraps onto itself (``stokes.fast.grid.grid_for``)."""
+    out = ["1u", "P.nx", "P.nx * P.ny"]
+    if flat >= 0:
+        out[flat] = "0u"
+    return out[0], out[1], out[2]
 
 
 def _moments(read: str, rho: str, mom: str) -> list[str]:
@@ -402,12 +427,15 @@ def _seam_resolved(zone: int) -> str:
     return "\n".join(lines) + "\n"
 
 
-def zone_fields(fields: list[tuple[str, bool]]) -> str:
+def zone_fields(fields: list[tuple[str, bool]], flat: int = -1) -> str:
     """The zones' fields as WGSL: ``phi0``, ``phi1``... (one per zone, each from ``compile_field``'s
     body with its interior seams taken out, ``SEAM_TOLERANCE``) and ``phiOf(code, p)``, the field
     of the zone a cell code names. The shader binds the params ``P`` (the cell size).
 
-    ``fields`` holds each zone's compiled ``fn phi`` text and whether the zone is a solid.
+    ``fields`` holds each zone's compiled ``fn phi`` text and whether the zone is a solid. In a
+    2D case (``flat`` the axis across the plane) ``phiOf`` reads every point on the slab's
+    mid-plane, where the one cell of depth is: a neighbour across the plane is the cell itself,
+    never the slab's face.
     """
     parts = []
     cases = []
@@ -415,18 +443,28 @@ def zone_fields(fields: list[tuple[str, bool]]) -> str:
         parts.append(text.replace("fn phi(", f"fn phiRaw{zone}(", 1))
         parts.append(_seam_resolved(zone))
         cases.append(f"  if (code == {zone_code(zone, solid)}u) {{ return phi{zone}(p); }}")
-    parts.append(
-        "fn phiOf(code: u32, p: vec3f) -> f32 {\n" + "\n".join(cases) + "\n  return 1.0;\n}\n"
-    )
+    head = "fn phiOf(code: u32, p: vec3f) -> f32 {\n"
+    if flat >= 0:
+        axis, origin = "xyz"[flat], ("P.ox", "P.oy", "P.oz")[flat]
+        head = f"fn phiOf(code: u32, at: vec3f) -> f32 {{\n  var p = at; p.{axis} = {origin} + 0.5 * P.dx;\n"
+    parts.append(head + "\n".join(cases) + "\n  return 1.0;\n}\n")
     return "\n".join(parts)
 
 
 # ----------------------------------------------------------------------------------- the shaders
 
 
-def classify_shader(fields: list[tuple[str, bool]], nx: int, ny: int, storage: str = "f32") -> str:
+def classify_shader(
+    fields: list[tuple[str, bool]], nx: int, ny: int, storage: str = "f32", flat: int = -1
+) -> str:
     """Cell codes and port adjacency from the zones' fields; cells that changed zone start at rest
-    and at their zone's starting temperature."""
+    and at their zone's starting temperature. A 2D case's ``flat`` axis has no solid rim: it
+    wraps onto itself."""
+    rim = " || ".join(
+        f"{index} == 0u || {index} == P.{count} - 1u"
+        for axis, (index, count) in enumerate((("i", "nx"), ("j", "ny"), ("k", "nz")))
+        if axis != flat
+    )
     lines = [
         "enable f16;" if storage == "f16" else "",
         PARAMS,
@@ -440,7 +478,7 @@ def classify_shader(fields: list[tuple[str, bool]], nx: int, ny: int, storage: s
         "@group(0) @binding(7) var<storage, read_write> mean: array<f32>;",
         _CELL,
         _PORTS,
-        zone_fields(fields),
+        zone_fields(fields, flat),
         "@compute @workgroup_size(64) fn main(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) li: u32) {",
         "  let id = cellId(wg, li); if (id >= P.n) { return; }",
         "  let i = id % P.nx; let j = (id / P.nx) % P.ny; let k = id / (P.nx * P.ny);",
@@ -453,7 +491,7 @@ def classify_shader(fields: list[tuple[str, bool]], nx: int, ny: int, storage: s
             f"  {{ let v = phi{zone}(pos); if (v < ph) {{ ph = v; code = {zone_code(zone, solid)}u; }} }}"
         )
     lines += [
-        "  if (i == 0u || j == 0u || k == 0u || i == P.nx - 1u || j == P.ny - 1u || k == P.nz - 1u) { code = 1u; }",
+        f"  if ({rim}) {{ code = 1u; }}",
         "  var adj = 0u;",
         "  if (isFluid(code)) {",
     ]
@@ -491,7 +529,50 @@ def classify_shader(fields: list[tuple[str, bool]], nx: int, ny: int, storage: s
 THERMAL_PLANE_TOLERANCE = 0.75
 
 
-def thermal_shader(nx: int, ny: int) -> str:
+#: The largest lattice diffusivity (molecular plus eddy) the temperature's step takes between two
+#: cells of a fluid with the Spalart-Allmaras model: the explicit step is stable to 1/6.
+THERMAL_DIFFUSIVITY_CAP = 0.15
+
+
+#: Rows of the reacting preview's flamelet table (``stokes.fast.reacting.TABLE_ROWS``), and its
+#: columns along the normalised sub-grid variance (``VARIANCE_LEVELS``, at ``VARIANCE_MAX`` the last).
+REACT_ROWS = 128
+REACT_LEVELS = 9
+REACT_VARIANCE_MAX = 0.9
+#: The table's uniform block, ``vec4f`` words: a header row and the columns.
+REACT_WORDS = 1 + REACT_ROWS * REACT_LEVELS
+#: The turbulent Schmidt number of the mixture fraction (``stokes.fast.reacting``).
+SCHMIDT_REACT = 0.7
+#: The largest flame expansion a cell takes in one step (lattice units): a sharp front on a coarse
+#: lattice is held here rather than let a single step's source break the lattice.
+REACT_SOURCE_MAX = 0.02
+
+#: The flamelet table's lookup: the mixture fraction is carried less ``RT[0].x``; ``RT[0].w`` is
+#: ``C_V`` of the sub-grid variance's gradient model. Column ``k`` (``REACT_ROWS`` rows from word
+#: ``1 + k * REACT_ROWS``) holds the beta PDF's averages at the normalised variance
+#: ``REACT_VARIANCE_MAX (k / (levels - 1))^2``; the rows are uniform in ``Z ** (1/3)``:
+#: ``rho/rho_ox``, ``nu/nu_ox``, ``T/T_ox`` (not read), ``(rho alpha) / (rho alpha)_ox``.
+#: ``rtab`` is the flamelet itself (column 0), ``rtabv`` at a normalised variance.
+_REACT_TABLE = f"""
+fn rcol(z: f32, k: u32) -> vec4f {{
+  let x = pow(max(z, 1e-12), 1.0 / 3.0) * {float(REACT_ROWS - 1)};
+  let i = u32(min(floor(x), {float(REACT_ROWS - 2)}));
+  let b = 1u + k * {REACT_ROWS}u;
+  return mix(RT[b + i], RT[b + i + 1u], x - f32(i));
+}}
+fn rtab(carried: f32) -> vec4f {{
+  return rcol(clamp(carried + RT[0].x, 0.0, 1.0), 0u);
+}}
+fn rtabv(carried: f32, sv: f32) -> vec4f {{
+  let z = clamp(carried + RT[0].x, 0.0, 1.0);
+  let y = sqrt(clamp(sv, 0.0, {float(REACT_VARIANCE_MAX)}) / {float(REACT_VARIANCE_MAX)}) * {float(REACT_LEVELS - 1)};
+  let k = u32(min(floor(y), {float(REACT_LEVELS - 2)}));
+  return mix(rcol(z, k), rcol(z, k + 1u), y - f32(k));
+}}
+"""
+
+
+def thermal_shader(nx: int, ny: int, flat: int = -1) -> str:
     """One step of the temperature (ADR-0047 addendum 2): finite volumes on the lattice's cells,
     through the fluids and the solids alike.
 
@@ -501,7 +582,8 @@ def thermal_shader(nx: int, ny: int) -> str:
     ``u . grad T`` from the face fluxes (the fluxes' own divergence taken off), so a velocity
     field that is not discretely solenoidal makes no heat. A face on the outside of every body
     takes its zone's wall condition, or that of the thermal wall whose footprint holds it. The
-    cells next to an inlet hold the inlet's temperature. Temperatures are stored less a reference.
+    cells next to an inlet hold the inlet's temperature (a reacting case's mixture fraction is held
+    on the inlet's face instead). Temperatures are stored less a reference.
     """
     lines = [
         PARAMS,
@@ -512,8 +594,17 @@ def thermal_shader(nx: int, ny: int) -> str:
         "@group(0) @binding(4) var<storage, read> ports: array<f32>;",
         "@group(0) @binding(5) var<storage, read> masks: array<u32>;",
         "@group(0) @binding(6) var<storage, read> vel: array<vec4f>;",
+        # The eddy viscosity of the Spalart-Allmaras model, in lattice units (``stokes.fast.sa``);
+        # read only when ``P.closure`` is 4, else the buffer holds something else.
+        "@group(0) @binding(7) var<storage, read> nut: array<f32>;",
+        # **The reacting preview** (``P.react``, ``stokes.fast.reacting``): each cell's flame
+        # expansion (the mass source, lattice units per step), its viscosity over the oxidiser's,
+        # and the eddy viscosity the lattice's step left (lattice units); and the flamelet table.
+        "@group(0) @binding(8) var<storage, read_write> rx: array<vec4f>;",
+        f"@group(0) @binding(9) var<uniform> RT: array<vec4f, {REACT_WORDS}>;",
         _CELL,
         _PORTS,
+        _REACT_TABLE,
         # van Leer's limited slope from the upstream and the downstream difference.
         "fn lim(a: f32, b: f32) -> f32 { if (a * b <= 0.0) { return 0.0; } return sign(a) * min(min(2.0 * abs(a), 2.0 * abs(b)), 0.5 * abs(a + b)); }",
         "@compute @workgroup_size(64) fn main(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) li: u32) {",
@@ -523,27 +614,65 @@ def thermal_shader(nx: int, ny: int) -> str:
         "  let zone = zoneOf(code);",
         "  let tc = tsrc[id];",
         "  let adj = (flags[id] >> 8u) & 0xffu;",
-        "  if (adj > 0u && portF(adj - 1u, 3u) < 0.5) { tdst[id] = portF(adj - 1u, 24u); return; }",
-        "  let kc = zoneF(zone, 2u);",
+        "  let react = P.react >= 1u && isFluid(code);",
+        # A reacting case's mixture fraction takes ``P.react`` steps in a lattice step
+        # (``Scaling.scalar_steps``): each does that share of the diffusion and the advection.
+        "  let nsub = f32(max(P.react, 1u)); let sub = 1.0 / nsub;",
+        # The cells next to an inlet hold its temperature, except a reacting case's: its mixture
+        # fraction is held on the inlet's face, below.
+        "  if (adj > 0u && portF(adj - 1u, 3u) < 0.5 && !react) {",
+        "    tdst[id] = portF(adj - 1u, 24u);",
+        "    if (react) { let rt = rtab(tdst[id]); rx[id] = vec4f(0.0, rt.y, rx[id].z, rt.x); }",
+        "    return;",
+        "  }",
+        "  let kc0 = zoneF(zone, 2u);",
+        "  var kc = kc0; var rc = vec4f(1.0);",
+        f"  if (react) {{ rc = rtab(tc); kc = kc0 * rc.w + zoneF(zone, 3u) * rc.x * rx[id].z / {_f32(SCHMIDT_REACT)}; kc = min(kc, zoneF(zone, 3u) * rc.x * {_f32(THERMAL_DIFFUSIVITY_CAP)} * nsub); }}",
         "  let i = id % P.nx; let j = (id / P.nx) % P.ny; let k = id / (P.nx * P.ny);",
         "  let pos = posOf(i, j, k);",
         "  let uc = vel[id].xyz;",
         "  let moving = isFluid(code);",
-        "  var acc = 0.0; var adv = 0.0;",
+        "  var acc = 0.0; var adv = 0.0; var grad = vec3f(0.0);",
     ]
     for d in range(1, 7):
-        off = _offset(d, nx, ny)
+        if flat >= 0 and (CX[d], CY[d], CZ[d])[flat] != 0:
+            continue  # across a 2D case's plane the neighbour is the cell itself: no exchange
+        off = _offset(d, nx, ny, flat)
         lines += [
             f"  {{ let s = u32(i32(id) + ({off})); let cn = flags[s] & 0xffu;",
             "    if (cn == 1u) {",
             "      var mode = zoneF(zone, 4u); var value = zoneF(zone, 5u);",
             f"      let wall = anyPortAt(pos + {_c(d)} * (0.5 * P.dx), {_f32(THERMAL_PLANE_TOLERANCE)});",
             "      if (wall >= 0) { let kind = portF(u32(wall), 3u); mode = max(kind - 1.0, 0.0); value = portF(u32(wall), 24u); }",
+            # **A reacting case's inlet holds its mixture fraction on its face**, as the case's
+            # OpenFOAM inlet does (``fixedValue``): the face brings ``u Z_in`` and conducts to
+            # ``Z_in`` over half a cell, and the cell is solved. Holding the whole first layer at
+            # the inlet's value (the temperature's rule) took up the fuel that diffused back to it
+            # from a flame sitting on the burner: a microgravity methane flame lost two thirds of
+            # its fuel within 6 mm on 0.4 mm cells and burned at a third of its length (measured
+            # 2026-12-08). A flux (Danckwerts) inlet kept the fuel but let a slow hydrogen inlet
+            # fall to Z 0.5, where OpenFOAM's and the similarity solution's hold 1.
+            "      if (react && wall >= 0 && portF(u32(wall), 3u) < 0.5) {",
+            f"        adv += min(dot({_c(d)}, uc), 0.0) * (portF(u32(wall), 24u) - tc);",
+            "        acc += 2.0 * kc * (portF(u32(wall), 24u) - tc);",
+            "      }",
             "      if (mode > 0.5 && mode < 1.5) { acc += 2.0 * kc * (value - tc); }",
             "      else if (mode > 1.5) { acc += value; }",
             "    } else {",
-            "      let kn = zoneF(zoneOf(cn), 2u); let tn = tsrc[s];",
-            "      acc += 2.0 * kc * kn / (kc + kn) * (tn - tc);",
+            "      var kn = zoneF(zoneOf(cn), 2u); let tn = tsrc[s];",
+            f"      if (react && cn == code) {{ let rn = rtab(tn); kn = kn * rn.w + zoneF(zone, 3u) * rn.x * rx[s].z / {_f32(SCHMIDT_REACT)}; kn = min(kn, zoneF(zone, 3u) * rn.x * {_f32(THERMAL_DIFFUSIVITY_CAP)} * nsub); }}",
+            # **Eddy diffusivity with the Spalart-Allmaras model**: between two cells of one fluid
+            # the conductivity gains ``C nu_t / Pr_t`` (``C`` the cell's heat capacity, so this is
+            # ``rho cp nu_t / Pr_t``), held so the explicit step's diffusivity stays below 0.15.
+            # A wall face keeps the molecular conductivity (no thermal wall function).
+            "      var kce = kc; var kne = kn;",
+            "      if (P.closure == 4u && moving && cn == code) {",
+            f"        let cap = zoneF(zone, 3u) * {_f32(THERMAL_DIFFUSIVITY_CAP)};",
+            f"        kce = kc + min(zoneF(zone, 3u) * nut[id] / {_f32(PRANDTL_TURBULENT)}, max(cap - kc, 0.0));",
+            f"        kne = kn + min(zoneF(zone, 3u) * nut[s] / {_f32(PRANDTL_TURBULENT)}, max(cap - kn, 0.0));",
+            "      }",
+            "      acc += 2.0 * kce * kne / (kce + kne) * (tn - tc);",
+            f"      if (react && cn == code) {{ grad += {_c(d)} * (0.5 * (tn - tc)); }}",
             "      if (moving && cn == code) {",
             f"        let uf = 0.5 * dot({_c(d)}, uc + vel[s].xyz);",
             "        var tf = tc;",
@@ -559,7 +688,37 @@ def thermal_shader(nx: int, ny: int) -> str:
             "    }",
             "  }",
         ]
-    lines += ["  tdst[id] = tc + acc / zoneF(zone, 3u) - adv;", "}"]
+    lines += [
+        # The diffusion's share of the step is ``DZ/Dt``; in a reacting cell it is divided by the
+        # cell's own density (the conductances are ``rho alpha``). **The mass the lattice gains**
+        # is what the cell's density loses in the step, ``-d rho_r / dt`` (the lattice's
+        # populations carry the mass flux, so the continuity equation is ``div j = -d rho/dt``;
+        # held below ``REACT_SOURCE_MAX`` a step), and the cell's new density ratio goes in ``w``
+        # for the lattice's step. A steady flame gains none: its expansion is the velocity
+        # ``j / rho_r`` of the same mass flux.
+        # **The sub-grid variance** (``stokes.fast.reacting``): ``C_V |grad Z|^2`` in cells, over
+        # ``Z (1 - Z)``; the cell's density and viscosity are the table's beta-PDF averages there.
+        # The conductances above keep the flamelet's own (column 0), so the fluxes are conservative.
+        "  var sv = 0.0;",
+        "  if (react) {",
+        "    let zc = clamp(tc + RT[0].x, 0.0, 1.0);",
+        f"    sv = min(RT[0].w * dot(grad, grad) / max(zc * (1.0 - zc), 1e-6), {_f32(REACT_VARIANCE_MAX)});",
+        "    rc = rtabv(tc, sv);",
+        "  }",
+        "  let diff = acc / (zoneF(zone, 3u) * rc.x);",
+        "  let tnew = tc + (diff - adv) * sub;",
+        "  tdst[id] = tnew;",
+        "  if (react) {",
+        "    let rv = rtabv(tnew, sv);",
+        # The mass the lattice gains is the density's change since the lattice last read it (``w``),
+        # which holds a change of the variance as well as of the mean.
+        "    let before = select(rc.x, rx[id].w, rx[id].w > 0.0);",
+        # Added to what the scalar's earlier steps left since the lattice read it (it clears it).
+        f"    let src = clamp(rx[id].x + before - rv.x, -{_f32(REACT_SOURCE_MAX)}, {_f32(REACT_SOURCE_MAX)});",
+        "    rx[id] = vec4f(src, rv.y, rx[id].z, rv.x);",
+        "  }",
+        "}",
+    ]
     return "\n".join(lines)
 
 
@@ -610,6 +769,29 @@ def prolong_shader() -> str:
         "  if (sum <= 1e-6) { return; }",
         "  temp[id] = warm / sum;",
         "  if (isFluid(code)) { vel[id] = vec4f(v.xyz * (C.velocity / sum), v.w * (C.density / sum)); }",
+        "}",
+    ]
+    return "\n".join(lines)
+
+
+def rescale_shader() -> str:
+    """Every fluid cell's velocity and density deviation multiplied in place by what they are worth
+    in the lattice's new units (the lattice speed was lowered on the same cells): the velocity by
+    the ratio of the speeds, the deviation by its square. The step with ``start`` set then builds
+    the populations from them, as after a warm start."""
+    lines = [
+        PARAMS,
+        "struct Scale { velocity: f32, density: f32, pad0: f32, pad1: f32 };",
+        "@group(0) @binding(0) var<storage, read> flags: array<u32>;",
+        "@group(0) @binding(1) var<storage, read_write> vel: array<vec4f>;",
+        "@group(0) @binding(2) var<uniform> P: Params;",
+        "@group(0) @binding(3) var<uniform> C: Scale;",
+        _CELL,
+        "@compute @workgroup_size(64) fn main(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) li: u32) {",
+        "  let id = cellId(wg, li); if (id >= P.n) { return; }",
+        "  if (!isFluid(flags[id] & 0xffu)) { return; }",
+        "  let v = vel[id];",
+        "  vel[id] = vec4f(v.xyz * C.velocity, v.w * C.density);",
         "}",
     ]
     return "\n".join(lines)

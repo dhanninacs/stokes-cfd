@@ -6,6 +6,8 @@ export function prettyUnit(unit: string): string {
   if (!unit) return "";
   return unit
     .replace(/\*\*(-?\d+)/g, (_, exp: string) => exp.split("").map((c) => SUPERSCRIPT[c] ?? c).join(""))
+    // OpenFOAM's and the server's compact spelling: "m3/s" → "m³/s", "m2/s2" → "m²/s²", "W/m2/K" → "W/m²/K".
+    .replace(/(?<=[A-Za-z])(-?\d)(?=$|[/·*\s)])/g, (exp: string) => exp.split("").map((c) => SUPERSCRIPT[c] ?? c).join(""))
     .replace(/\*/g, "·")
     .replace(/degC/g, "°C")
     .replace(/degF/g, "°F")

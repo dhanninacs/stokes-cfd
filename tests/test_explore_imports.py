@@ -14,6 +14,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 RESTRICTED = {"scipy", "pymoo", "sklearn", "SALib"}  # only stokes.explore may import these
+#: The modules of stokes.fast that may import SciPy, lazily (ADR-0050).
+CONFIRM = {"confirm", "confirm_solver"}
 NOT_LOADED = RESTRICTED | {"pandas", "matplotlib"}  # and importing stokes.explore loads none
 MODULES = (
     "stokes.explore",
@@ -57,6 +59,8 @@ def test_numerical_packages_are_imported_only_inside_stokes_explore() -> None:
             relative = path.relative_to(ROOT)
             if relative.parts[:2] == ("stokes", "explore"):
                 continue
+            if relative.parts[:2] == ("stokes", "fast") and relative.stem in CONFIRM:
+                continue  # Fast mode's Confirm: SciPy inside functions and its worker (ADR-0050)
             offenders.extend(
                 f"{relative}:{line}: imports {name}"
                 for line, name in imported(path, module_level=False)

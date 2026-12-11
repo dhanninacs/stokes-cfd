@@ -12,6 +12,9 @@
  * `magma`, `turbo` and `coolwarm` are short samples of the published maps (matplotlib / Google / Moreland), a
  * few more stops than the eye can tell from the originals when interpolated linearly; `greys` is ColorBrewer's.
  * `aurora`, `ember`, `ocean` and `iceburn` are the bespoke maps of the old Stokes viewer (stops only).
+ * Added 2026-11-25: the rest of matplotlib's uniform family (`inferno`, `plasma`), `cividis`, seaborn's `mako` and
+ * `rocket`, and ColorBrewer's `bluered` (RdBu) and `spectral`, sampled the same way; `cvdSafe` marks the ones that
+ * hold up under colour-vision deficiency.
  *
  * **A DIVERGING map is centred on zero when the range spans it** (`fractionIn`): a pressure of -20..+80 Pa
  * must not paint 0 Pa in the cool half just because the map's middle is at 30. The three-way split
@@ -23,7 +26,23 @@
 
 export type Rgb = readonly [number, number, number];
 
-export type ColormapId = "viridis" | "magma" | "coolwarm" | "turbo" | "greys" | "aurora" | "ember" | "ocean" | "iceburn";
+export type ColormapId =
+  | "viridis"
+  | "inferno"
+  | "plasma"
+  | "magma"
+  | "cividis"
+  | "mako"
+  | "rocket"
+  | "turbo"
+  | "greys"
+  | "aurora"
+  | "ember"
+  | "ocean"
+  | "coolwarm"
+  | "bluered"
+  | "spectral"
+  | "iceburn";
 
 export interface Colormap {
   id: ColormapId;
@@ -33,6 +52,8 @@ export interface Colormap {
   stops: readonly Rgb[];
   /** Has a neutral middle; centred on zero when a range spans it. */
   diverging: boolean;
+  /** Reads the same to the common colour-vision deficiencies (the picker marks it). */
+  cvdSafe?: boolean;
 }
 
 /** 32 sRGB stops, low to high, viridis-like. */
@@ -78,12 +99,53 @@ function hexStops(hex: readonly string[]): Rgb[] {
 
 /** The registry, in the order a menu lists it: the default first, then the other sequential maps, then the diverging ones. */
 export const COLORMAPS: Record<ColormapId, Colormap> = {
-  viridis: { id: "viridis", label: "Viridis", stops: COLORMAP, diverging: false },
+  viridis: { id: "viridis", label: "Viridis", stops: COLORMAP, diverging: false, cvdSafe: true },
+  // The rest of matplotlib's perceptually uniform family (van der Walt and Smith, CC0), ten samples each.
+  inferno: {
+    id: "inferno",
+    label: "Inferno",
+    stops: hexStops(["#000004", "#1b0c41", "#4a0c6b", "#781c6d", "#a52c60", "#cf4446", "#ed6925", "#fb9b06", "#f7d13d", "#fcffa4"]),
+    diverging: false,
+    cvdSafe: true,
+  },
+  plasma: {
+    id: "plasma",
+    label: "Plasma",
+    stops: hexStops(["#0d0887", "#46039f", "#7201a8", "#9c179e", "#bd3786", "#d8576b", "#ed7953", "#fb9f3a", "#fdca26", "#f0f921"]),
+    diverging: false,
+    cvdSafe: true,
+  },
   magma: {
     id: "magma",
     label: "Magma",
     stops: hexStops(["#000004", "#180f3d", "#440f76", "#721f81", "#9e2f7f", "#cd4071", "#f1605d", "#fd9567", "#fec98d", "#fcfdbf"]),
     diverging: false,
+    cvdSafe: true,
+  },
+  // Cividis (Nuñez, Anderton and Renslow, 2018): built to look the same to viewers with and without red-green
+  // colour-vision deficiency.
+  cividis: {
+    id: "cividis",
+    label: "Cividis",
+    stops: hexStops(["#00224e", "#123570", "#3b496c", "#575d6d", "#707173", "#8a8779", "#a69d75", "#c4b56c", "#e4cf5b", "#fee838"]),
+    diverging: false,
+    cvdSafe: true,
+  },
+  // Seaborn's mako and rocket (Waskom): uniform, and dark enough at the low end to stay apart from the light
+  // grid of a figure.
+  mako: {
+    id: "mako",
+    label: "Mako",
+    stops: hexStops(["#0b0405", "#2e1e3b", "#413d7b", "#37659e", "#348fa7", "#40b7ad", "#8ad9b1", "#def5e5"]),
+    diverging: false,
+    cvdSafe: true,
+  },
+  rocket: {
+    id: "rocket",
+    label: "Rocket",
+    stops: hexStops(["#03051a", "#36193e", "#701f57", "#ae1759", "#e13342", "#f37651", "#f6b48f", "#faebdd"]),
+    diverging: false,
+    cvdSafe: true,
   },
   turbo: {
     id: "turbo",
@@ -112,11 +174,42 @@ export const COLORMAPS: Record<ColormapId, Colormap> = {
     stops: hexStops(["#3b4cc0", "#5977e3", "#7b9ff9", "#9ebeff", "#c0d4f5", "#dddcdc", "#f2cbb7", "#f7ac8e", "#ee8468", "#d65244", "#b40426"]),
     diverging: true,
   },
+  // ColorBrewer's RdBu and Spectral (Brewer), blue for the low end as a CFD reader expects.
+  bluered: {
+    id: "bluered",
+    label: "Blue-red",
+    stops: hexStops(["#2166ac", "#4393c3", "#92c5de", "#d1e5f0", "#f7f7f7", "#fddbc7", "#f4a582", "#d6604d", "#b2182b"]),
+    diverging: true,
+    cvdSafe: true,
+  },
+  spectral: {
+    id: "spectral",
+    label: "Spectral",
+    stops: hexStops(["#5e4fa2", "#3288bd", "#66c2a5", "#abdda4", "#e6f598", "#ffffbf", "#fee08b", "#fdae61", "#f46d43", "#d53e4f", "#9e0142"]),
+    diverging: true,
+  },
   iceburn: { id: "iceburn", label: "Ice-burn", stops: hexStops(["#1b4965", "#62b6cb", "#f1faee", "#ffb703", "#e63946"]), diverging: true },
 };
 
 /** Every id, in menu order. */
-export const COLORMAP_IDS: readonly ColormapId[] = ["viridis", "magma", "turbo", "greys", "aurora", "ember", "ocean", "coolwarm", "iceburn"];
+export const COLORMAP_IDS: readonly ColormapId[] = [
+  "viridis",
+  "inferno",
+  "plasma",
+  "magma",
+  "cividis",
+  "mako",
+  "rocket",
+  "turbo",
+  "greys",
+  "aurora",
+  "ember",
+  "ocean",
+  "coolwarm",
+  "bluered",
+  "spectral",
+  "iceburn",
+];
 
 export const DEFAULT_COLORMAP: ColormapId = "viridis";
 

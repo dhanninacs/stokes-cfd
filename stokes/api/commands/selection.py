@@ -1310,6 +1310,10 @@ def selection_anchor(ctx: CommandContext, tags: list[Any] | None = None) -> dict
                 ],
                 "normal": [float(v) for v in normal],
                 "area": area,
+                # 1 for a flat opening; less when its faces turn (a curved inlet, or slots on
+                # several planes, whose normals cancel): the run snapshot then gives each face
+                # its own normal.
+                "flatness": min(n_len / area, 1.0) if area > 0.0 else 1.0,
                 "extent": extent,
                 "faces": faces,
                 "parts": parts,

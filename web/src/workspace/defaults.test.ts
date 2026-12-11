@@ -65,7 +65,7 @@ describe("the default document", () => {
       import: { units: "mm" },
       // **Empty means Auto** (the Settings spec §2): a user who never opens Compute
       // still meshes, and the section shows them what was chosen.
-      compute: { host: "", install: "", auto: true },
+      compute: { host: "", install: "", auto: true, confirm_gpu_python: "" },
       // The guided-meshing stepper (ASK Q2, brief M-502): shown by default.
       mesh: { stepper: "shown" },
     });

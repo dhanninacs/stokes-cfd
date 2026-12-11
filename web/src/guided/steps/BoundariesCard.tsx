@@ -143,6 +143,38 @@ function ValueBox({ label, unit, value, onCommit, fail, className = "" }: { labe
 }
 
 /**
+ * An inlet's composition, edited in place (species engine, ADR-0052): 'SPECIES: fraction' pairs, committed on
+ * Enter or blur. Empty takes the run's initial mixture; the server checks the text against the mechanism.
+ */
+function CompositionBox({ label, value, onCommit }: { label: string; value: string; onCommit: (text: string) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const commit = () => {
+    const text = draft;
+    setDraft(null);
+    if (text !== null && text.trim() !== value.trim()) onCommit(text.trim());
+  };
+  return (
+    <label className="guided-bnd-value guided-bnd-composition" title="Species and fractions, e.g. 'CH4: 1' or 'O2: 0.21, N2: 0.79'. Empty takes the initial mixture.">
+      <input
+        className="field"
+        spellCheck={false}
+        autoComplete="off"
+        aria-label={label}
+        placeholder="initial mixture"
+        value={draft ?? value}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") e.currentTarget.blur();
+          if (e.key === "Escape") setDraft(null);
+        }}
+        data-ws="guided-bnd-composition"
+      />
+    </label>
+  );
+}
+
+/**
  * A boundary's label, renamed in place: a double-click (or Enter on it) opens the name, Enter or a click away
  * renames the boundary and its patch, Esc keeps the old one. Two inlets were "inlet" and "inlet_2" with no way
  * to say which was the hot one short of Full mode's tree.
@@ -195,7 +227,7 @@ function NameBox({ row, action }: { row: BoundaryRow; action: ReturnType<typeof 
  * in time has the "Varies in time" toggle beside it (ADR-0022 addendum 2026-11-24); it opens the shared
  * profile editor under the row, and a value that varies shows its profile in a few words instead of a number.
  */
-function Item({ row, action, energy, profiles }: { row: BoundaryRow; action: ReturnType<typeof useAction>; energy: boolean; profiles: RowProfiles }) {
+function Item({ row, action, energy, species, profiles }: { row: BoundaryRow; action: ReturnType<typeof useAction>; energy: boolean; species: boolean; profiles: RowProfiles }) {
   const editable = row.editable;
   const { stored } = profiles;
   const [open, setOpen] = useState<string | null>(null);
@@ -232,6 +264,9 @@ function Item({ row, action, energy, profiles }: { row: BoundaryRow; action: Ret
             <ValueBox className="guided-bnd-temp" label={`${row.word} temperature`} unit="K" value={row.temperature} fail={action.fail} onCommit={(n) => void action.run(() => setBoundaryValue(row.id, "temperature", n))} />
           ))}
         {temperature && toggle("temperature", "temperature")}
+        {species && row.composition !== null && (
+          <CompositionBox label={`${row.word} composition`} value={row.composition} onCommit={(text) => void action.run(() => setBoundaryValue(row.id, "composition", text))} />
+        )}
         <button type="button" className="guided-x no-drag" aria-label={`Remove ${row.name}`} title="Remove this boundary" disabled={action.busy} onClick={() => void action.run(() => removeBoundary(row.id))}>
           <X size={13} aria-hidden="true" />
         </button>
@@ -266,12 +301,15 @@ export default function BoundariesCard({ step }: { step: GuidedStep }) {
   const looks = useMemo(() => new Map((uncovered?.parts.find((p) => p.part === fluidId)?.described ?? []).map((d) => [d.face, d])), [uncovered, fluidId]);
   const pickedHere = useStore((s) => (fluidId === null ? NO_FACES : (s.picked.faces[fluidId] ?? NO_FACES)));
   const action = useAction();
-  const energy = useMemo(() => readSetupContext(tree).energy, [tree]);
+  const context = useMemo(() => readSetupContext(tree), [tree]);
+  const energy = context.energy;
+  const species = context.species === true;
   // Each boundary's time profiles (ADR-0022 addendum 2026-11-24), by boundary id.
   const profilesById = useMemo(() => boundaryProfiles(tree, kinds, energy), [tree, kinds, energy]);
   const [speed, setSpeed] = useState("0.5");
   const [temperature, setTemperature] = useState("293.15");
   const [pressure, setPressure] = useState("0");
+  const [composition, setComposition] = useState("");
 
   const kind = (id: string): ConditionKind | undefined => kinds.find((k) => k.id === id && k.available);
   const loose = setup?.counts.uncovered_faces ?? 0;
@@ -301,7 +339,9 @@ export default function BoundariesCard({ step }: { step: GuidedStep }) {
     if (n === null || n <= 0) return "The inlet needs a speed above zero, in m/s.";
     if (!energy) return { velocity: n };
     const t = numberOf(temperature);
-    return t === null || t <= 0 ? "The inlet needs a temperature above zero, in K." : { velocity: n, temperature: t };
+    if (t === null || t <= 0) return "The inlet needs a temperature above zero, in K.";
+    // Species: what the inlet brings in; empty leaves the server's default, the initial mixture.
+    return species && composition.trim() !== "" ? { velocity: n, temperature: t, composition: composition.trim() } : { velocity: n, temperature: t };
   };
   const outlet = () => {
     const n = numberOf(pressure);
@@ -330,6 +370,14 @@ export default function BoundariesCard({ step }: { step: GuidedStep }) {
             </label>
           </div>
         )}
+        {species && (
+          <div className="guided-assign-row">
+            <span className="muted guided-assign-cap">Inlet composition</span>
+            <label className="guided-bnd-value">
+              <input className="field" spellCheck={false} autoComplete="off" aria-label="Inlet composition" placeholder="e.g. CH4: 1 (empty: initial mixture)" value={composition} onChange={(e) => setComposition(e.target.value)} data-ws="guided-inlet-composition" />
+            </label>
+          </div>
+        )}
         <div className="guided-assign-row">
           <button type="button" className="guided-chip wide no-drag" aria-disabled={faces === 0 || action.busy || undefined} title={why} onClick={() => assign("pressure_outlet", outlet)} data-ws="guided-outlet">
             Outlet
@@ -351,7 +399,7 @@ export default function BoundariesCard({ step }: { step: GuidedStep }) {
       {rows.length > 0 && (
         <ul className="guided-bnds" aria-label="Boundaries so far" data-ws="guided-boundaries">
           {rows.map((row) => (
-            <Item key={row.id} row={row} action={action} energy={energy} profiles={profilesById.get(row.id) ?? NO_PROFILES} />
+            <Item key={row.id} row={row} action={action} energy={energy} species={species} profiles={profilesById.get(row.id) ?? NO_PROFILES} />
           ))}
         </ul>
       )}

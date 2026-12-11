@@ -83,7 +83,7 @@ function geometry(i: GuidedInput, bodies: readonly Body[]): Omit<GuidedStep, "id
   if (bodies.length === 0) return { state: "todo", hint: "Import a CAD file" };
   const fluid = fluidBody(bodies);
   if (fluid === null) return { state: "attention", hint: "Choose which body is the fluid" };
-  return { state: "done", hint: `${plural(bodies.length, "body", "bodies")} · ${fluid.name} is the fluid` };
+  return { state: "done", hint: `${plural(bodies.length, "body", "bodies")} · fluid: ${fluid.name}` };
 }
 
 function fluid(geometryDone: boolean, bodies: readonly Body[], tree: NodeSummary | null): Omit<GuidedStep, "id" | "label"> {

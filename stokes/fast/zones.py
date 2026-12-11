@@ -110,12 +110,17 @@ class PortSample:
     temperature: NDArray[np.float32]
 
 
-def port_flow(sample: PortSample, scaling: Scaling) -> float:
+def port_flow(
+    sample: PortSample, scaling: Scaling, weights: NDArray[np.float64] | None = None
+) -> float:
     """The volume flow through a port along its outward normal, m3/s: the cells' own, summed over
-    the layer next to it and divided by the layer's thickness."""
+    the layer next to it and divided by the layer's thickness. ``weights`` (one per cell) weigh
+    each cell's velocity: a reacting case's density over the oxidiser's makes it a mass flow over
+    the oxidiser's density."""
     normal = np.asarray(sample.port.normal, dtype=np.float64)
-    along = float((sample.velocity.astype(np.float64) @ normal).sum())
-    face = scaling.dx * scaling.dx
+    normal_speed = sample.velocity.astype(np.float64) @ normal
+    along = float((normal_speed if weights is None else normal_speed * weights).sum())
+    face = scaling.face
     return along * scaling.speed * face / layer_thickness(sample.port.normal)
 
 

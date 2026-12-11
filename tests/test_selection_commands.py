@@ -670,6 +670,9 @@ def test_anchor_of_two_opposite_faces_lies_on_a_face(two_cubes: tuple[Session, s
     )
     # The figures that describe the whole member set are unchanged: both faces count.
     assert pair["area"] == pytest.approx(2e-4) and pair["extent"] == pytest.approx(0.01)
+    # Two opposite faces cancel: not flat, so a `normal` inlet on them is written face by face.
+    assert pair["flatness"] == pytest.approx(0.0, abs=1e-9)
+    assert by_tag[f"{TAGS_PATH}/inlet"]["flatness"] == pytest.approx(1.0)
     assert pair["faces"] == 2 and pair["parts"] == 1 and pair["partial"] is False
     with pytest.raises(UnknownNode):
         session.execute("tag.anchor", tags=["nope"])

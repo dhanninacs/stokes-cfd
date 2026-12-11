@@ -221,7 +221,47 @@ def _compute_state(ctx: CommandContext) -> dict[str, Any]:
         "effective_install": effective_install,
         "hosts": hosts,
         "installs": installs,
+        "confirm_gpu_python": confirm_python(ctx),
     }
+
+
+def confirm_python(ctx: CommandContext) -> str:
+    """The Python stored for Fast mode Confirm's GPU solve (ADR-0050), or ""."""
+    return str(_stored(ctx).get("confirm_gpu_python", "") or "")
+
+
+@command(
+    "compute.set_confirm_python",
+    params=(
+        ParamDef(
+            "path",
+            "string",
+            description="The python executable of an environment with CuPy and nvmath-python "
+            "(cuDSS) for Fast mode Confirm's GPU solve, absolute; empty solves on the CPU.",
+        ),
+    ),
+    requires_project=False,
+    mutates=False,
+)
+def compute_set_confirm_python(ctx: CommandContext, path: str) -> dict[str, Any]:
+    """Store the Python Confirm's GPU solve runs in, once it has shown it can import CuPy and
+    nvmath (ADR-0050). Refused, not stored, when it cannot: a path that fails at the first Confirm
+    would be found minutes later. Empty clears it."""
+    from stokes.fast.confirm import probe_gpu_python
+
+    wanted = (path or "").strip()
+    if wanted:
+        found = probe_gpu_python(wanted)
+        if not found["ok"]:
+            raise ValidationError(
+                f"{wanted}: {found['detail']}",
+                code="compute.confirm_python_unusable",
+                details={"path": wanted, **found},
+            )
+    else:
+        found = {"ok": False, "detail": "Confirm solves on the CPU"}
+    _store(ctx).set(".".join((*COMPUTE_PATH, "confirm_gpu_python")), wanted, "user", None)
+    return {"confirm_gpu_python": wanted, **found}
 
 
 @command(

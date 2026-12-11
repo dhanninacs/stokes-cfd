@@ -77,6 +77,10 @@ def _outlet_names(_node: object, value: Any) -> Any:  # Any: stored JSON
     return value
 
 
+#: Where a foamRun engine solves its pressure (ADR-0051): GAMG on the CPU, or on the GPU with
+#: NVIDIA AmgX (`gpu`) or FoamWin's gpuAMG (`gpu_amg`, win.17).
+PRESSURE_SOLVERS: tuple[str, ...] = ("cpu", "gpu", "gpu_amg")
+
 #: The under-relaxation factors a user may set (ADR-0045). Each is optional: unset, the engine's
 #: own value is written (see `stokes.compile.relaxation`).
 RELAXATION_PARAMS: tuple[str, ...] = (
@@ -117,6 +121,29 @@ SOLVER_PATH = "/solver"
 
 #: The values the model accepts; the catalogue says which engine offers which.
 TURBULENCE: tuple[str, ...] = MODEL_NAMES
+#: ADR-0052: the mechanisms (stokes.physics.species.mechanism.SOURCES), combustion models and
+#: composition bases of the species engine.
+SPECIES_MECHANISMS: tuple[str, ...] = ("gri30", "h2o2", "file")
+COMBUSTION_MODELS: tuple[str, ...] = ("laminar", "EDC")
+#: Where the species engine integrates each cell's chemistry (ADR-0053).
+CHEMISTRY_SOLVERS: tuple[str, ...] = ("cpu", "gpu")
+COMPOSITION_BASES: tuple[str, ...] = ("mass", "mole")
+#: A species name as mechanisms spell them (CH2(S), C2H5+), and a composition's characters; the
+#: grammar itself is checked against the mechanism (stokes.physics.species.composition).
+SPECIES_NAME_PATTERN = r"[A-Za-z][A-Za-z0-9()\-+*_]{0,31}"
+COMPOSITION_PATTERN = r"[A-Za-z0-9()\-+*_:=.,; ]{0,4000}"
+#: The settings only the species engine reads (ADR-0052 decision 4).
+SPECIES_PARAMS: tuple[str, ...] = (
+    "mechanism",
+    "mechanism_file",
+    "reactions",
+    "combustion_model",
+    "chemistry_solver",
+    "inert_specie",
+    "composition_basis",
+    "initial_composition",
+    "initial_temperature",
+)
 
 
 def solver_specs() -> tuple[NodeSpec, ...]:
@@ -181,6 +208,94 @@ def solver_specs() -> tuple[NodeSpec, ...]:
                     default=0.02897,
                     validate=_positive_solver_value,
                     doc="Gas molecular mass; stored in kg/mol.",
+                ),
+                # ADR-0052: species transport and combustion, read by of14.multicomponentFluid.
+                ParamSpec(
+                    "mechanism",
+                    "enum",
+                    label="Reaction mechanism",
+                    default="gri30",
+                    choices=SPECIES_MECHANISMS,
+                    doc="Species engine only: the species, thermo, transport and reactions. gri30 "
+                    "is GRI-Mech 3.0 (methane, natural gas); h2o2 is hydrogen-oxygen; file reads "
+                    "a Cantera YAML mechanism named in Mechanism file.",
+                ),
+                ParamSpec(
+                    "mechanism_file",
+                    "string",
+                    label="Mechanism file",
+                    default="",
+                    pattern=r"[^\n\r\x00]{0,1024}",
+                    doc="Species engine with mechanism file: a Cantera YAML mechanism, inside the "
+                    "project folder or your home folder, at most 4 MiB.",
+                ),
+                ParamSpec(
+                    "reactions",
+                    "bool",
+                    label="Reactions",
+                    default=True,
+                    doc="Species engine only: on solves finite-rate chemistry; off transports and "
+                    "mixes the species without reacting them.",
+                ),
+                ParamSpec(
+                    "combustion_model",
+                    "enum",
+                    label="Combustion model",
+                    default="laminar",
+                    choices=COMBUSTION_MODELS,
+                    doc="Species engine with reactions: laminar uses each cell's own kinetics; "
+                    "EDC (eddy-dissipation concept) limits them by turbulent mixing and needs a "
+                    "RAS turbulence model.",
+                ),
+                ParamSpec(
+                    "chemistry_solver",
+                    "enum",
+                    label="Chemistry solver",
+                    default="cpu",
+                    choices=CHEMISTRY_SOLVERS,
+                    doc="Species engine with reactions: where each cell's chemistry is "
+                    "integrated. cpu: OpenFOAM's seulex, cell by cell (the default). gpu, "
+                    "experimental: every cell at once on an NVIDIA GPU, the same mechanism (one "
+                    "process: Cores must be 1; needs FoamWin's bin/amgx with libgpuChemistry.dll). "
+                    "About 6x faster on a hydrogen counter-flow ignition, but its flame does not "
+                    "yet match seulex's: run to steady state it settled in a different place, for "
+                    "a cause still open. Use it for previews, not results.",
+                ),
+                ParamSpec(
+                    "inert_specie",
+                    "string",
+                    label="Inert species",
+                    default="N2",
+                    pattern=SPECIES_NAME_PATTERN,
+                    doc="Species engine only: the species whose mass fraction makes the rest sum "
+                    "to one (OpenFOAM's defaultSpecie).",
+                ),
+                ParamSpec(
+                    "composition_basis",
+                    "enum",
+                    label="Composition basis",
+                    default="mass",
+                    choices=COMPOSITION_BASES,
+                    doc="Species engine only: whether compositions are mass or mole fractions.",
+                ),
+                ParamSpec(
+                    "initial_composition",
+                    "string",
+                    label="Initial composition",
+                    default="O2: 0.233, N2: 0.767",
+                    pattern=COMPOSITION_PATTERN,
+                    doc="Species engine only: the mixture the domain starts with, as "
+                    "'SPECIES: fraction' pairs; they must sum to 1.",
+                ),
+                ParamSpec(
+                    "initial_temperature",
+                    "quantity",
+                    label="Initial temperature",
+                    dimension="temperature",
+                    default=0.0,
+                    doc="Species engine only: the temperature the domain starts at; zero takes the "
+                    "material's reference temperature. A flame needs a hot start or a hot inlet "
+                    "to ignite.",
                 ),
                 ParamSpec(
                     "transient",
@@ -360,6 +475,23 @@ def solver_specs() -> tuple[NodeSpec, ...]:
                     "solved.",
                 ),
                 ParamSpec(
+                    "pressure_solver",
+                    "enum",
+                    label="Pressure solver",
+                    default="cpu",
+                    choices=PRESSURE_SOLVERS,
+                    doc="Where a foamRun engine (of14.incompressibleFluid, of14.fluid) solves its "
+                    "pressure equation: cpu (GAMG, the default), gpu (NVIDIA AmgX) or gpu_amg "
+                    "(FoamWin's own gpuAMG, symmetric equations only). Both GPU solvers need "
+                    "FoamWin's bin/amgx and the CUDA 12 runtime; with FoamWin v14.0.0-win.17 or "
+                    "later they run on any number of cores (the ranks gather to one GPU) and read "
+                    "cyclic patches, older installs run AmgX on one core without cyclic patches. "
+                    "They pay on meshes of about a million cells and up: at 1-1.7M cells gpuAMG "
+                    "was 7-34% faster per step than AmgX and twice GAMG on one core. For "
+                    "gpu.simple (gpuSimpleFoam) gpu means AmgX and gpu_amg gpuAMG. The coupled "
+                    "engines ignore it.",
+                ),
+                ParamSpec(
                     "cores",
                     "int",
                     label="Cores",
@@ -430,6 +562,7 @@ def settings_summary(node: Any) -> dict[str, Any]:
             "energy",
             "density_model",
             "molar_mass",
+            *SPECIES_PARAMS,
             "transient",
             "delta_t",
             "end_time",
@@ -443,6 +576,7 @@ def settings_summary(node: Any) -> dict[str, Any]:
             "write_interval",
             "residual_target",
             *RELAXATION_PARAMS,
+            "pressure_solver",
             "cores",
             "adjoint_objective",
             "adjoint_outlets",

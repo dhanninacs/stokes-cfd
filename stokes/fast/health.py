@@ -105,6 +105,52 @@ def instability(
     return ""
 
 
+def wall_fallback(requested: str, in_force: str) -> bool:
+    """Whether a run that ran away should start again with the wall function off (ADR-0047
+    addendum 6, decision 36): it was left to ``auto`` and is in force. The wall function replaces
+    the closure's eddy viscosity in a wall cell, which can leave a lattice near its limit with less
+    damping, so the first recovery drops it before the lattice speed is halved. An explicit
+    ``spalding`` is the caller's choice and is not overridden; ``off`` has nothing to drop."""
+    return requested == "auto" and in_force == "spalding"
+
+
+def sa_fallback(requested: str, closure: str, turbulent: bool) -> bool:
+    """Whether a run that ran away should start again with the LES closure in place of
+    Spalart-Allmaras (ADR-0047 addendum 8, decision 43): the model is in force because the preview
+    follows the solve (``requested`` is ``auto``). Spalart-Allmaras has no eddy viscosity in the
+    wall layer to hold a flat wall's near-wall cells stable above a cell Reynolds number of about
+    50, where the LES closure's strain-based viscosity does (measured on a square duct). A model
+    asked for by name is the caller's choice and is not overridden."""
+    return requested == "auto" and closure == "spalart_allmaras" and turbulent
+
+
+def guard_response(
+    requested: str,
+    closure: str,
+    turbulent: bool,
+    sa_dropped: bool,
+    wall_requested: str,
+    wall_in_force: str,
+    lowered: bool,
+) -> str:
+    """What a guard that holds the flow for ``RESTRICTIVE_FRAMES`` frames in a row is answered
+    with: ``sa`` (start again with the LES closure in place of Spalart-Allmaras), ``wall`` (start
+    again with the wall function off) or ``speed`` (halve the lattice speed, the answer to a
+    restrictive core).
+
+    **The speed is halved first.** A restrictive core (a dense plate exchanger) makes the guard
+    hold its throats whatever the closure, and halving the lattice speed is its cure; so
+    Spalart-Allmaras, which the preview follows from the solve, is dropped only when the guard
+    still holds after the speed has been lowered (``lowered``). The wall function goes next, and
+    only after Spalart-Allmaras went (a run that never followed a RANS model keeps the speed
+    halving it always had)."""
+    if sa_fallback(requested, closure, turbulent) and lowered:
+        return "sa"
+    if sa_dropped and wall_fallback(wall_requested, wall_in_force):
+        return "wall"
+    return "speed"
+
+
 @dataclass
 class Health:
     """The judged frames of one lattice start: whether the run has run away."""

@@ -46,7 +46,7 @@ CODES: tuple[str, ...] = (
     "setup.profile_reverses",
     "setup.profile_invalid",
 )
-STEADY_ONLY_ENGINES: tuple[str, ...] = ("coupled.simple",)
+STEADY_ONLY_ENGINES: tuple[str, ...] = ("coupled.simple", "coupled.gpu", "gpu.simple")
 INFLOWS: tuple[str, ...] = ("velocity", "mass_flow")
 WORDS = {"velocity": "speed", "mass_flow": "mass flow", "pressure": "pressure"}
 

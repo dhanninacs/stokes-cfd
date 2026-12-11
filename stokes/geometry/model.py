@@ -153,6 +153,9 @@ DIRECTIONS: tuple[str, ...] = ("normal", "components", "vector")
 TURBULENCE_INPUTS: tuple[str, ...] = ("intensity_ratio", "intensity_length")
 SHEARS: tuple[str, ...] = ("no_slip", "slip")
 THERMALS: tuple[str, ...] = ("adiabatic", "temperature", "heat_flux", "convection")
+#: The characters of a species composition (ADR-0052): 'SPECIES: fraction' pairs. The grammar is
+#: checked against the mechanism by stokes.physics.species.composition.
+COMPOSITION_PATTERN = r"[A-Za-z0-9()\-+*_:=.,; ]{0,4000}"
 """The choices of the boundary's other enums: ``direction``, ``turbulence``, ``shear`` and
 ``thermal``. The first choice of each is its default, and the catalogue's ``when`` mappings name
 them."""
@@ -658,6 +661,27 @@ def _boundary_spec() -> NodeSpec:
                 "temperature",
                 300.0,
                 "Pressure outlet: the temperature of fluid that flows back in.",
+            ),
+            # ADR-0052: the species engine's mixtures, as 'SPECIES: fraction' text checked against
+            # the mechanism when the case is built (stokes.physics.species.composition).
+            ParamSpec(
+                "composition",
+                "string",
+                label="Composition",
+                default="",
+                pattern=COMPOSITION_PATTERN,
+                doc="Inlets, species engine only: the mixture that flows in, as 'SPECIES: "
+                "fraction' pairs summing to 1 (mass or mole, as the settings say); empty takes "
+                "the initial composition.",
+            ),
+            ParamSpec(
+                "backflow_composition",
+                "string",
+                label="Backflow composition",
+                default="",
+                pattern=COMPOSITION_PATTERN,
+                doc="Pressure outlet, species engine only: the mixture of fluid that flows back "
+                "in; empty takes the initial composition.",
             ),
             switch(
                 "turbulence",

@@ -27,7 +27,7 @@ if TYPE_CHECKING:
     from stokes.physics.conditions.profiles import TimeProfile
 
 #: The engine that solves steady flow only (ADR-0044): it cannot follow a value in time.
-STEADY_ONLY_ENGINES: tuple[str, ...] = ("coupled.simple",)
+STEADY_ONLY_ENGINES: tuple[str, ...] = ("coupled.simple", "coupled.gpu", "gpu.simple")
 
 
 def boundary_profiles(project: Any, node: Any) -> dict[str, TimeProfile]:  # Any: model

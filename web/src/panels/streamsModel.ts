@@ -2,6 +2,7 @@
  * Each fluid stream's flow, pressure drop and heat, as `results.streams` answers them, in the words and
  * numbers the Results card shows. Pure, so the rows and the balance line are tested without a browser.
  */
+import { prettyUnit } from "../util/units";
 
 export interface Stream {
   region: string;
@@ -65,8 +66,8 @@ function sig(v: number, digits = 4): string {
 
 /** One stream as the card's row: name, flow, pressure drop, temperatures and heat, each "-" when unknown. */
 export function streamRow(s: Stream, units: StreamsAnswer["units"]): { name: string; flow: string; dp: string; temps: string; heat: string } {
-  const flow = s.massFlow === null ? "-" : units.massFlow === "kg/s" ? `${sig(s.massFlow * 1000)} g/s` : `${sig(s.massFlow)} ${units.massFlow}`;
-  const dp = s.pressureDrop === null ? "-" : `${sig(s.pressureDrop)} ${units.pressure}`;
+  const flow = s.massFlow === null ? "-" : units.massFlow === "kg/s" ? `${sig(s.massFlow * 1000)} g/s` : `${sig(s.massFlow)} ${prettyUnit(units.massFlow)}`;
+  const dp = s.pressureDrop === null ? "-" : `${sig(s.pressureDrop)} ${prettyUnit(units.pressure)}`;
   const temps = s.tIn === null || s.tOut === null ? "-" : `${sig(s.tIn, 5)} → ${sig(s.tOut, 5)} K`;
   const heat = s.heat === null ? "-" : `${s.heat > 0 ? "+" : ""}${sig(s.heat)} W`;
   return { name: s.region, flow, dp, temps, heat };

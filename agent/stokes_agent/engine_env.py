@@ -89,6 +89,14 @@ UTILITIES: tuple[str, ...] = (
     "gmshToFoam",
     # ADR-0044: built into the user's OpenFOAM tree (`FOAM_USER_APPBIN`, on the captured PATH).
     "coupledSimpleFoam",
+    # ADR-0049: its AmgX (GPU) build, under its own name; FoamWin's is `bin/amgx` (native_env).
+    "coupledSimpleFoamAmgX",
+    # ADR-0054: gpuSimpleFoam, the incompressible SIMPLE iteration on the GPU; FoamWin's is
+    # `bin/amgx` (native_env), a Linux build is in the user's OpenFOAM tree.
+    "gpuSimpleFoam",
+    # ADR-0052: the species engine's first step turns the staged CHEMKIN mechanism into
+    # `constant/reactions` and `constant/thermo`.
+    "chemkinToFoam",
 )
 
 # The ordinary environment a process needs, and nothing else.
@@ -479,27 +487,74 @@ def mpi_launcher(env: EngineEnv) -> str | None:
     return shutil.which("mpiexec", path=env.env.get("PATH", ""))
 
 
+#: The programs a normal install may lack, and what to do: (on FoamWin, on another host).
+_MISSING: dict[str, tuple[str, str]] = {
+    "coupledSimpleFoam": (
+        "coupledSimpleFoam is not in this FoamWin install (FoamWin releases before "
+        "v14.0.0-win.6 do not include it). Install a newer FoamWin, build it into this "
+        "one with FoamWin's scripts/build-coupled.sh, or run this case on a WSL or Linux "
+        "host where it is installed. Or choose another engine.",
+        "coupledSimpleFoam is not installed on this host. Build it from "
+        "github.com/dhanninacs/coupledSimpleFoam (./Allwmake with OpenFOAM 14 and Eigen), "
+        "then restart Stokes. Or choose another engine.",
+    ),
+    "coupledSimpleFoamAmgX": (
+        "The GPU build of coupledSimpleFoam is not in this FoamWin install (bin/amgx). "
+        "Build it with coupledSimpleFoam's tools/build-foamwin-amgx.sh, or choose the "
+        "coupled engine (CPU).",
+        "coupledSimpleFoamAmgX (the GPU build of coupledSimpleFoam) is not installed on this "
+        "host. Build it with NVIDIA AmgX as coupledSimpleFoam's doc/GPU-AMGX.md says, or "
+        "choose the coupled engine (CPU).",
+    ),
+    # ADR-0051: FoamWin's AmgX library for foamRun's pressure.
+    "libamgxSolvers": (
+        "The GPU pressure solver (AmgX) needs FoamWin v14.0.0-win.9 or later, whose "
+        "bin/amgx has libamgxSolvers.dll, and the CUDA 12 runtime (CUDA_PATH, "
+        "FOAMWIN_CUDA_BIN or the nvidia-*-cu12 pip wheels). Install them, or set the "
+        "pressure solver to CPU.",
+        "The GPU pressure solver (AmgX) is available on native Windows with FoamWin only; "
+        "set the pressure solver to CPU on this host.",
+    ),
+    # ADR-0051 addendum (2026-12-11): FoamWin's own gpuAMG library.
+    "libgpuAMGSolvers": (
+        "The gpuAMG pressure solver needs FoamWin v14.0.0-win.17 or later, whose bin/amgx has "
+        "libgpuAMGSolvers.dll, and the CUDA 12 runtime (CUDA_PATH, FOAMWIN_CUDA_BIN or the "
+        "nvidia-*-cu12 pip wheels). Install them, or choose another pressure solver.",
+        "The gpuAMG pressure solver is available on native Windows with FoamWin only; choose "
+        "another pressure solver on this host.",
+    ),
+    # ADR-0054: gpuSimpleFoam.
+    "gpuSimpleFoam": (
+        "gpuSimpleFoam is not in this FoamWin install (bin/amgx), or the CUDA 12 runtime was not "
+        "found: it needs FoamWin v14.0.0-win.13 or later and CUDA_PATH, FOAMWIN_CUDA_BIN or the "
+        "nvidia-*-cu12 pip wheels. Install them, or choose the OpenFOAM 14 incompressible engine.",
+        "gpuSimpleFoam is not installed on this host. Build it from "
+        "github.com/dhanninacs/gpuSimpleFoam (./Allwmake with OpenFOAM 14, CUDA 12 and AmgX), "
+        "then restart Stokes. Or choose the OpenFOAM 14 incompressible engine.",
+    ),
+    # ADR-0053: coupledSimpleFoam's GPU chemistry model for the species engine.
+    "libgpuChemistry": (
+        "The GPU chemistry solver needs coupledSimpleFoam's libgpuChemistry.dll and gpuchem.dll "
+        "in this FoamWin install's bin/amgx (its src/gpuChemistry builds them) and an NVIDIA "
+        "GPU. Install them, or set the chemistry solver to CPU.",
+        "The GPU chemistry solver is available on native Windows with FoamWin only; set the "
+        "chemistry solver to CPU on this host.",
+    ),
+}
+
+
 def missing_utility_reason(env: EngineEnv, name: str) -> str:
     """Why a program cannot run, and what to do: plain words for one a user installs.
 
     **coupledSimpleFoam is the one a normal install lacks** (ADR-0044): FoamWin releases before
-    v14.0.0-win.6 do not ship it, and a Linux OpenFOAM install never does. Every other program keeps
-    the plain "not on the engine's PATH".
+    v14.0.0-win.6 do not ship it, and a Linux OpenFOAM install never does; its GPU build and
+    FoamWin's AmgX library (ADR-0049, ADR-0051) likewise. Every other program keeps the plain
+    "not on the engine's PATH".
     """
-    if name == "coupledSimpleFoam":
-        if env.native_tools:
-            return (
-                "coupledSimpleFoam is not in this FoamWin install (FoamWin releases before "
-                "v14.0.0-win.6 do not include it). Install a newer FoamWin, build it into this "
-                "one with FoamWin's scripts/build-coupled.sh, or run this case on a WSL or Linux "
-                "host where it is installed. Or choose another engine."
-            )
-        return (
-            "coupledSimpleFoam is not installed on this host. Build it from "
-            "github.com/dhanninacs/coupledSimpleFoam (./Allwmake with OpenFOAM 14 and Eigen), "
-            "then restart Stokes. Or choose another engine."
-        )
-    return f"{name} is not on the engine's PATH"
+    found = _MISSING.get(name)
+    if found is None:
+        return f"{name} is not on the engine's PATH"
+    return found[0] if env.native_tools else found[1]
 
 
 def mpi_unavailable_reason(env: EngineEnv) -> str:

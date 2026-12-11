@@ -99,10 +99,15 @@ def legacy_basis(snap: SolveSnapshot) -> str:
     body.pop("cells")  # added for the coupled writer; never in the basis (the mesh basis is)
     for name in ("relax_pressure", "relax_velocity", "relax_turbulence", "relax_energy"):
         body.pop(name)  # added with the user's relaxation factors; out of the basis while unset
+    body.pop("pressure_solver")  # ADR-0051: out of the basis while the pressure is on the CPU
+    body.pop("species")  # ADR-0052: the species engine's only; out of the basis when None
+    body.pop("orthogonal")  # ADR-0053: out of the basis while the mesh is not known orthogonal
     for patch in body["patches"]:
         for name in (*THERMAL_FIELDS, *TURBULENCE_FIELDS):
             patch.pop(name)
         patch.pop("mass_flow")  # added with the mass-flow inlet; dropped from the basis when None
+        patch.pop("normal_speed")  # added with multi-plane normal inlets; dropped when None
+        patch.pop("composition")  # ADR-0052: dropped from the basis when None
         for name in PROFILE_FIELDS:  # added with time profiles; dropped from the basis when None
             patch.pop(name)
     doc: dict[str, Any] = {

@@ -138,10 +138,16 @@ def test_current_profile_lists_are_unchanged() -> None:
         "gmshToFoam",
         # ADR-0044: the coupled solver (no arguments) and the monitors after it (-latestTime).
         "coupledSimpleFoam",
+        # ADR-0049: its AmgX (GPU) build, also without arguments.
+        "coupledSimpleFoamAmgX",
+        # ADR-0054: gpuSimpleFoam, the incompressible case on one GPU; no arguments.
+        "gpuSimpleFoam",
         "foamPostProcess",
+        "chemkinToFoam",  # ADR-0052: the species engine's mechanism conversion
     }
     assert current == jobs.ALLOWED_UTILITIES
-    assert ALLOWED_FLAGS["foamRun"]["-solver"].pattern == r"^(incompressibleFluid|fluid)$"
+    solvers = r"^(incompressibleFluid|fluid|multicomponentFluid)$"
+    assert ALLOWED_FLAGS["foamRun"]["-solver"].pattern == solvers
     assert ALLOWED_FLAGS["blockMesh"] == {}
     # ADR-0042: `topoSet` runs on a Stokes case too now, and still takes no argument there.
     assert ALLOWED_FLAGS["topoSet"] == {}

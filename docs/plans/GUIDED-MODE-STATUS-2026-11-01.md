@@ -1,6 +1,6 @@
 # Guided mode: status after the first real run (2026-11-01, laptop)
 
-Built on branch `windows` on top of the uncommitted Nov-1 tree (copied from MINIME `Y:\stokes-windows`):
+Built on branch `windows` on top of the uncommitted Nov-1 tree (copied from a network share):
 - `d9b2829` Brief B: boundary form shows only the kind's parameters; a material on a body also sends `mesh.body_role fluid` (sets `domain_part`); Next-step "Define boundaries" opens the guided Boundaries card.
 - `dae06fa` Brief A: guided mode (default): flow strip over the viewport, six step cards (`web/src/guided/`), Tree toggle (`Ctrl+B`), Guided/Full switch at the strip's right end. Mode is kept in `localStorage` (the workspace schema would refuse a `mode` key; a Python schema change is needed to persist it in the workspace document).
 - a polish commit after this note (run status line, pick-by-list for hidden faces, fluid-body-based mesh presets, results chips load results, report disabled before a run).

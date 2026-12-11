@@ -12,7 +12,7 @@ const press = async (re) => {
 };
 await press(/^Solve$/);
 await page.waitForTimeout(2500);
-await page.screenshot({ path: '/home/chandra/r101/shots/solve-panel.png' });
+await page.screenshot({ path: '.local/r101/shots/solve-panel.png' });
 const text = await page.innerText('body');
 const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
 const i = lines.findIndex((l) => /SOLVE|Engine|engine/i.test(l));

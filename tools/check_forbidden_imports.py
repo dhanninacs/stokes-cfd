@@ -51,6 +51,9 @@ HEAVY_ALLOWED_PREFIXES: tuple[str, ...] = (
     "stokes.explore",  # scipy, pymoo, scikit-learn, SALib (ADR-0016), lazily inside functions
     "stokes.post",  # server-side VTK extraction
     "stokes.physics.materials",  # CoolProp and Cantera, inside the materials worker process only
+    # SciPy for Fast mode's Confirm only (ADR-0050): its connectivity and its CPU sparse LU, lazily
+    # inside functions and in the solve's own worker process. Covers confirm and confirm_solver.
+    "stokes.fast.confirm",
 )
 AGENT_ALLOWED_HEAVY: tuple[str, ...] = ("vtk", "vtkmodules")
 

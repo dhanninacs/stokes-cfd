@@ -71,7 +71,9 @@ export function groupSettingsFields(
  * Solver: the flow model (`turbulence`), `iterations` and the residual target are the real fields (the Run card writes the last two).
  */
 export const BASIC_MESH: readonly string[] = ["base_size", "layers", "speed"];
-export const BASIC_SOLVER: readonly string[] = ["turbulence", "iterations", "residual_target"];
+// The engine and the pressure solver are Basic (ADR-0051): where a case is solved, CPU or GPU, is a first-run
+// choice, and the Guided Run card offers both.
+export const BASIC_SOLVER: readonly string[] = ["engine", "turbulence", "iterations", "residual_target", "pressure_solver"];
 
 /** The section the Solve tree's Initialisation row opens (it exists only for a turbulent run). */
 export const INITIAL_TURBULENCE_SECTION = "solver-initial";
@@ -95,10 +97,56 @@ export function findingsTouch(findings: readonly { nodes: readonly string[] }[],
 }
 
 /** The user's under-relaxation factors (ADR-0045); each is empty for the engine's own value. */
+/** Readable words for solver settings whose stored values are short codes (the Pressure solver, ADR-0051). */
+const SOLVER_OPTION_LABELS: Record<string, Record<string, string>> = {
+  pressure_solver: { cpu: "CPU (GAMG)", gpu: "GPU (AmgX)", gpu_amg: "GPU (gpuAMG)" },
+  mechanism: { gri30: "GRI-Mech 3.0 (methane/natural gas, 53 species)", h2o2: "Hydrogen/oxygen (10 species)", file: "Cantera YAML file" },
+  combustion_model: { laminar: "Laminar (finite rate)", EDC: "Eddy dissipation concept (turbulent)" },
+  chemistry_solver: { cpu: "CPU (OpenFOAM's seulex)", gpu: "GPU, experimental (1 core)" },
+  composition_basis: { mass: "Mass fractions", mole: "Mole fractions" },
+};
+
+/** The species and combustion engine (ADR-0052): its settings show only when it is chosen. */
+export const SPECIES_ENGINE = "of14.multicomponentFluid";
+
+/** The species engine's own settings, in the order its section lists them. */
+export const SPECIES_FIELDS: readonly string[] = [
+  "mechanism",
+  "mechanism_file",
+  "reactions",
+  "combustion_model",
+  "chemistry_solver",
+  "inert_specie",
+  "composition_basis",
+  "initial_composition",
+  "initial_temperature",
+];
+
+/**
+ * The species settings a run cannot do without, Basic while the species engine is chosen: which
+ * mechanism (and its file), what fills the domain at the start and how hot, and the combustion model.
+ * The rest (reactions, inert specie, basis) stay under Advanced.
+ */
+export const SPECIES_BASIC: readonly string[] = ["mechanism", "mechanism_file", "combustion_model", "initial_composition", "initial_temperature"];
+
+/** The word a solver setting's option shows: its label, or the stored value. */
+export function solverOptionLabel(name: string, value: string): string {
+  return SOLVER_OPTION_LABELS[name]?.[value] ?? value;
+}
+
+/** The section the species settings live in. */
+export const SPECIES_SECTION = "solver-species";
+
 export const RELAXATION_FIELDS: readonly string[] = ["relax_pressure", "relax_velocity", "relax_turbulence", "relax_energy"];
 
 export const SOLVER_SETTINGS_SECTIONS: readonly SettingsSectionSpec[] = [
   { id: "solver-model", title: "Model", description: "Choose the solver and how to model the flow and heat transfer.", fields: ["engine", "turbulence", "energy", "density_model", "molar_mass", "transient"] },
+  {
+    id: SPECIES_SECTION,
+    title: "Species and combustion",
+    description: "The reaction mechanism, the combustion model and what fills the domain at the start. Compositions are 'SPECIES: fraction' pairs, e.g. 'O2: 0.21, N2: 0.79'; they are normalised, and the inert species takes what is left in every cell.",
+    fields: SPECIES_FIELDS,
+  },
   {
     id: "solver-transient",
     title: "Transient",
@@ -116,7 +164,7 @@ export const SOLVER_SETTINGS_SECTIONS: readonly SettingsSectionSpec[] = [
     defaultOpen: false,
   },
   { id: "solver-output", title: "Output", description: "Choose how often results are saved.", fields: ["write_interval"], defaultOpen: false },
-  { id: "solver-execution", title: "Execution", description: "1 runs serially; larger counts use MPI.", fields: ["host", "cores"], defaultOpen: false },
+  { id: "solver-execution", title: "Execution", description: "1 runs serially; larger counts use MPI. gpuSimpleFoam and the GPU chemistry solver run on 1; the GPU pressure solvers on any count with FoamWin win.17.", fields: ["host", "cores", "pressure_solver"], defaultOpen: false },
   { id: "solver-result", title: "Result slice", description: "Position a cutting plane for inspecting the solution.", fields: ["slice_origin", "slice_normal"], defaultOpen: false },
 ];
 
@@ -156,6 +204,8 @@ export interface SolverContext {
   transient: boolean;
   /** The engine id, when known: the coupled engine relaxes neither pressure nor velocity. */
   engine?: string;
+  /** The species engine's mechanism source (ADR-0052): the file field shows for `file` only. */
+  mechanism?: string;
 }
 
 /**
@@ -167,7 +217,7 @@ function relaxationIncluded(name: string, context: SolverContext): boolean {
   if (context.transient) return false;
   if (name === "relax_energy") return context.energy;
   if (name === "relax_turbulence") return context.turbulence !== "laminar";
-  return context.engine !== "coupled.simple";
+  return context.engine !== "coupled.simple" && context.engine !== "coupled.gpu";
 }
 
 const TRANSIENT_FIELDS: readonly string[] = ["delta_t", "end_time", "adjustable_time_step", "max_courant", "write_time", "time_average", "average_start"];
@@ -180,7 +230,14 @@ const ENERGY_FIELDS: readonly string[] = ["density_model", "molar_mass", "gravit
  * the rule does not know (a schema extension) stays visible. It hides only: a stored value is never cleared.
  */
 export function solverSettingIncluded(name: string, context: SolverContext): boolean {
+  const species = context.engine === SPECIES_ENGINE;
+  if (name === "mechanism_file") return species && context.mechanism === "file";
+  if (SPECIES_FIELDS.includes(name)) return species;
+  // The species engine is an ideal-gas mixture with the energy equation always on: nothing to choose.
+  if (species && (name === "energy" || name === "density_model" || name === "molar_mass")) return false;
   if (RELAXATION_FIELDS.includes(name)) return relaxationIncluded(name, context);
+  // foamRun engines only (ADR-0051): the coupled engines choose their own linear solver.
+  if (name === "pressure_solver") return context.engine !== "coupled.simple" && context.engine !== "coupled.gpu";
   if (TRANSIENT_FIELDS.includes(name)) return context.transient;
   if (INITIAL_TURBULENCE_FIELDS.includes(name)) return context.turbulence !== "laminar";
   if (ENERGY_FIELDS.includes(name)) return context.energy;

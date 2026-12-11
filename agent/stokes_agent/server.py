@@ -1163,11 +1163,14 @@ class AgentServer:
             raise _translate(exc) from exc
         return {"deleted": deleted}
 
-    async def _job_read(self, job: str, path: str, max_bytes: int = 1_048_576) -> dict[str, Any]:
-        """A text file inside a job folder, for a `postProcessing/` result."""
+    async def _job_read(
+        self, job: str, path: str, max_bytes: int = 1_048_576, offset: int = 0
+    ) -> dict[str, Any]:
+        """A text file inside a job folder, for a `postProcessing/` result; ``offset`` is where to
+        start (negative: from the end)."""
 
         def work() -> dict[str, Any]:
-            return self._job_store().read(job, path, max_bytes)
+            return self._job_store().read(job, path, max_bytes, offset)
 
         try:
             return await asyncio.to_thread(work)
@@ -1677,7 +1680,7 @@ def _cut_units(
     extract: Any, engine: str | None, job_dir: Path, cut: dict[str, Any]
 ) -> dict[str, str]:
     """A plane or iso cut's unit table: the engine's, or read from an imported case's files."""
-    if engine != extract.EXTERNAL_ENGINE:
+    if not extract.discovers(engine):
         return dict(extract.units_for(engine))
     names = sorted(cut.get("fields") or {})
     return dict(extract.case_units(job_dir, float(cut.get("time", 0.0)), names))

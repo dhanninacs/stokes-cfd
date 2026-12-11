@@ -5,10 +5,11 @@
  * Small on purpose: 300 px wide, two to five controls, no scrolling at 900 px tall.
  */
 import type { ReactNode } from "react";
-import { ChevronDown, ChevronUp } from "lucide-react";
+import { ChevronDown, ChevronUp, ListTree } from "lucide-react";
 import { Button } from "../components/ui";
 import { GUIDED_STEPS, nextStepId, type GuidedStep } from "./guidedModel";
 import { selectStep, useGuided } from "./modeStore";
+import { FULL_TREE, openInFullTree } from "./fullTree";
 
 const WORDS: Record<GuidedStep["id"], string> = {
   geometry: "Geometry",
@@ -50,6 +51,17 @@ export default function GuidedCard({ step, children }: { step: GuidedStep; child
       {!folded && (
         <>
           <div className="guided-card-body">{children}</div>
+          {/* The settings beyond the card are in the full tree: say what, and go there in one click. */}
+          <button
+            type="button"
+            className="guided-more-link link no-drag"
+            title={`In the full tree: ${FULL_TREE[step.id].more}`}
+            onClick={() => openInFullTree(step.id)}
+            data-ws="guided-full-tree"
+          >
+            <ListTree size={12} aria-hidden="true" />
+            More {WORDS[step.id].toLowerCase()} settings in the full tree
+          </button>
           {next !== null && step.state === "done" && (
             <footer className="guided-card-foot">
               <Button variant="primary" onClick={() => selectStep(next)} data-ws="guided-next">

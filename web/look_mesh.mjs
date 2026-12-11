@@ -1,6 +1,6 @@
 import { chromium } from 'playwright';
 const URL = process.argv[2];
-const OUT = '/home/chandra/r102/view';
+const OUT = '.local/r102/view';
 const browser = await chromium.launch({ args: ['--no-sandbox'] });
 const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
 await page.goto(URL, { waitUntil: 'domcontentloaded' });

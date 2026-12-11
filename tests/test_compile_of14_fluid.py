@@ -132,6 +132,24 @@ def test_a_non_orthogonal_mesh_gets_limited_schemes_and_a_corrector() -> None:
     assert "nNonOrthogonalCorrectors 2;" in limited["system/fvSolution"]
 
 
+def test_an_orthogonal_mesh_runs_no_non_orthogonal_corrector() -> None:
+    """A blockMesh measures 0 degrees: a corrector there only repeats every pressure solve."""
+    square = fluid.write(dataclasses.replace(elbow(), orthogonal=True))
+    assert "nNonOrthogonalCorrectors 0;" in square["system/fvSolution"]
+    assert square["system/fvSchemes"] == fluid.write(elbow())["system/fvSchemes"]
+
+
+def test_the_mesh_check_decides_orthogonal_and_unknown_is_not() -> None:
+    from stokes.run.snapshot import _mesh_orthogonal
+
+    assert _mesh_orthogonal({"quality": {"max_non_ortho": 0.0}})
+    assert _mesh_orthogonal({"quality": {"max_non_ortho": "4.9"}})
+    assert not _mesh_orthogonal({"quality": {"max_non_ortho": 5.0}})
+    assert not _mesh_orthogonal({"quality": {}})
+    assert not _mesh_orthogonal({})
+    assert not _mesh_orthogonal({"quality": {"max_non_ortho": "n/a"}})
+
+
 def test_energy_convection_is_second_order_except_on_a_non_orthogonal_mesh() -> None:
     """Upwind raised h.a_v 10-20 % on a gyroid test section; a poor tet mesh keeps it."""
     steady = fluid.write(elbow())["system/fvSchemes"]

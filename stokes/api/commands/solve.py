@@ -19,7 +19,7 @@ from __future__ import annotations
 from typing import Any
 
 from stokes.api.registry import CommandContext, ParamDef, command
-from stokes.engines.catalogue import ENERGY_ENGINE, ENGINES, solves_energy
+from stokes.engines.catalogue import ENERGY_ENGINE, ENGINES, SPECIES_ENGINE, solves_energy
 from stokes.engines.catalogue import engine as find_engine
 from stokes.engines.model import SETTINGS_PATH, SOLVER_PATH
 from stokes.errors import ValidationError
@@ -81,7 +81,7 @@ def _params(values: dict[str, Any] | None, engine: str | None) -> dict[str, Any]
     if "engine" in out:
         out["engine"] = find_engine(str(out["engine"])).id
         if "energy" not in out:
-            out["energy"] = out["engine"] == ENERGY_ENGINE
+            out["energy"] = out["engine"] in (ENERGY_ENGINE, SPECIES_ENGINE)
         if out["engine"] != ENERGY_ENGINE and "density_model" not in out:
             out["density_model"] = "constant"
         find_engine(str(out["engine"]))  # raises SolveInvalid for an unknown id
@@ -460,6 +460,16 @@ def solve_check(ctx: CommandContext) -> dict[str, Any]:
     }
 
 
+def _species_message(params: Any, family: str) -> str:  # Any: node params
+    """What the species settings cannot be before a mesh exists (ADR-0052), or empty."""
+    edc = params.get("combustion_model") == "EDC"
+    if params.get("reactions", True) and edc and family != "RAS":
+        return "The EDC combustion model needs a RAS turbulence model; choose one or use laminar"
+    if params.get("mechanism") == "file" and not str(params.get("mechanism_file") or "").strip():
+        return "Name the Cantera YAML mechanism file, or choose a built-in mechanism"
+    return ""
+
+
 def _model_findings(settings: Any) -> list[dict[str, Any]]:  # Any: model node
     """Check the same engine/model contract even before a mesh exists."""
     from stokes.engines.turbulence import model
@@ -485,6 +495,8 @@ def _model_findings(settings: Any) -> list[dict[str, Any]]:  # Any: model node
             message = "Perfect-gas compressible flow requires the fluid engine and energy equation"
         elif spec.id == ENERGY_ENGINE and not params.get("energy"):
             message = "The fluid engine requires the energy equation"
+        elif spec.id == SPECIES_ENGINE and _species_message(params, turbulence.family):
+            message = _species_message(params, turbulence.family)
         else:
             return []
     return [
