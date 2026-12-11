@@ -4,6 +4,7 @@ import { PromptDialog } from "../components/PromptDialog";
 import { useStore } from "../state/store";
 import { Button, Switch } from "../components/ui";
 import FoamWinCard from "./FoamWinCard";
+import ConfirmGpuSection from "./ConfirmGpuSection";
 
 /**
  * Where OpenFOAM runs, and which install to use - the first section of Settings.
@@ -96,7 +97,7 @@ export default function ComputeSection() {
    * chose (`found_by: "user-added"`). Only the server can mark that: a scan sees a machine, not a
    * preference.
    */
-  const [configured, setConfigured] = useState<{ install?: string; installs?: InstallRow[] } | null>(null);
+  const [configured, setConfigured] = useState<{ install?: string; installs?: InstallRow[]; confirm_gpu_python?: string } | null>(null);
   /** The host choice, from `compute.get` and `compute.set_default`: which row is the default. */
   const [choice, setChoice] = useState<ComputeChoice | null>(null);
   const current = useMemo(() => hosts.find((h) => h.available) ?? hosts[0] ?? null, [hosts]);
@@ -119,7 +120,7 @@ export default function ComputeSection() {
         setProbes((was) => ({ ...was, [host]: answer }));
         // **And the configured list, which carries the "added by you" mark.** Refreshed with the
         // probe so the two cannot disagree about which installs exist.
-        const config = (await execute("compute.get")) as ComputeChoice & { installs?: InstallRow[] };
+        const config = (await execute("compute.get")) as ComputeChoice & { installs?: InstallRow[]; confirm_gpu_python?: string };
         setConfigured(config);
         setChoice(config);
         const found = answer.record?.default_install_id ?? answer.record?.installs?.[0]?.id;
@@ -400,6 +401,8 @@ export default function ComputeSection() {
             : `${cores} detected on this host.`}
         </p>
       </section>
+
+      <ConfirmGpuSection stored={configured?.confirm_gpu_python ?? ""} />
 
       <PromptDialog
         open={adding}

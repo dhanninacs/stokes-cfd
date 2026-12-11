@@ -238,30 +238,131 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 8px 12px 10px;
+  padding: 10px 12px 10px;
   border-radius: 12px;
-  pointer-events: none;
+  /* 2026-11-25: the legend is moved by a drag anywhere on it, so it takes the pointer (it is small, and it can
+     be dragged off whatever it covers or hidden from its toolbar). */
+  pointer-events: auto;
+  cursor: grab;
   user-select: none;
+  touch-action: none;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   color: var(--text);
+  transition: box-shadow 160ms ease;
 }
+/* Moved, it floats over the side panels too (it is fixed to the window then, not to the viewport). */
+.field-legend[data-moved],
+.field-legend-chip[style] {
+  z-index: 40;
+}
+.field-legend[data-dragging] {
+  cursor: grabbing;
+  box-shadow:
+    0 12px 32px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 var(--highlight);
+}
+.field-legend-blocks {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.field-legend[data-orient="horizontal"] .field-legend-blocks {
+  min-width: 240px;
+}
+
+/* The hover toolbar: a grip, the bar's direction, reset and hide. Out of the way until the pointer is on it. */
+.field-legend-tools {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--panel-solid);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3), inset 0 0 0 1px var(--panel-border);
+  opacity: 0;
+  transform: translateY(-2px);
+  transition: opacity 140ms ease, transform 140ms ease;
+}
+.field-legend:hover .field-legend-tools,
+.field-legend:focus-within .field-legend-tools {
+  opacity: 1;
+  transform: none;
+}
+.field-legend-grip {
+  margin: 0 3px;
+  color: var(--text-faint);
+}
+.field-legend-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.field-legend-tool:hover,
+.field-legend-tool:focus-visible {
+  background: var(--hover);
+  color: var(--text);
+  outline: none;
+}
+/* What a hidden legend leaves: a chip to bring it back. */
+.field-legend-chip {
+  position: absolute;
+  top: 62px;
+  left: calc(var(--slot-left, 0px) + 12px);
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
+  color: var(--text-muted);
+  font-size: 11px;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.field-legend-chip:hover {
+  color: var(--text);
+}
+
 .field-legend-title {
-  font-size: 11.5px;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding-right: 64px; /* room for the toolbar when it shows */
+  font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
+}
+.field-legend-unit {
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 450;
 }
 .field-legend-body {
   display: flex;
   gap: 8px;
-  height: 160px;
-  margin: 2px 0;
+  height: 168px;
+  margin: 4px 0 2px;
 }
 .field-legend-bar {
   position: relative;
-  width: 14px;
-  border: 1px solid var(--panel-border-strong);
-  border-radius: 3px;
+  width: 12px;
+  border-radius: 6px;
+  box-shadow:
+    inset 0 0 0 1px rgba(0, 0, 0, 0.25),
+    0 0 0 1px var(--panel-border);
 }
 /* The data reaches past this end of the colour range: a small cap says the end colour is "this or beyond". */
 .field-legend-bar[data-above]::before,
@@ -291,14 +392,68 @@
   color: var(--text-muted);
 }
 .field-legend-ticks li {
+  position: relative;
+  padding-left: 7px;
   line-height: 1;
+}
+/* A short tick mark joins each value to the bar. */
+.field-legend-ticks li::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: -2px;
+  width: 5px;
+  height: 1px;
+  background: var(--text-faint);
 }
 .field-legend-ticks li[data-end] {
   color: var(--text);
+  font-weight: 550;
 }
-/* R6: the two ends take a double-click (the legend itself takes no pointer, so the model stays pickable). */
+
+/* Horizontal: the bar runs along the bottom of the card, the values under it from low (left) to high. */
+.field-legend-body[data-orient="horizontal"] {
+  flex-direction: column;
+  gap: 5px;
+  width: 240px;
+  height: auto;
+}
+.field-legend-body[data-orient="horizontal"] .field-legend-bar {
+  width: auto;
+  height: 12px;
+}
+.field-legend-body[data-orient="horizontal"] .field-legend-ticks {
+  flex-direction: row-reverse;
+}
+.field-legend-body[data-orient="horizontal"] .field-legend-ticks li {
+  padding: 5px 0 0;
+}
+.field-legend-body[data-orient="horizontal"] .field-legend-ticks li::before {
+  top: -2px;
+  left: 50%;
+  width: 1px;
+  height: 5px;
+}
+.field-legend-body[data-orient="horizontal"] .field-legend-bar[data-above]::before {
+  top: 50%;
+  right: -8px;
+  left: auto;
+  transform: translateY(-50%);
+  border: 6px solid transparent;
+  border-right: 0;
+  border-left: 6px solid var(--text-muted);
+}
+.field-legend-body[data-orient="horizontal"] .field-legend-bar[data-below]::after {
+  top: 50%;
+  bottom: auto;
+  left: -8px;
+  transform: translateY(-50%);
+  border: 6px solid transparent;
+  border-left: 0;
+  border-right: 6px solid var(--text-muted);
+}
+
 .field-legend-ticks li[data-editable] {
-  pointer-events: auto;
   cursor: text;
 }
 /* R6 print size: the same legend, larger, so a screenshot is readable on paper. */
@@ -307,9 +462,6 @@
 }
 .field-legend--print .field-legend-bar {
   width: 22px;
-}
-.field-legend-title[data-editable] {
-  pointer-events: auto;
 }
 .field-legend-edit {
   width: 64px;

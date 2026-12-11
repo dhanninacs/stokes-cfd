@@ -1156,6 +1156,7 @@ class MeshService:
                 fidelity=fidelity,
                 layers=layers,
                 region_order=region_order,
+                notes=_gmsh_notes(job_status),
             ),
             self._cancel,
         )
@@ -1173,6 +1174,7 @@ class MeshService:
         fidelity: dict[str, Any] | None = None,
         layers: dict[str, Any] | None = None,
         region_order: list[str] | None = None,
+        notes: list[str] | None = None,
     ) -> None:
         """Set the result's final state on the session thread and emit the matching event.
 
@@ -1194,6 +1196,8 @@ class MeshService:
         if region_order:
             # The regions by the index the split gave them (ADR-0042): the run's merge needs it.
             result.meta["region_order"] = list(region_order)
+        if state == "done" and notes:
+            result.meta["warnings"] = [*(result.meta.get("warnings") or ()), *notes]
         code, message = _error_of(error)
         if state == "done":
             final, code, message = "done", "", ""
@@ -2416,6 +2420,26 @@ def _quality_ok(report: dict[str, Any], thresholds: dict[str, float]) -> bool:
         float(non_ortho) <= thresholds["max_non_ortho"]
         and float(skew) <= thresholds["max_skewness"]
     )
+
+
+#: Gmsh's own words when it was built without Netgen (`stokes_agent.parsers.gmsh.NO_NETGEN`).
+_GMSH_NO_NETGEN = "Netgen optimizer is not compiled in this version of Gmsh"
+
+
+def _gmsh_notes(status: dict[str, Any]) -> list[str]:
+    """Warnings a Gmsh job that ended `done` still carries (ADR-0043).
+
+    The agent accepts a Gmsh whose one error is the missing Netgen optimiser (a distribution's
+    build): the mesh is whole, but its tetrahedra were not given that pass, which lowered the worst
+    non-orthogonality from 65 to 55 degrees where it was measured.
+    """
+    report = (status.get("reports") or {}).get("gmsh")
+    if not isinstance(report, dict) or report.get("errors") != [_GMSH_NO_NETGEN]:
+        return []
+    return [
+        "this host's Gmsh has no Netgen optimiser, so the tetrahedra were not Netgen-optimised; "
+        "check the non-orthogonality, or use a Gmsh built with Netgen"
+    ]
 
 
 def _gmsh_error(status: dict[str, Any], error: Any) -> Any:

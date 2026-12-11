@@ -97,8 +97,8 @@ describe("steppedGradientCss", () => {
 describe("the registry", () => {
   const ids = Object.keys(COLORMAPS) as ColormapId[];
 
-  it("lists the nine maps, the default first, and the menu order names every one", () => {
-    expect([...ids].sort()).toEqual(["aurora", "coolwarm", "ember", "greys", "iceburn", "magma", "ocean", "turbo", "viridis"]);
+  it("lists the sixteen maps, the default first, and the menu order names every one", () => {
+    expect([...ids].sort()).toEqual(["aurora", "bluered", "cividis", "coolwarm", "ember", "greys", "iceburn", "inferno", "magma", "mako", "ocean", "plasma", "rocket", "spectral", "turbo", "viridis"]);
     expect([...COLORMAP_IDS].sort()).toEqual([...ids].sort());
     expect(COLORMAP_IDS[0]).toBe("viridis");
   });
@@ -127,7 +127,14 @@ describe("the registry", () => {
   });
 
   it("marks the diverging maps, and only those", () => {
-    expect(ids.filter((id) => COLORMAPS[id].diverging).sort()).toEqual(["coolwarm", "iceburn"]);
+    expect(ids.filter((id) => COLORMAPS[id].diverging).sort()).toEqual(["bluered", "coolwarm", "iceburn", "spectral"]);
+  });
+
+  it("lists every sequential map before every diverging one, and marks the colour-blind-safe ones", () => {
+    const firstDiverging = COLORMAP_IDS.findIndex((id) => COLORMAPS[id].diverging);
+    expect(COLORMAP_IDS.slice(firstDiverging).every((id) => COLORMAPS[id].diverging)).toBe(true);
+    expect(["viridis", "inferno", "plasma", "magma", "cividis", "mako", "rocket", "bluered"].every((id) => COLORMAPS[id as keyof typeof COLORMAPS].cvdSafe === true)).toBe(true);
+    expect(COLORMAPS.turbo.cvdSafe).toBeUndefined();
   });
 
   it("copies the old viewer's stop colours for the four bespoke maps", () => {

@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { Play, Square, Zap } from "lucide-react";
+import { CheckCheck, Play, Square, Zap } from "lucide-react";
 import { Note } from "../components/Note";
 import { Button } from "../components/ui";
-import { AUTOMATIC_PLANE, FIDELITIES, PLANES, TURBULENCE, fieldsFor, frameWarning, gridNotes, heatText, legendOf, resolutionWarning, planeOffset, planeShare, readStatus, statsLines, streamRows, zonesLine, type FastField } from "../fast/fastModel";
+import { AUTOMATIC_PLANE, FIDELITIES, PLANES, STORAGES, TURBULENCE, WALL_MODELS, fieldsFor, reactingLine, confirmBackends, confirmLine, confirmRows, hardwareChoices, readCheck, type FastCheck, followingLine, frameWarning, gridNotes, heatText, legendOf, resolutionWarning, planeOffset, planeShare, readStatus, statsLines, streamRows, zonesLine, type FastField } from "../fast/fastModel";
 import { useFastStore } from "../fast/fastStore";
 import { steppedGradientCssFor } from "../state/colormap";
 import { useStore } from "../state/store";
@@ -10,12 +10,17 @@ import "./fast.css";
 
 /** The panel's full explanation, in its tooltip (notes on a panel stay at eight words or fewer). */
 const ABOUT =
-  "Fast mode solves the case on this computer's GPU on a grid of cubic cells, straight from the shapes " +
-  "made with Create: no mesh, and results within seconds. It follows your edits while it runs. It is a " +
+  "Fast mode solves the case on this computer's GPU (or, more slowly, its processor) on a grid of cubic cells, straight from the shapes " +
+  "made with Create or imported (an imported body's shape is sampled once on the GPU): no mesh, and results within seconds. A species case previews its flame by mixture fraction from a strained laminar flamelet at the case's strain. It follows your edits while it runs. It is a " +
   "preview, like a quick look before the full solve: run the case for the numbers you rely on.";
 
 /** How long the position slider keeps the place it was given while the frames have not reached it. */
 const POSITION_HOLD_MS = 1500;
+
+/** What Confirm does, in its button's tooltip (ADR-0050). */
+const CONFIRM_ABOUT =
+  "Solve the steady laminar flow (and the temperature) on the preview's own cells by finite volumes, to convergence, " +
+  "and set its figures beside the preview's. On the GPU when a Python with CuPy and cuDSS is set up, else on the CPU for small grids.";
 
 /**
  * Fast mode (ADR-0047): start and stop the GPU preview, choose its fidelity, the plane it shows and
@@ -28,11 +33,16 @@ export default function FastPanel() {
   const execute = useStore((s) => s.execute);
   const project = useStore((s) => s.project);
   const { field, status, frame, warning, range, setField, setStatus, setWarning } = useFastStore();
-  const [available, setAvailable] = useState<{ ok: boolean; why: string; adapter: string } | null>(null);
+  const [check, setCheck] = useState<FastCheck | null>(null);
+  const [device, setDevice] = useState<string>("gpu");
   const [fidelity, setFidelity] = useState(2);
   const [plane, setPlane] = useState<number>(AUTOMATIC_PLANE);
   const [moved, setMoved] = useState<{ share: number; axis: number; at: number } | null>(null);
   const [turbulence, setTurbulence] = useState<string>("auto");
+  const [wallModel, setWallModel] = useState<string>("auto");
+  const [storage, setStorage] = useState<string>("f32");
+  const [warmStart, setWarmStart] = useState(true);
+  const [confirmOn, setConfirmOn] = useState<string>("auto");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const running = status !== null && (status.state === "running" || status.state === "starting");
@@ -41,10 +51,13 @@ export default function FastPanel() {
     let live = true;
     void execute("fast.check", {})
       .then((answer) => {
-        const a = answer as { available?: boolean; adapter?: { name?: string }; error?: { message?: string } };
-        if (live) setAvailable({ ok: a.available === true, why: a.error?.message ?? "", adapter: a.adapter?.name ?? "" });
+        if (!live) return;
+        const read = readCheck(answer);
+        setCheck(read);
+        // The GPU by default; a computer without a usable one starts on the CPU.
+        setDevice(read.preferred);
       })
-      .catch((e: unknown) => live && setAvailable({ ok: false, why: e instanceof Error ? e.message : String(e), adapter: "" }));
+      .catch((e: unknown) => live && setCheck({ ok: false, why: e instanceof Error ? e.message : String(e), gpu: null, gpuWhy: "", devices: [], preferred: "gpu", confirm: { gpu: false, cpuMax: 0, gpuMax: 0 } }));
     void execute("fast.status", {})
       .then((answer) => live && setStatus(readStatus(answer)))
       .catch(() => undefined);
@@ -81,8 +94,15 @@ export default function FastPanel() {
       .finally(() => setBusy(false));
   };
 
-  const start = () => run("fast.start", { fidelity, turbulence, ...(plane >= 0 ? { axis: plane } : {}) });
+  const start = () => run("fast.start", { fidelity, turbulence, wall_model: wallModel, storage, device, warm_start: warmStart, ...(plane >= 0 ? { axis: plane } : {}) });
   const stop = () => run("fast.stop", {});
+  const confirmStart = () => run("fast.confirm", { backend: confirmOn });
+  // Asked again when the choice opens: a GPU Python set up in Settings shows without a restart.
+  const refreshCheck = () =>
+    void execute("fast.check", {})
+      .then((answer) => setCheck(readCheck(answer)))
+      .catch(() => undefined);
+  const confirmStop = () => run("fast.confirm", { cancel: true });
   const configure = (params: Record<string, unknown>) => {
     if (running) run("fast.configure", params);
   };
@@ -108,36 +128,72 @@ export default function FastPanel() {
   const notes = live !== null ? gridNotes(live) : [];
   const view = useStore((s) => s.results.view);
   const thermal = live?.thermal === true;
-  const fields = fieldsFor(thermal);
+  const reacting = live?.reacting ?? null;
+  const fields = fieldsFor(thermal, reacting);
+  const flame = reactingLine(reacting);
   const zones = live !== null ? zonesLine(live) : "";
+  const following = live !== null ? followingLine(live) : "";
   const rows = live !== null && (thermal || (shownFrame?.streams.length ?? 0) > 1) ? streamRows(shownFrame) : [];
   const balance = shownFrame?.heatBalance ?? null;
   // A value the running preview does not have (the temperature, after a thermal case): back to velocity.
   useEffect(() => {
-    if (live !== null && field === "T" && !thermal) setField("U");
-  }, [live, field, thermal, setField]);
+    if (live !== null && !fields.some((f) => f.id === field)) setField("U");
+  }, [live, field, fields, setField]);
   const caution = running ? frameWarning(frame) : "";
   const coarse = live !== null ? resolutionWarning(live) : "";
   const legend = running && range !== null ? legendOf(range, live?.density ?? null) : null;
   const failed = status?.state === "failed" ? status.error : "";
+  const hardware = check !== null ? hardwareChoices(check) : [];
+  const shownDevice = live?.device ?? device;
+  const onCpu = live !== null ? live.software : shownDevice === "cpu";
+  const confirm = live?.confirm ?? null;
+  const confirming = confirm?.state === "running";
+  const compared = confirm !== null && confirm.state === "done" ? confirmRows(confirm) : [];
+  const confirmed = confirm !== null ? confirmLine(confirm) : "";
 
   return (
     <section className="fast-panel glass" aria-label="Fast mode" data-ws="fast-panel">
       <header className="fast-title">
         <Zap size={13} aria-hidden="true" />
         <span className="section-title">Fast mode</span>
-        <span className="muted">GPU preview</span>
+        <span className="muted">{onCpu ? "CPU preview" : "GPU preview"}</span>
       </header>
       <div className="fast-body">
         <Note className="muted text-[11.5px]" tip={ABOUT}>
           A quick look; run the case for results.
         </Note>
-        {available !== null && !available.ok && (
+        {check !== null && !check.ok && (
           <p className="fast-alert" role="alert">
-            {available.why || "Fast mode is not available on this computer."}
+            {check.why || "Fast mode is not available on this computer."}
           </p>
         )}
-        {available?.ok && available.adapter && <p className="muted text-[11px]">GPU: {available.adapter}</p>}
+        {hardware.length > 0 && (
+          <label className="fast-field">
+            <span>Hardware</span>
+            <span className="select-wrap">
+              <select
+                className="field"
+                aria-label="Hardware"
+                title="Where the preview runs: the GPU by default. The CPU runs the same solver through the system's software adapter, about a hundred times slower than a discrete GPU; set before Start."
+                value={shownDevice}
+                disabled={running}
+                onChange={(e) => setDevice(e.target.value)}
+                data-ws="fast-device"
+              >
+                {hardware.map((h) => (
+                  <option key={h.value} value={h.value}>
+                    {h.label}
+                  </option>
+                ))}
+              </select>
+            </span>
+          </label>
+        )}
+        {check?.ok === true && check.gpu === null && (
+          <Note className="muted text-[11.5px]" tip={check.gpuWhy}>
+            No usable GPU here; the CPU runs it.
+          </Note>
+        )}
 
         <label className="fast-field">
           <span>Fidelity</span>
@@ -235,23 +291,53 @@ export default function FastPanel() {
           </span>
         </label>
 
-        <div className="fast-actions">
-          {!running ? (
-            <Button
-              variant="primary"
-              disabled={busy || project === null || available?.ok !== true}
-              title={project === null ? "Open a project first" : available === null ? "Looking for a GPU…" : available.ok ? "Solve the case on the GPU" : available.why || "Fast mode is not available on this computer"}
-              onClick={start}
-              data-ws="fast-start"
+        <label className="fast-field">
+          <span>Wall model</span>
+          <span className="select-wrap">
+            <select
+              className="field"
+              aria-label="Wall model"
+              title="Spalding's law of the wall sets the wall shear of a turbulent preview where the first cell is far from the wall. A laminar preview resolves its walls and never takes it."
+              value={live?.wallModel ?? wallModel}
+              onChange={(e) => {
+                setWallModel(e.target.value);
+                configure({ wall_model: e.target.value });
+              }}
+              data-ws="fast-wall-model"
             >
-              <Play size={12} /> Start
-            </Button>
-          ) : (
-            <Button disabled={busy} onClick={stop} data-ws="fast-stop">
-              <Square size={12} /> Stop
-            </Button>
-          )}
-        </div>
+              {WALL_MODELS.map((w) => (
+                <option key={w.value} value={w.value}>
+                  {w.label}
+                </option>
+              ))}
+            </select>
+          </span>
+        </label>
+
+        <label className="fast-field">
+          <span>Storage</span>
+          <span className="select-wrap">
+            <select
+              className="field"
+              aria-label="Storage"
+              title="How the lattice keeps its numbers. 16-bit halves the memory, so a fine lattice fits; set before Start."
+              value={live?.storage ?? storage}
+              disabled={running}
+              onChange={(e) => setStorage(e.target.value)}
+              data-ws="fast-storage"
+            >
+              {STORAGES.map((s) => (
+                <option key={s.value} value={s.value}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+          </span>
+        </label>
+        <label className="fast-check" title="A fine lattice (fidelity 4 or 5) first settles a coarse one and starts from its flow; a fidelity raised while running keeps the flow.">
+          <input type="checkbox" checked={live?.warmStart ?? warmStart} disabled={running} onChange={(e) => setWarmStart(e.target.checked)} data-ws="fast-warm" />
+          <span>Warm start from a coarser lattice</span>
+        </label>
 
         {legend !== null && (
           <div className="fast-legend" data-ws="fast-legend">
@@ -267,6 +353,16 @@ export default function FastPanel() {
           <p className="text-[11.5px]" data-ws="fast-zones">
             {zones}
           </p>
+        )}
+        {following !== "" && (
+          <p className="text-[11.5px]" data-ws="fast-following">
+            {following}
+          </p>
+        )}
+        {flame !== "" && (
+          <Note className="text-[11.5px]" tip={`A preview: ${reacting?.model ?? ""}, stoichiometric mixture fraction ${reacting?.zSt.toFixed(3) ?? ""}. Left out: ${(reacting?.leftOut ?? []).join("; ")}. Run the case for finite-rate chemistry.`}>
+            <span data-ws="fast-flame">{flame}</span>
+          </Note>
         )}
         {rows.length > 0 && (
           <table className="fast-streams" data-ws="fast-streams">
@@ -298,6 +394,77 @@ export default function FastPanel() {
             )}
           </table>
         )}
+        {compared.length > 0 && (
+          <table className="fast-streams" data-ws="fast-confirm-table">
+            <thead>
+              <tr>
+                <th>Stream</th>
+                <th></th>
+                <th>Preview</th>
+                <th>Confirm</th>
+                <th>Difference</th>
+              </tr>
+            </thead>
+            <tbody>
+              {compared.map((row) => (
+                <tr key={`${row[0]}:${row[1]}`}>
+                  {row.map((cell, index) => (
+                    <td key={index}>{cell}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+      {/* Start, Stop and what the preview says stay in view: the options above scroll, these do not. */}
+      <div className="fast-foot" data-ws="fast-foot">
+        <div className="fast-actions">
+          {!running ? (
+            <Button
+              variant="primary"
+              disabled={busy || project === null || check?.ok !== true}
+              title={project === null ? "Open a project first" : check === null ? "Looking for hardware…" : check.ok ? (onCpu ? "Solve the case on the CPU" : "Solve the case on the GPU") : check.why || "Fast mode is not available on this computer"}
+              onClick={start}
+              data-ws="fast-start"
+            >
+              <Play size={12} /> Start
+            </Button>
+          ) : (
+            <>
+              <Button disabled={busy} onClick={stop} data-ws="fast-stop">
+                <Square size={12} /> Stop
+              </Button>
+              {confirming ? (
+                <Button disabled={busy} onClick={confirmStop} title="Stop the Confirm solve" data-ws="fast-confirm-stop">
+                  <Square size={12} /> Stop Confirm
+                </Button>
+              ) : (
+                <>
+                  <Button disabled={busy || shownFrame === null} onClick={confirmStart} title={CONFIRM_ABOUT} data-ws="fast-confirm">
+                    <CheckCheck size={12} /> Confirm
+                  </Button>
+                  <select
+                    className="field fast-confirm-on"
+                    aria-label="Confirm on"
+                    title="Where Confirm solves: the GPU (cuDSS, set up in Settings > Compute) or the CPU (small lattices)"
+                    value={confirmOn}
+                    disabled={busy}
+                    onFocus={refreshCheck}
+                    onChange={(e) => setConfirmOn(e.target.value)}
+                    data-ws="fast-confirm-on"
+                  >
+                    {confirmBackends(check).map((choice) => (
+                      <option key={choice.value} value={choice.value} disabled={choice.disabled} title={choice.title}>
+                        {choice.label}
+                      </option>
+                    ))}
+                  </select>
+                </>
+              )}
+            </>
+          )}
+        </div>
         {lines.length > 0 && (
           <div className="fast-stats" role="status" aria-live="polite" data-ws="fast-stats">
             {lines.map((line, index) => (
@@ -306,6 +473,21 @@ export default function FastPanel() {
               </p>
             ))}
           </div>
+        )}
+        {confirmed !== "" && (
+          <p className={confirming ? "muted" : "font-semibold"} role="status" aria-live="polite" data-ws="fast-confirm-line">
+            {confirmed}
+          </p>
+        )}
+        {confirm?.notes.map((note) => (
+          <p key={note} className="muted text-[11.5px]" data-ws="fast-confirm-note">
+            {note}
+          </p>
+        ))}
+        {confirm?.state === "failed" && confirm.error !== "" && (
+          <p className="fast-alert" role="alert" data-ws="fast-confirm-error">
+            Confirm: {confirm.error}
+          </p>
         )}
         {notes.map((note) => (
           <Note key={note.text} className="muted text-[11.5px]" tip={note.tip} data-ws="fast-note">

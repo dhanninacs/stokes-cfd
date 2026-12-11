@@ -30,7 +30,7 @@ def a_host(**changes: object) -> SshHost:
     base = {
         "name": "buildbox",
         "host": "10.0.0.5",
-        "user": "chandra",
+        "user": "tester",
         "port": 22,
         "key": "~/.ssh/id_ed25519",
         "python": "python3",
@@ -50,7 +50,7 @@ def test_a_record_round_trips(tmp_path: Path) -> None:
     write_hosts([a_host()], path)
     found = read_hosts(path)
     assert len(found) == 1
-    assert found[0].target == "chandra@10.0.0.5"
+    assert found[0].target == "tester@10.0.0.5"
     assert find_host("buildbox", path) == found[0]
     assert find_host("nope", path) is None
 

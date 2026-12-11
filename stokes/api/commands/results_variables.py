@@ -65,7 +65,18 @@ def results_variables(ctx: CommandContext, run: str | None = None) -> dict[str, 
 
     record = _store(ctx).record(run_id)
     # An imported case's fields are read as they are; the agent derives nothing for it.
-    derives = record is None or str(getattr(record, "engine", "") or "") != "of14.external"
+    engine = str(getattr(record, "engine", "") or "") if record is not None else ""
+    derives = engine != "of14.external"
+    from stokes.engines.catalogue import SPECIES_ENGINE
+    from stokes.post.variables import KNOWN
+
+    # A species run's mass fractions are the dimensionless fields the solver wrote beyond the
+    # flow's own (the agent discovers them, ADR-0052 decision 7).
+    species = frozenset(
+        name
+        for name, (unit, components) in stored.items()
+        if engine == SPECIES_ENGINE and components == 1 and unit == "1" and name not in KNOWN
+    )
     return {
         "run": run_id,
         "kinematic": kinematic,
@@ -78,5 +89,6 @@ def results_variables(ctx: CommandContext, run: str | None = None) -> dict[str, 
             density is not None,
             references is not None,
             derives=derives,
+            species=species,
         ),
     }

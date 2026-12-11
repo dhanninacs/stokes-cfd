@@ -31,8 +31,12 @@ PLANAR_OFFSET = 0.02
 #: are left out when the rest carry at least ``RIM_SHARE`` of the tagged area.
 RIM_DEGREES = 20.0
 RIM_SHARE = 0.9
-#: Pixels along the longer side of a port's footprint mask.
-MASK_PIXELS = 128
+#: Pixels along the longer side of a port's footprint mask. The mask is dilated by one pixel, so a
+#: hole in a wide port shrinks by one: at 128 a 76 mm coflow's 1.9 mm hole round a 1.62 mm fuel
+#: tube was drawn 0.6 mm pixels coarse and lopsided, then shrank inside the tube, and the coflow
+#: claimed one side of the fuel's exit (measured 2026-12-07 on 0.4 mm cells: the fuel left sideways
+#: along the floor). 512 makes the pixel a quarter of that (16 ports at most: 16 MB of masks).
+MASK_PIXELS = 512
 #: The most ports one case may have; the shader loops over them on every boundary link.
 MAX_PORTS = 16
 #: Floats per port in the packed table the shader reads (`stokes.fast.wgsl` PORT_STRIDE).
@@ -73,6 +77,9 @@ class Port:
     """An inlet's or a thermal wall's temperature, K; None when the case gives none."""
     heat_flux: float = 0.0
     """A heat-flux wall's flux into the body, W/m2."""
+    density: float = 0.0
+    """A reacting case's inlet: its stream's density over the oxidiser's, which the mass flux it
+    brings is in (``stokes.fast.reacting``); 0 elsewhere, read as 1."""
 
     @property
     def width(self) -> int:
@@ -235,6 +242,7 @@ def pack_ports(
         elif port.temperature is not None:
             row[24] = port.temperature - reference_temperature
         row[25] = port.zone
+        row[26] = port.density
         flat = port.mask.reshape(-1).astype(np.uint32)
         masks.append(flat)
         offset += int(flat.size)
@@ -268,20 +276,22 @@ def layer_thickness(normal: tuple[float, float, float]) -> float:
 
 
 def inlet_gains(
-    ports: list[Port], shares: list[NDArray[np.float64]], cell_size: float
+    ports: list[Port], shares: list[NDArray[np.float64]], cell_size: float, face: float = 0.0
 ) -> dict[str, float]:
     """What each inlet's profile is multiplied by so that its cells carry the port's flow rate.
 
     ``shares[k]`` holds the profile's share (0 at a wall to 1) of every cell next to port ``k``.
     The area those cells cover with their shares (``layer_thickness``) is less than the port's:
     the profile falls off at the walls, and cubes do not fill a round or a tilted opening. The gain
-    is the ratio, held to ``GAIN_RANGE``.
+    is the ratio, held to ``GAIN_RANGE``. ``face`` is a cell's face (m2) when it is not
+    ``cell_size`` squared: in a 2D case one cell stands for the slab's whole depth.
     """
+    cell_face = face if face > 0.0 else cell_size * cell_size
     gains: dict[str, float] = {}
     for port, share in zip(ports, shares, strict=False):
         if port.kind != INLET:
             continue
-        covered = float(np.sum(share)) * cell_size * cell_size / layer_thickness(port.normal)
+        covered = float(np.sum(share)) * cell_face / layer_thickness(port.normal)
         gain = port.area / covered if covered > 0.0 else 1.0
         gains[port.name] = min(max(gain, GAIN_RANGE[0]), GAIN_RANGE[1])
     return gains

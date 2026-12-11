@@ -75,8 +75,8 @@ describe("Fluid card ⊂ region Basic", () => {
   });
 });
 
-const MESH_NAMES = ["mesher", "base_size", "surface_size", "max_cells", "layers", "layer_mode", "cores", "host"];
-const SOLVER_NAMES = ["engine", "turbulence", "energy", "transient", "delta_t", "end_time", "iterations", "residual_target", "cores"];
+const MESH_NAMES = ["mesher", "base_size", "surface_size", "max_cells", "layers", "layer_mode", "cores", "host", "speed"];
+const SOLVER_NAMES = ["engine", "turbulence", "energy", "transient", "delta_t", "end_time", "iterations", "residual_target", "cores", "pressure_solver"];
 
 describe("Mesh card ⊂ mesh settings Basic", () => {
   const card = source("../guided/steps/MeshCard.tsx");
@@ -84,7 +84,7 @@ describe("Mesh card ⊂ mesh settings Basic", () => {
 
   it("every setting the card writes (the fineness chips, the layers switch) is a Basic field of the mesh settings", () => {
     const written = [...card.matchAll(/configureMesh\(\{ (\w+):/g)].map((m) => m[1]);
-    expect([...new Set(written)].sort()).toEqual(["base_size", "layers"]);
+    expect([...new Set(written)].sort()).toEqual(["base_size", "layers", "speed"]);
     for (const name of written) {
       expect(BASIC.mesh_settings).toContain(name);
       expect(namesAt(snappy, "basic", MESH_NAMES)).toContain(name);
@@ -112,16 +112,18 @@ describe("Run card ⊂ solver settings Basic", () => {
   const card = source("../guided/steps/RunCard.tsx");
   const steady = visibleFields("solver_settings", SOLVER_NAMES, {}, DEFAULT_CONTEXT);
 
-  it("the settings the card writes (iterations, the residual target) are Basic fields of the solver settings", () => {
+  it("the settings the card writes (engine, pressure solver, iterations, the residual target) are Basic fields of the solver settings", () => {
     const written = [...card.matchAll(/values: \{ (\w+):/g)].map((m) => m[1]);
-    expect(written).toEqual(["iterations", "residual_target"]);
+    expect(written).toEqual(["iterations", "residual_target", "engine", "pressure_solver"]);
+    expect(card).toContain("pressure_solver: value");
+    for (const name of [...written, "pressure_solver"]) expect(BASIC.solver_settings).toContain(name);
     expect(BASIC.solver_settings).toContain("residual_target");
     expect(BASIC.solver_settings).toContain("iterations");
     expect(namesAt(steady, "basic", SOLVER_NAMES)).toContain("iterations");
   });
 
   it("the page adds the flow model to the card's iterations, and nothing the card lacks is Advanced-only for a first run", () => {
-    expect(namesAt(steady, "basic", SOLVER_NAMES)).toEqual(["turbulence", "iterations", "residual_target"]);
+    expect(namesAt(steady, "basic", SOLVER_NAMES)).toEqual(["engine", "turbulence", "iterations", "residual_target", "pressure_solver"]);
   });
 
   it("Run is the same press on the card and on the page", () => {

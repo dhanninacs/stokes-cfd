@@ -79,7 +79,12 @@ export interface PhysicsContext {
   energy: boolean;
   /** The turbulence model (`laminar` for none). */
   turbulence: string;
+  /** The species engine runs (ADR-0052): inflows carry a composition. */
+  species?: boolean;
 }
+
+/** The boundary parameters that only mean something when species are solved (ADR-0052). */
+export const SPECIES_PARAMS: ReadonlySet<string> = new Set(["composition", "backflow_composition"]);
 
 /** The boundary parameters that only mean something when the energy equation is solved. */
 export const TEMPERATURE_PARAMS: ReadonlySet<string> = new Set([
@@ -94,11 +99,12 @@ export const TEMPERATURE_PARAMS: ReadonlySet<string> = new Set([
 /** The boundary parameters that only mean something when a turbulence model runs. */
 export const TURBULENCE_PARAMS: ReadonlySet<string> = new Set(["turbulence", "intensity", "viscosity_ratio", "length_scale"]);
 
-/** True when the run's physics makes this parameter meaningless: temperature with energy off, turbulence for laminar. */
+/** True when the run's physics makes this parameter meaningless: temperature with energy off, turbulence for laminar, a composition without the species engine. */
 export function hiddenByPhysics(name: string, physics: PhysicsContext | undefined): boolean {
   if (physics === undefined) return false;
   if (!physics.energy && TEMPERATURE_PARAMS.has(name)) return true;
   if (physics.turbulence === "laminar" && TURBULENCE_PARAMS.has(name)) return true;
+  if (physics.species !== true && SPECIES_PARAMS.has(name)) return true;
   return false;
 }
 

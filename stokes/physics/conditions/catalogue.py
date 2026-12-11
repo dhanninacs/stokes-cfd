@@ -44,6 +44,7 @@ from stokes.geometry.model import (
     TURBULENCE_INPUTS,
 )
 from stokes.physics.conditions import ConditionError, InvalidKind
+from stokes.physics.conditions.profiles import PROFILED
 
 Rule = Literal["any", "positive", "nonnegative", "nonzero", "fraction"]
 Family = Literal["inlet", "outlet", "wall", "constraint", "interface"]
@@ -58,7 +59,7 @@ GLYPHS: tuple[str, ...] = get_args(Glyph)
 ``none`` draws nothing (the tag's tint suffices)."""
 FIELDS: tuple[str, ...] = ("U", "p", "T", "turbulence")
 """The solver fields a kind may fix; ``turbulence`` stands for k, epsilon, omega and nut."""
-PHYSICS: tuple[str, ...] = ("energy", "turbulence")
+PHYSICS: tuple[str, ...] = ("energy", "turbulence", "species")
 """The physics models a parameter may need (decision 2.7); the models node arrives in M3."""
 
 SWITCHES: Mapping[str, tuple[str, ...]] = MappingProxyType(
@@ -184,6 +185,8 @@ class ConditionSpec:
             "arrives": self.arrives or None,
             "available": self.available,
             "note": self.note,
+            # The values that may vary in time (ADR-0022 addendum 2026-11-24), in this order.
+            "profiled": list(PROFILED.get(self.id, ())),
             "params": [
                 {
                     "name": use.name,
@@ -210,7 +213,11 @@ _TURBULENCE: tuple[ParamUse, ...] = (
 )
 """The turbulence group of the inlets and of the outlet's backflow."""
 _TURBULENCE_NAMES = tuple(use.name for use in _TURBULENCE)
-_INFLOW_NEEDS = {"energy": ("temperature",), "turbulence": _TURBULENCE_NAMES}
+_INFLOW_NEEDS = {
+    "energy": ("temperature",),
+    "turbulence": _TURBULENCE_NAMES,
+    "species": ("composition",),
+}
 _COMPONENTS = ("components",)
 
 KINDS: tuple[ConditionSpec, ...] = (
@@ -226,6 +233,7 @@ KINDS: tuple[ConditionSpec, ...] = (
             _use("velocity_z", required=True, direction=_COMPONENTS),
             _use("direction_vector", "nonzero", direction=("vector",)),
             _use("temperature", "positive"),
+            _use("composition"),
             *_TURBULENCE,
         ),
         ("U", "T", "turbulence"),
@@ -243,6 +251,7 @@ KINDS: tuple[ConditionSpec, ...] = (
         (
             _use("mass_flow", "positive", required=True),
             _use("temperature", "positive"),
+            _use("composition"),
             *_TURBULENCE,
         ),
         ("U", "T", "turbulence"),
@@ -255,7 +264,12 @@ KINDS: tuple[ConditionSpec, ...] = (
         "pressure_inlet",
         "Pressure inlet",
         "inlet",
-        (_use("total_pressure"), _use("temperature", "positive"), *_TURBULENCE),
+        (
+            _use("total_pressure"),
+            _use("temperature", "positive"),
+            _use("composition"),
+            *_TURBULENCE,
+        ),
         ("p", "T", "turbulence"),
         _INFLOW_NEEDS,
         INLET_COLOR,
@@ -266,9 +280,18 @@ KINDS: tuple[ConditionSpec, ...] = (
         "pressure_outlet",
         "Pressure outlet",
         "outlet",
-        (_use("pressure"), _use("backflow_temperature", "positive"), *_TURBULENCE),
+        (
+            _use("pressure"),
+            _use("backflow_temperature", "positive"),
+            _use("backflow_composition"),
+            *_TURBULENCE,
+        ),
         ("p", "T", "turbulence"),
-        {"energy": ("backflow_temperature",), "turbulence": _TURBULENCE_NAMES},
+        {
+            "energy": ("backflow_temperature",),
+            "turbulence": _TURBULENCE_NAMES,
+            "species": ("backflow_composition",),
+        },
         OUTLET_COLOR,
         "arrow_out",
         note="pressure is gauge, relative to the operating pressure; backflow_temperature "

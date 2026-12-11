@@ -27,7 +27,9 @@ if TYPE_CHECKING:
     from stokes.api.session import Session
     from stokes.fast.runner import Frame
 
-UNITS = {"U": "m/s", "Ux": "m/s", "Uy": "m/s", "Uz": "m/s", "p": "m2/s2", "T": "K"}
+UNITS = {"U": "m/s", "Ux": "m/s", "Uy": "m/s", "Uz": "m/s", "p": "m2/s2", "T": "K", "Z": "1"}
+#: A reacting preview's species (``stokes.fast.reacting.SHOWN_SPECIES``) are mass fractions.
+UNITS.update(dict.fromkeys(("H2O", "CO2", "OH", "CO", "H2", "CH4", "O2", "NO"), "1"))
 
 
 def add_fast_routes(app: FastAPI, session: Session, check: Callable[[Request], None]) -> None:

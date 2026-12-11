@@ -79,8 +79,8 @@ def test_the_utility_census_matches_the_record() -> None:
     """Every name in `UTILITIES` is answered, and each answer is true.
 
     A path in the record that does not exist would have T-204 report a host as able to do
-    something it cannot. **`cartesianMesh` is expected to be absent on this host** (it is
-    so the test asserts the answer is HONEST rather than that everything is present.
+    something it cannot. **`cartesianMesh` may be absent on a host**, so the test asserts the
+    answer is HONEST (a recorded one runs) rather than that everything is present.
     """
     env = get_env()
     found = utilities(env)
@@ -89,12 +89,21 @@ def test_the_utility_census_matches_the_record() -> None:
         if path is None:
             continue
         assert Path(path).is_file(), f"{name} is recorded at {path}, which does not exist"
-    # FoamWin ships a working cfMesh from v14.0.0-win.5, so only the Linux mesh host's quarantine
-    # is asserted.
-    if sys.platform != "win32":
-        assert found["cartesianMesh"] is None, (
-            "cartesianMesh resolved, but the inventory says it is quarantined and unusable — if "
-            "this has gained a working one, the record and MESH-ENV.md both need updating"
+    # **A cfMesh that resolves must run.** It was quarantined on the Linux mesh host until a working
+    # one was built into `~/OpenFOAM/$USER-14` (2026-11-18), and FoamWin ships one from
+    # v14.0.0-win.5; a host may still have none, which is an honest answer too.
+    if found["cartesianMesh"] is not None:
+        completed = subprocess.run(
+            [found["cartesianMesh"], "-help"],
+            capture_output=True,
+            timeout=60,
+            check=False,
+            env=env.env,
+            stdin=subprocess.DEVNULL,
+        )
+        assert completed.returncode == 0, (
+            f"cartesianMesh is recorded at {found['cartesianMesh']} but -help exited "
+            f"{completed.returncode}: {completed.stderr[-400:].decode(errors='replace')}"
         )
     # And the OpenFOAM core is definitely there: a host where none of these resolve is not a mesh
     # host.

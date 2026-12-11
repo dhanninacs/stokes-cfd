@@ -143,6 +143,21 @@ body,
 body {
   --corner-br-reserve: 140px;
 }
+/* Prose in narrow cards breaks without leaving one word alone on its last line ("...converged in
+   112 iterations in 4.7 / s" in the Run card, 2026-11-25), and short headings break evenly. */
+p,
+li,
+small,
+[role="status"],
+[role="alert"] {
+  text-wrap: pretty;
+}
+h1,
+h2,
+h3,
+h4 {
+  text-wrap: balance;
+}
 input,
 textarea,
 [contenteditable] {
@@ -750,8 +765,18 @@ button {
   transition: opacity 120ms ease;
 }
 .slot-cell:hover .cell-hide,
+.single-card:hover > .cell-hide,
 .cell-hide:focus-visible {
   opacity: 1;
+}
+/*
+  **A lone card's Hide was never shown** (2026-11-25, "why can't I close the Fast mode popup?"): a slot with
+  one panel draws it as `.single-card`, not `.slot-cell`, so the hover rule above never matched and the
+  button stayed at opacity 0 for good. A lone card has one corner to spare, so its close button is also
+  always faintly there, the way a floating panel's is in other apps.
+*/
+.single-card > .cell-hide {
+  opacity: 0.55;
 }
 .cell-hide:hover {
   color: var(--text);
@@ -1052,6 +1077,31 @@ button {
 }
 .slot-cell[data-folded="true"] {
   flex: 0 0 auto;
+}
+/*
+  **A panel in a split cell takes the pointer, and a panel with no card of its own gets one** (the
+  time-varying boundaries review: the Conditions panel moved to the left dock drew as bare text over the
+  viewport, and its Fix button took no click). `.slot` is `pointer-events: none` and each panel turns it back
+  on with its own `.glass`; a stage panel (Conditions, Mesh, Solve, Results) has none, because a tab strip
+  or a single slot gives it its card. In a split the cell is that card: `elementFromPoint` at the Fix button
+  returned the viewport's CANVAS before this, and a real mouse click went to the model.
+*/
+.slot-cell[data-ws-panel] {
+  pointer-events: auto;
+}
+.slot-cell[data-ws-panel]:not(:has(> .glass)) {
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius);
+  box-shadow:
+    var(--shadow),
+    inset 0 1px 0 var(--highlight);
+  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+}
+.slot-cell[data-ws-panel]:not(:has(> .glass)) > :last-child {
+  flex: 1 1 auto;
+  min-height: 0;
 }
 .slot-cell > .glass {
   position: relative;
@@ -2984,4 +3034,28 @@ body.is-resizing-rows * {
    close button (review finding A8). */
 .viewport-bg:has(.operation-card) .scale-bar {
   right: calc(var(--slot-right, 0px) + 12px + 320px + 12px);
+}
+
+/* The top bar's Fast button: a preview still running with its panel put away (FastToggle.tsx). */
+.fast-live-dot {
+  width: 6px;
+  height: 6px;
+  margin-left: 2px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 0 var(--accent);
+  animation: fast-live 1.6s ease-out infinite;
+}
+@keyframes fast-live {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 60%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 6px transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fast-live-dot {
+    animation: none;
+  }
 }

@@ -26,7 +26,7 @@ describe("the Streams table", () => {
 
   it("shows a dash for what a flow-only run cannot say, and nothing for a malformed answer", () => {
     const flowOnly = readStreams({ streams: [{ region: "fluid", inlets: ["inlet"], outlets: ["outlet"], mass_flow: 1e-5, pressure_drop: 0.2 }], units: { mass_flow: "m3/s", pressure: "m2/s2" } });
-    expect(streamRow(flowOnly.streams[0], flowOnly.units)).toEqual({ name: "fluid", flow: "0.00001 m3/s", dp: "0.2 m2/s2", temps: "-", heat: "-" });
+    expect(streamRow(flowOnly.streams[0], flowOnly.units)).toEqual({ name: "fluid", flow: "0.00001 m³/s", dp: "0.2 m²/s²", temps: "-", heat: "-" });
     expect(readStreams("nonsense").streams).toEqual([]);
   });
 });

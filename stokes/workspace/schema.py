@@ -442,6 +442,9 @@ PREFERENCES = _section(
                 # wants the best available chosen for them; an explicit empty host means "pick for
                 # me", which is different from "no host is configured".
                 "auto": Flag(),
+                # **Fast mode Confirm's GPU solve** (ADR-0050): a Python of the user's own with CuPy
+                # and nvmath-python (cuDSS), never a Stokes dependency; empty solves on the CPU.
+                "confirm_gpu_python": Prose(1000),
             }
         ),
         # **The guided-meshing stepper's visibility** (ASK Q2, brief M-502): shown by default,

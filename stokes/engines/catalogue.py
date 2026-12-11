@@ -29,12 +29,27 @@ from stokes.run.errors import SolveInvalid
 #: The one engine an energy case may use (ADR-0027 decision 1). Named here so the settings node,
 #: the refusal in `solve.configure` and the check in `solve.check` say the same id.
 ENERGY_ENGINE = "of14.fluid"
+#: Species transport and combustion (ADR-0052): `foamRun -solver multicomponentFluid` on an
+#: ideal-gas mixture from a reaction mechanism. Always solves energy.
+SPECIES_ENGINE = "of14.multicomponentFluid"
 #: coupledSimpleFoam (ADR-0044): steady incompressible, run on any host that has it (Linux, WSL,
 #: or FoamWin built with its `scripts/build-coupled.sh`).
 COUPLED_ENGINE = "coupled.simple"
+#: The same coupledSimpleFoam with its linear algebra on one NVIDIA GPU (NVIDIA AmgX, ADR-0049):
+#: one rank, the coupled p-U system and the temperature on the GPU.
+GPU_ENGINE = "coupled.gpu"
+#: gpuSimpleFoam (ADR-0054): the incompressible case's steady SIMPLE iteration on one NVIDIA GPU.
+GPU_SIMPLE_ENGINE = "gpu.simple"
+#: The engines coupledSimpleFoam runs.
+COUPLED_ENGINES: tuple[str, ...] = (COUPLED_ENGINE, GPU_ENGINE)
 #: The engines that solve a temperature: the thermal engine, and coupledSimpleFoam's passive
 #: scalar (no buoyancy, constant properties). The settings' `energy` switch is allowed on these.
-ENERGY_ENGINES: tuple[str, ...] = (ENERGY_ENGINE, COUPLED_ENGINE)
+ENERGY_ENGINES: tuple[str, ...] = (ENERGY_ENGINE, SPECIES_ENGINE, COUPLED_ENGINE, GPU_ENGINE)
+
+
+def solves_species(engine_id: str) -> bool:
+    """Whether ``engine_id`` transports species (ADR-0052)."""
+    return engine_id == SPECIES_ENGINE
 
 
 def solves_energy(engine_id: str) -> bool:
@@ -79,6 +94,17 @@ ENGINES: tuple[EngineSpec, ...] = (
     EngineSpec(
         ENERGY_ENGINE, "OpenFOAM 14 · Thermal / compressible flow", True, names_for(ENERGY_ENGINE)
     ),
+    EngineSpec(
+        SPECIES_ENGINE,
+        "OpenFOAM 14 · Species and combustion",
+        True,
+        names_for(SPECIES_ENGINE),
+        why="Species transport and finite-rate chemistry in an ideal-gas mixture (OpenFOAM's "
+        "multicomponentFluid): a reaction mechanism (GRI-Mech 3.0, hydrogen-oxygen, or your own "
+        "Cantera file), laminar or EDC combustion, inlet compositions, and the species fields in "
+        "Results. Always solves energy; no gravity. Chemistry dominates the run time: use "
+        "several cores.",
+    ),
     # ADR-0038: Foundation 14's adjointShapeOptimisationFoam with its porosity off, for the wall
     # sensitivity of the pressure loss. Stable for laminar flow only (measured), so laminar only.
     # ADR-0041: the flow split's adjoint is adjointFoam; the objective picks the program.
@@ -107,6 +133,42 @@ ENGINES: tuple[EngineSpec, ...] = (
         "2 or more cores. Parallel runs need its PETSc build: a Linux or WSL host, or a FoamWin "
         "with the PETSc build of coupledSimpleFoam and Microsoft MPI installed; otherwise "
         "FoamWin runs it on one core (serial, Eigen backend).",
+    ),
+    EngineSpec(
+        GPU_ENGINE,
+        "coupledSimpleFoam · GPU (NVIDIA)",
+        True,
+        names_for(GPU_ENGINE),
+        why="The coupled solver with its linear algebra on one NVIDIA GPU (NVIDIA AmgX): the "
+        "velocity-pressure system and the temperature are solved on the GPU, on one core. Same "
+        "models and limits as the coupled engine. Measured on a 2.1M-cell duct: 3-4x faster "
+        "than the coupled engine on 10 cores and about 20x faster than SIMPLE. Needs the AmgX "
+        "build of coupledSimpleFoam (bin/amgx in FoamWin, coupledSimpleFoamAmgX on Linux) and "
+        "the CUDA toolkit.",
+    ),
+    EngineSpec(
+        GPU_SIMPLE_ENGINE,
+        "gpuSimpleFoam · Incompressible on the GPU (NVIDIA)",
+        True,
+        names_for(GPU_SIMPLE_ENGINE),
+        why=(
+            "OpenFOAM's steady SIMPLE iteration for incompressible flow with all of it on one "
+            "NVIDIA GPU: momentum, pressure, turbulence and the corrections. Laminar, k-epsilon "
+            "or realizable k-epsilon; velocity inlets, pressure outlets, walls and symmetry; "
+            "steady, one core, no energy. Gives foamRun's answer: Stokes' 40k-cell duct converged"
+            " to the same fields (0.07 % in U) 5x faster than serial foamRun; FoamWin measured "
+            "12-23x foamRun on 10 cores at 0.6-1M cells. Needs FoamWin v14.0.0-win.13 or later "
+            "(bin/amgx/gpuSimpleFoam.exe; win.17 for gpuAMG) or gpuSimpleFoam on Linux, and the "
+            "CUDA 12 runtime."
+        ),
+        kinds=(
+            "velocity_inlet",
+            "pressure_outlet",
+            "wall",
+            "slip_wall",
+            "symmetry",
+            "unassigned",
+        ),
     ),
 )
 

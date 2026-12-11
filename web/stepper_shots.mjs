@@ -3,10 +3,10 @@
 import { chromium } from "playwright";
 import { readFileSync, mkdirSync } from "node:fs";
 
-const urlFile = "/home/chandra/stokes-demo/server-url.txt";
+const urlFile = ".local/stokes-demo/server-url.txt";
 const base = process.argv[2] ?? readFileSync(urlFile, "utf8").trim();
-const out1 = "/home/chandra/Documents/stokes/.coordination/shots/meshing-gui-m502";
-const out2 = "/home/chandra/stokes-shots/meshing-gui-m502";
+const out1 = ".local/Documents/stokes/.coordination/shots/meshing-gui-m502";
+const out2 = ".local/stokes-shots/meshing-gui-m502";
 for (const d of [out1, out2]) mkdirSync(d, { recursive: true });
 
 const browser = await chromium.launch();

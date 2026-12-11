@@ -28,6 +28,7 @@ GROUPS: tuple[str, ...] = (
     "Velocity",
     "Pressure",
     "Temperature",
+    "Species",
     "Turbulence",
     "Flow features",
     "Wall",
@@ -259,6 +260,17 @@ def builtin_definitions(kinematic: bool, has_density: bool) -> dict[str, str]:
     return out
 
 
+def species_variable(name: str) -> Variable:
+    """A species engine's mass-fraction field (ADR-0052)."""
+    return Variable(
+        name,
+        f"{name} mass fraction",
+        "Species",
+        f"The mass fraction of {name}: kilograms of {name} per kilogram of mixture.",
+        f"Y_{name}",
+    )
+
+
 def describe(name: str) -> Variable:
     """The catalogue entry of a stored field, or a plain one for a field Stokes does not know."""
     found = KNOWN.get(name)
@@ -282,6 +294,13 @@ def describe(name: str) -> Variable:
     return Variable(name, name, "Other", "A field the solver wrote.")
 
 
+def _stored_variable(name: str, units: str, species: frozenset[str]) -> dict[str, object]:
+    """A stored scalar's entry: a species engine's mass fraction, or the catalogue's own."""
+    if name in species:
+        return species_variable(name).to_json(units or "1", "run", True)
+    return describe(name).to_json(units, "run", True)
+
+
 def catalogue(
     stored: dict[str, tuple[str, int]],
     functions: dict[str, str],
@@ -290,12 +309,15 @@ def catalogue(
     has_references: bool,
     function_units: dict[str, str] | None = None,
     derives: bool = True,
+    species: frozenset[str] = frozenset(),
 ) -> list[dict[str, object]]:
     """Every variable a run can show, grouped and ordered as a picker lists them.
 
     ``stored`` maps each stored field to `(units, components)`. A vector is offered as its
     magnitude (when stored, or derived as `U_mag` is) and its three components. Built-ins are
     listed with `available: false` and the reason when the run lacks what they need.
+    ``species`` names the stored fields that are a species engine's mass fractions (ADR-0052):
+    they are listed in "Species" as "<name> mass fraction".
     """
     seen: dict[str, dict[str, object]] = {}
     pressure_units = stored.get("p", ("", 1))[0]
@@ -306,9 +328,8 @@ def catalogue(
                 if component not in stored:
                     seen[component] = describe(component).to_json(units, "run", True)
             continue
-        if name in VECTORS:
-            continue
-        seen[name] = describe(name).to_json(units, "run", True)
+        if name not in VECTORS:
+            seen[name] = _stored_variable(name, units, species)
     definitions = builtin_definitions(kinematic, has_density)
     for name, builtin in BUILTINS.items():
         if name in seen or name in functions:

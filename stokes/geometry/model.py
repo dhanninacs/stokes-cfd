@@ -153,6 +153,9 @@ DIRECTIONS: tuple[str, ...] = ("normal", "components", "vector")
 TURBULENCE_INPUTS: tuple[str, ...] = ("intensity_ratio", "intensity_length")
 SHEARS: tuple[str, ...] = ("no_slip", "slip")
 THERMALS: tuple[str, ...] = ("adiabatic", "temperature", "heat_flux", "convection")
+#: The characters of a species composition (ADR-0052): 'SPECIES: fraction' pairs. The grammar is
+#: checked against the mechanism by stokes.physics.species.composition.
+COMPOSITION_PATTERN = r"[A-Za-z0-9()\-+*_:=.,; ]{0,4000}"
 """The choices of the boundary's other enums: ``direction``, ``turbulence``, ``shear`` and
 ``thermal``. The first choice of each is its default, and the catalogue's ``when`` mappings name
 them."""
@@ -547,6 +550,13 @@ def _region_spec() -> NodeSpec:
     )
 
 
+def _check_profiles(node: Any, value: Any) -> Any:  # Any: Node and JSON
+    """The boundary's ``profiles``: checked by the profiles module, imported here on use."""
+    from stokes.physics.conditions.profiles import check_stored
+
+    return check_stored(node, value)
+
+
 def _boundary_spec() -> NodeSpec:
     """ADR-0022 decision 2.4's parameters, in its order; each doc names the kinds that use it."""
     from stokes.model.schema import NodeSpec, ParamSpec, validate_layer_count
@@ -651,6 +661,27 @@ def _boundary_spec() -> NodeSpec:
                 "temperature",
                 300.0,
                 "Pressure outlet: the temperature of fluid that flows back in.",
+            ),
+            # ADR-0052: the species engine's mixtures, as 'SPECIES: fraction' text checked against
+            # the mechanism when the case is built (stokes.physics.species.composition).
+            ParamSpec(
+                "composition",
+                "string",
+                label="Composition",
+                default="",
+                pattern=COMPOSITION_PATTERN,
+                doc="Inlets, species engine only: the mixture that flows in, as 'SPECIES: "
+                "fraction' pairs summing to 1 (mass or mole, as the settings say); empty takes "
+                "the initial composition.",
+            ),
+            ParamSpec(
+                "backflow_composition",
+                "string",
+                label="Backflow composition",
+                default="",
+                pattern=COMPOSITION_PATTERN,
+                doc="Pressure outlet, species engine only: the mixture of fluid that flows back "
+                "in; empty takes the initial composition.",
             ),
             switch(
                 "turbulence",
@@ -757,6 +788,21 @@ def _boundary_spec() -> NodeSpec:
                 doc="Surface size on this boundary's faces: empty inherits (the body's size, "
                 "else the mesh settings', else the wall/other rule). A negative size is refused "
                 "at the snapshot.",
+            ),
+            ParamSpec(
+                "profiles",
+                # **Values that vary in time** (ADR-0022 addendum, 2026-11-24): the value's
+                # parameter name to its profile (`stokes.physics.conditions.profiles`); a value
+                # with no entry is its constant. `boundary.set_profile` writes it; hidden from the
+                # property grid, which shows the profile editor instead.
+                "json",
+                label="Time profiles",
+                default=None,
+                hidden=True,
+                validate=_check_profiles,
+                doc="Inlet speed or mass flow, outlet pressure and inlet temperature that vary "
+                "in time: the parameter name to its profile (table, sine or square); null or no "
+                "entry is the constant value. Set with boundary.set_profile.",
             ),
         ),
         doc="A boundary condition on the faces of a tag: one type for every "

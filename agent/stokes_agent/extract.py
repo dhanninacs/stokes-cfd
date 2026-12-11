@@ -193,9 +193,15 @@ ENERGY_FIELD_UNITS: dict[str, str] = {"U": "m/s", "U_mag": "m/s", "p": "Pa", "T"
 
 #: The engine a solve step's `foamRun -solver <name>` belongs to. The agent imports nothing from
 #: `stokes.*`, so the job record's own argv is how it knows which engine wrote the case.
+#: Species transport and combustion (ADR-0052): `p` in Pa, `T` in K, and one mass fraction per
+#: species the case holds. The species differ per mechanism, so its fields are discovered like an
+#: imported case's (`fields_for` returns the empty tuple) and their units read from the files.
+SPECIES_ENGINE = "of14.multicomponentFluid"
+
 SOLVER_ENGINES: dict[str, str] = {
     "incompressibleFluid": "of14.incompressibleFluid",
     "fluid": ENERGY_ENGINE,
+    "multicomponentFluid": SPECIES_ENGINE,
 }
 
 
@@ -205,8 +211,16 @@ SOLVER_ENGINES: dict[str, str] = {
 #: and the units come from each field file's own `dimensions` (`case_units`).
 EXTERNAL_ENGINE = "of14.external"
 
-#: The most fields one artifact carries when they are discovered rather than named.
-MAX_DISCOVERED = 64
+#: The most fields one artifact carries when they are discovered rather than named. GRI-Mech's 53
+#: species with U, p, T and the turbulence fields fit.
+MAX_DISCOVERED = 80
+#: The engines whose fields are discovered and whose units are read from the case's files.
+DISCOVERING_ENGINES: tuple[str, ...] = (EXTERNAL_ENGINE, SPECIES_ENGINE)
+
+
+def discovers(engine: str | None) -> bool:
+    """Whether ``engine``'s fields are read as found, with units from the files."""
+    return engine in DISCOVERING_ENGINES
 
 
 def fields_for(engine: str | None) -> tuple[str, ...]:
@@ -215,7 +229,7 @@ def fields_for(engine: str | None) -> tuple[str, ...]:
     **Per job, not global**, so an incompressible result reads exactly what it always did. An
     imported case gets the empty tuple: every field it has (`_names`).
     """
-    if engine == EXTERNAL_ENGINE:
+    if discovers(engine):
         return ()
     if engine == ENERGY_ENGINE:
         return (*ENERGY_FIELDS, *OPTIONAL_FIELDS, "TMean", *DERIVED_FIELDS)
@@ -256,7 +270,7 @@ def units_for(engine: str | None) -> dict[str, str]:
     """
     if engine == EXTERNAL_ENGINE:
         return {}
-    base = dict(ENERGY_FIELD_UNITS if engine == ENERGY_ENGINE else FIELD_UNITS)
+    base = dict(ENERGY_FIELD_UNITS if engine in (ENERGY_ENGINE, SPECIES_ENGINE) else FIELD_UNITS)
     extra = {**OPTIONAL_UNITS, "pMean": base["p"], **DERIVED_UNITS}
     if engine == ENERGY_ENGINE:
         extra["TMean"] = "K"
@@ -1799,7 +1813,7 @@ def extract_fields(
     # at this time: no second read, and the desktop never opens the case (ADR-0026 amendment 2).
     volume = slice_.pop("volume", None)
     units = units_for(engine)
-    if engine == EXTERNAL_ENGINE:
+    if discovers(engine):
         names = {name for patch in patches for name in patch["fields"]}
         names |= set(slice_.get("fields") or {})
         units = case_units(case_dir, time, sorted(names))

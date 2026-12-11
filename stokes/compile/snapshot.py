@@ -15,6 +15,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from stokes.physics.conditions.profiles import TimeProfile
+
 #: The condition kinds this writer can express (docs/05 §2). Anything else is `compile.unsupported`,
 #: which is deliberate: a silently wrong boundary condition is far worse than a refusal.
 KINDS: tuple[str, ...] = (
@@ -46,6 +48,9 @@ CONSTRAINT_KINDS: tuple[str, ...] = ("symmetry", "empty", "wedge")
 #: Max non-orthogonality, degrees, above which the case limits the non-orthogonal correction
 #: (`SolveSnapshot.non_orthogonal`); the project's own mesh quality bar is also 70.
 NON_ORTHO_LIMIT = 70.0
+#: Max non-orthogonality, degrees, below which a transient case needs no non-orthogonal corrector
+#: (`SolveSnapshot.orthogonal`): a hexahedral blockMesh measures 0.
+ORTHO_LIMIT = 5.0
 
 SYMMETRY_PATCH_TYPE = "symmetryPlane"
 
@@ -74,6 +79,10 @@ class PatchCondition:
     pressure: float | None = None
     #: kg/s through the whole patch, for a `mass_flow_inlet`; `None` for every other kind.
     mass_flow: float | None = None
+    #: m/s into every face along that face's own normal, for a `normal` velocity inlet whose faces
+    #: are not one plane (slots on several planes, a curved opening); `velocity` then holds only
+    #: the anchor face's vector. `None` for a flat inlet, which keeps its uniform vector.
+    normal_speed: float | None = None
     #: The energy equation's condition (ADR-0027), one of `THERMAL_KINDS`; `None` when energy is
     #: off or the patch needs none (a symmetry plane). Defaults keep a flow-only patch unchanged.
     thermal: str | None = None
@@ -92,6 +101,18 @@ class PatchCondition:
     intensity: float | None = None
     viscosity_ratio: float | None = None
     length_scale: float | None = None
+    #: Values that vary in time (ADR-0022 addendum 2026-11-24), on a transient run only: the
+    #: speed of a velocity inlet (its direction is `velocity`'s, whose length is then the
+    #: time-mean), the mass flow, the gauge pressure of an outlet and an inlet's temperature, each
+    #: in SI. `None` is the constant value above; a steady run gets the time-mean there and none
+    #: of these.
+    velocity_profile: TimeProfile | None = None
+    mass_flow_profile: TimeProfile | None = None
+    pressure_profile: TimeProfile | None = None
+    temperature_profile: TimeProfile | None = None
+    #: The species engine's mixture (ADR-0052): mass fractions in the mechanism's order, zero
+    #: fractions dropped. An inlet's inflow or an outlet's backflow; `None` for every other case.
+    composition: tuple[tuple[str, float], ...] | None = None
 
 
 #: The temperature conditions the snapshot can carry (ADR-0027 step 2). Convection walls are not
@@ -118,7 +139,16 @@ ENERGY_FIELDS: tuple[str, ...] = ("energy", "mu", "cp", "kappa", "T_ref", "gravi
 
 #: The patch fields only a mass-flow inlet fills, dropped from the basis when `None` so a project
 #: without one keeps its basis.
-FLOW_FIELDS: tuple[str, ...] = ("mass_flow",)
+FLOW_FIELDS: tuple[str, ...] = ("mass_flow", "normal_speed")
+
+#: The time profiles of a patch (ADR-0022 addendum 2026-11-24), dropped from the basis when
+#: `None` so a project with constant values keeps its basis.
+PROFILE_FIELDS: tuple[str, ...] = (
+    "velocity_profile",
+    "mass_flow_profile",
+    "pressure_profile",
+    "temperature_profile",
+)
 
 #: The patch fields that only the energy equation fills, dropped from the basis when `None`.
 THERMAL_FIELDS: tuple[str, ...] = ("thermal", "temperature", "heat_flux", "centroid")
@@ -179,6 +209,11 @@ class SolveSnapshot:
     #: elbow: a tetrahedral mesh at 79.8 degrees diverged ("Negative initial temperature") at
     #: iteration 67 with plain `corrected`. Off, the case is unchanged (and so is its basis).
     non_orthogonal: bool = False
+    #: The mesh's max non-orthogonality was measured below `ORTHO_LIMIT`: a PIMPLE case then runs
+    #: no non-orthogonal corrector. Measured on the hydrogen counter-flow flame (a 0-degree
+    #: blockMesh, 2026-12-06): the one corrector doubled every pressure solve and changed nothing.
+    #: Off (unknown or not orthogonal), the case is unchanged (and so is its basis).
+    orthogonal: bool = False
     #: The mesh's cell count, 0 when unknown. Only the coupled writer reads it, to pick a linear
     #: solver the size can afford (ADR-0044 decision 3); it is out of the run basis because the
     #: mesh basis already decides it.
@@ -241,6 +276,12 @@ class SolveSnapshot:
     relax_velocity: float | None = None
     relax_turbulence: float | None = None
     relax_energy: float | None = None
+    #: Where a foamRun writer solves the pressure (ADR-0051): None for GAMG on the CPU (out of the
+    #: basis, so a project made before the setting existed keeps its basis), "gpu" for AmgX.
+    pressure_solver: str | None = None
+    #: The species engine's mixture and mechanism (ADR-0052); `None` for every other engine, and
+    #: then out of the basis.
+    species: SpeciesCase | None = None
 
     def patch(self, name: str) -> PatchCondition:
         """One patch by name, or `KeyError` — the writer validates before it gets here."""
@@ -248,6 +289,38 @@ class SolveSnapshot:
             if item.name == name:
                 return item
         raise KeyError(name)
+
+
+@dataclass(frozen=True)
+class SpeciesCase:
+    """A reacting or mixing gas (ADR-0052): the converted mechanism and the starting state.
+
+    The three texts are the files `chemkinToFoam` reads on the engine (`constant/chemkin/`); the
+    digest is their SHA-256, so the basis changes when the mechanism does.
+    """
+
+    mechanism: str
+    species: tuple[str, ...]
+    #: kg/mol, in the order of `species`.
+    molar_masses: tuple[float, ...]
+    chemkin: str
+    thermo: str
+    transport: str
+    digest: str
+    #: OpenFOAM's `defaultSpecie`: the species that makes the mass fractions sum to one.
+    inert: str
+    #: Finite-rate chemistry on (`laminar` or `EDC` combustion) or off (inert mixing).
+    reactions: bool
+    combustion_model: str
+    #: Mass fractions the domain starts with.
+    initial: tuple[tuple[str, float], ...]
+    #: Kelvin: the domain's starting temperature.
+    initial_temperature: float
+    #: Kelvin: the span the mechanism's thermo covers, (0, 0) when unknown.
+    temperature_range: tuple[float, float] = (0.0, 0.0)
+    #: Where the chemistry is integrated (ADR-0053): None for OpenFOAM's seulex on the CPU (out of
+    #: the basis, so a run made before the setting existed keeps its basis), "gpu" for gpuchem.
+    chemistry_solver: str | None = None
 
 
 @dataclass(frozen=True)

@@ -104,7 +104,19 @@ def wsl_host_names() -> list[str]:
         from stokes_agent.probe import wsl_distros
     except ImportError:  # pragma: no cover - the agent is installed on the machines that need it
         return []
-    return [f"{WSL_PREFIX}{name}" for name in wsl_distros()]
+    return [f"{WSL_PREFIX}{name}" for name in wsl_distros() if not _is_internal_distro(name)]
+
+
+#: Distributions other programs install for their own use, never a place to run OpenFOAM: Docker
+#: Desktop's engine (`docker-desktop`, and `docker-desktop-data` on older releases) and Rancher
+#: Desktop's. Settings listed `docker-desktop (WSL)` as a compute host (2026-11-25).
+_INTERNAL_DISTROS = ("docker-desktop", "rancher-desktop")
+
+
+def _is_internal_distro(name: str) -> bool:
+    """Whether a WSL distribution belongs to another program (Docker or Rancher Desktop)."""
+    lowered = name.lower()
+    return any(lowered == base or lowered.startswith(f"{base}-") for base in _INTERNAL_DISTROS)
 
 
 def distro_of(name: str) -> str | None:

@@ -31,6 +31,15 @@ _SUMMARY = re.compile(
 #: The line the Stokes script prints before growing layers (`stokes.mesh.drivers.gmsh.LAYER_MARK`).
 _LAYERS = re.compile(r"^stokes layers (\d{1,2})$")
 
+#: The one error a Gmsh built without Netgen prints for `Mesh.OptimizeNetgen` (Ubuntu's gmsh 4.12.1,
+#: measured 2026-11-25). The mesh is still made and saved; only that optimisation pass is skipped.
+NO_NETGEN = "Netgen optimizer is not compiled in this version of Gmsh"
+
+
+def only_missing_netgen(report: dict[str, Any]) -> bool:
+    """Whether Gmsh's only error was the missing Netgen optimiser, so its mesh is usable."""
+    return report.get("errors") == [NO_NETGEN]
+
 
 class GmshParser:
     """The `LogParser` for gmsh: the errors as they come, the counts at the end."""

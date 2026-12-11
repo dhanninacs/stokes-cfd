@@ -106,6 +106,31 @@ def test_the_two_space_solve_line_and_a_varying_solver_name() -> None:
     assert report["last_residuals"] == {"Ux": 0.5, "p": 0.25}
 
 
+def test_gpu_simple_foams_loop_time_still_closes_the_iteration() -> None:
+    """gpuSimpleFoam (FoamWin win.17) ends a step with `LoopTime` after `ClockTime` and solves
+    with `GPUJacobi` and `AmgX`: two iterations are two iterations, with their residuals
+    (2026-12-11: a `gpu.simple` run reported iteration 0 throughout)."""
+    parser = FoamRunParser(end_time=600.0)
+    lines = []
+    for step in (149, 150):
+        lines += [
+            f"Time = {step}s",
+            "",
+            "GPUJacobi:  Solving for Ux, Initial residual = 0.0032856666, "
+            "Final residual = 0.00031154121, No Iterations 6",
+            "AmgX:  Solving for p, Initial residual = 0.079458931, "
+            "Final residual = 0.0033240158, No Iterations 3",
+            "time step continuity errors : sum local = 0.010620202, global = 6.9893649e-06",
+            "gpuSimple timing: momentum 0.0139321 s, pressure 0.0222465 s (AmgX 0.0169617 s, "
+            "setup 6.62e-05 s, full setups 0), correct 0.0012991 s, turbulence 0.016346 s",
+            "ExecutionTime = 72.565 s  ClockTime = 73 s  LoopTime = 59.93964 s",
+        ]
+    parser.feed(lines)
+    report = parser.report()
+    assert report["iterations"] == 2
+    assert report["last_residuals"] == {"Ux": 0.0032856666, "p": 0.079458931}
+
+
 def test_the_first_occurrence_of_a_field_wins() -> None:
     """The solver solves `p` several times per step; the **initial** residual of the FIRST solve
     is the

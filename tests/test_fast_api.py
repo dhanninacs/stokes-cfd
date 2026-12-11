@@ -84,6 +84,42 @@ def test_the_case_reads_the_fluid_its_ports_and_its_material(tmp_path: Path) -> 
     GeometryStore.of(session).close()
 
 
+def test_the_case_reads_the_turbulence_model_the_solve_is_set_to(tmp_path: Path) -> None:
+    """The preview follows the solve's model (ADR-0047 addendum 8): the case carries its name and
+    family from ``/solver/settings``, and a project that never set one is laminar."""
+    from stokes.api.fast_inputs import case_from_session
+    from stokes.fast.following import follow
+
+    session = new_session(tmp_path)
+    _duct(session)
+    case, _density = case_from_session(session)
+    assert (case.solve_model, case.solve_family) == ("laminar", "laminar")
+    assert follow(case.solve_model, case.solve_family).closure is None
+    session.execute("solve.configure", values={"turbulence": "kOmegaSST"})
+    case, _density = case_from_session(session)
+    assert (case.solve_model, case.solve_family) == ("kOmegaSST", "RAS")
+    got = follow(case.solve_model, case.solve_family)
+    assert got.closure == "spalart_allmaras" and "kOmegaSST" in got.note
+
+
+def test_a_planar_2d_mesh_setting_makes_the_case_2d(tmp_path: Path) -> None:
+    """The 2D mode is a mesh setting (ADR-0031); the preview follows it (ADR-0047 addendum 10):
+    the axis across the plane and the slab's depth. Axisymmetric stays 3D."""
+    from stokes.api.fast_inputs import case_from_session
+
+    session = new_session(tmp_path)
+    _duct(session)
+    assert case_from_session(session)[0].flat == -1
+    session.execute("mesh.configure", mesher="snappy", values={"two_d": "planar", "plane": "xy"})
+    case = case_from_session(session)[0]
+    assert case.flat == 2 and case.depth == pytest.approx(0.02)
+    session.execute("mesh.configure", mesher="snappy", values={"plane": "xz"})
+    assert case_from_session(session)[0].flat == 1
+    session.execute("mesh.configure", mesher="blockmesh", values={"two_d": "axisymmetric"})
+    assert case_from_session(session)[0].flat == -1
+    GeometryStore.of(session).close()
+
+
 def test_a_boundary_kind_fast_mode_does_not_model_is_refused_by_name(tmp_path: Path) -> None:
     session = new_session(tmp_path)
     _duct(session)
@@ -93,6 +129,44 @@ def test_a_boundary_kind_fast_mode_does_not_model_is_refused_by_name(tmp_path: P
         session.execute("fast.start")
     assert caught.value.code == "fast.unsupported_boundary"
     assert "symmetry" in caught.value.message
+    GeometryStore.of(session).close()
+
+
+def test_a_storage_the_lattice_does_not_have_is_refused_before_anything_starts(
+    tmp_path: Path,
+) -> None:
+    session = new_session(tmp_path)
+    _duct(session)
+    with pytest.raises(StokesError) as caught:
+        session.execute("fast.start", storage="f8")
+    assert caught.value.code == "fast.invalid" and "storage" in caught.value.message
+    assert session.execute("fast.status") == {"state": "off"}
+    GeometryStore.of(session).close()
+
+
+@pytest.mark.gpu
+def test_the_start_takes_the_storage_the_closure_and_the_warm_start(tmp_path: Path) -> None:
+    """Round 4's options through the command (ADR-0047 addendum 4): 16-bit storage where the GPU
+    has it, a closure by name, and a start from rest when the warm start is switched off."""
+    session = new_session(tmp_path)
+    _duct(session)
+    started = session.execute(
+        "fast.start", fidelity=4, storage="f16", turbulence="wale", warm_start=False
+    )
+    assert started["started"]
+    status = _wait(session, lambda s: s["frame"]["step"] > 500)
+    half = session.execute("fast.check")["adapter"]["f16"]
+    assert status["storage"] == ("f16" if half else "f32")
+    assert status["turbulence"] == "wale" and status["warm_start"] is False
+    assert status["warming"] is False and status["grid"]["fidelity"] == 4  # no coarse pass
+    assert session.execute("fast.stop") == {"stopped": True}
+
+    # With the warm start (the default) the same run settles a coarse lattice first.
+    session.execute("fast.start", fidelity=4)
+    coarse = _wait(session, lambda s: s.get("grid", {}).get("fidelity") == 2)
+    assert coarse["warming"] and coarse["fidelity"] == 4 and coarse["storage"] == "f32"
+    _wait(session, lambda s: s.get("grid", {}).get("fidelity") == 4 and not s["warming"])
+    assert session.execute("fast.stop") == {"stopped": True}
     GeometryStore.of(session).close()
 
 
@@ -164,7 +238,10 @@ def test_the_preview_runs_serves_its_plane_and_follows_an_edit(tmp_path: Path) -
     assert abs(status["frame"]["imbalance"]) < 0.05
 
     # The plane normal to x, a quarter of the way along, then the automatic one again.
-    moved = session.execute("fast.configure", axis=0, offset="-15 [mm]", turbulence="smagorinsky")
+    moved = session.execute(
+        "fast.configure", axis=0, offset="-15 [mm]", turbulence="smagorinsky", wall_model="off"
+    )
+    assert moved["wall_model"] == "off"
     assert moved["turbulence"] == "smagorinsky" and moved["zones"] == [
         {"name": "fluid", "kind": "fluid"}
     ]
@@ -190,3 +267,124 @@ def test_the_preview_runs_serves_its_plane_and_follows_an_edit(tmp_path: Path) -
     assert session.execute("fast.status") == {"state": "off"}
     assert client.get(f"/api/fast/slice?token={TOKEN}").status_code == 204
     GeometryStore.of(session).close()
+
+
+@pytest.mark.gpu
+def test_a_solve_set_to_komega_sst_previews_with_spalart_allmaras_and_says_so(
+    tmp_path: Path,
+) -> None:
+    """Part B of plan FAST-TURB-3: with ``turbulence`` left at ``auto`` the preview of a project
+    whose solve is k-omega SST runs Spalart-Allmaras with the wall model and the status names both;
+    a closure chosen by hand wins; editing the solve's model while the preview runs is followed."""
+    session = new_session(tmp_path)
+    _duct(session, speed=0.3)  # water, 20 mm: cell Reynolds number 187 at fidelity 2
+    session.execute("solve.configure", values={"turbulence": "kOmegaSST"})
+    session.execute("fast.start", fidelity=2, warm_start=False)
+    status = _wait(
+        session, lambda s: s.get("closure") == "spalart_allmaras" and s["frame"]["step"] > 0
+    )
+    assert status["turbulence"] == "auto" and status["les"] and status["wall"] == "spalding"
+    following = status["following"]
+    assert following["active"] and following["solve_model"] == "kOmegaSST"
+    assert following["closure"] == "spalart_allmaras" and not following["same"]
+    assert following["note"] == "the solve uses kOmegaSST; the preview runs Spalart-Allmaras"
+
+    # A hand-chosen closure wins, and the status says it is not following.
+    by_hand = session.execute("fast.configure", turbulence="wale")
+    assert by_hand["following"]["active"] is False
+    _wait(session, lambda s: s["closure"] == "wale")
+
+    # Back to automatic, then the solve's model changes to LES WALE: the preview follows it.
+    session.execute("fast.configure", turbulence="auto")
+    session.execute("solve.configure", values={"turbulence": "WALE"})
+    status = _wait(session, lambda s: s["following"]["solve_model"] == "WALE", 30.0)
+    assert status["closure"] == "wale" and status["following"]["same"]
+    assert session.execute("fast.stop") == {"stopped": True}
+    GeometryStore.of(session).close()
+
+
+def _software_adapter() -> bool:
+    try:
+        from stokes.fast.device import list_adapters
+
+        return any(a.software for a in list_adapters())
+    except StokesError:
+        return False
+
+
+@pytest.mark.gpu
+def test_a_preview_runs_on_the_cpu(tmp_path: Path) -> None:
+    """The same shaders on the CPU's software adapter: the run starts, steps, says where it is."""
+    if not _software_adapter():
+        pytest.skip("no software adapter on this computer")
+    session = new_session(tmp_path)
+    _duct(session)
+    try:
+        session.execute("fast.start", fidelity=1, device="cpu")
+        deadline = time.monotonic() + 120.0
+        status: dict[str, Any] = {}  # Any: JSON
+        while time.monotonic() < deadline:
+            status = session.execute("fast.status")
+            assert status["state"] != "failed", status
+            if status.get("frame", {}).get("step", 0) > 200:
+                break
+            time.sleep(0.5)
+        assert status["device"] == "cpu" and status["adapter"]["software"] is True, status
+        assert status["frame"]["step"] > 200 and not status["frame"]["unstable"]
+    finally:
+        session.execute("fast.stop")
+
+
+@pytest.mark.gpu
+def test_confirm_runs_on_a_running_preview_and_reports_beside_it(tmp_path: Path) -> None:
+    """Confirm (ADR-0050) on a cube of water through fast.start, then fast.confirm on its cells:
+    the streams, the comparison with the preview, and the state in fast.status. Solved on the CPU
+    unless STOKES_CONFIRM_GPU_PYTHON names a Python with CuPy and nvmath-python."""
+    from stokes.geometry.retag import faces_of
+
+    session = new_session(tmp_path)
+    info = implicit(
+        session, "implicit_primitive", kind="box", size=[0.02, 0.02, 0.02], position=[0, 0, 0]
+    )
+    part = str(info["outputs"][0])
+    mesh = GeometryStore.of(session).mesh(part)
+    assert mesh is not None
+    faces, _ = faces_of(mesh)
+    session.execute(
+        "setup.defaults", target=part, template="internal",
+        inlet=[{"part": part, "faces": [i for i, f in faces.items() if f.normal[0] < -0.99]}],
+        outlet=[{"part": part, "faces": [i for i, f in faces.items() if f.normal[0] > 0.99]}],
+        velocity="0.01 [m/s]",
+    )  # fmt: skip
+    session.execute("fast.start", fidelity=1)
+    try:
+        deadline = time.monotonic() + 120
+        status: dict[str, Any] = {}  # Any: JSON
+        while time.monotonic() < deadline:
+            time.sleep(1.0)
+            status = session.execute("fast.status")
+            frame = status.get("frame") or {}
+            if frame.get("step", 0) > 3000 and frame.get("streams"):
+                break
+        started = session.execute("fast.confirm")
+        assert started["state"] == "running"
+        with pytest.raises(StokesError, match="already running"):
+            session.execute("fast.confirm")
+        deadline = time.monotonic() + 600
+        while time.monotonic() < deadline:
+            time.sleep(1.0)
+            confirm = session.execute("fast.status")["confirm"]
+            if confirm["state"] != "running":
+                break
+        assert confirm["state"] == "done", confirm
+        stream = confirm["streams"][0]
+        # The flow the preview holds: the speed over the opening as meshed. The implicit mesher
+        # rounds the box's edges, so the flat face is a little under the 20 mm square (98 % here).
+        assert stream["flow"] == pytest.approx(frame["streams"][0]["flow"], rel=1e-6)
+        assert stream["flow"] == pytest.approx(0.01 * 0.02 * 0.02, rel=0.05)
+        assert stream["flow_out"] == pytest.approx(stream["flow"], rel=1e-6)
+        assert stream["dp"] > 0.0
+        assert any(r["figure"] == "dp" for r in confirm["comparison"])
+    finally:
+        session.execute("fast.stop")
+        GeometryStore.of(session).close()

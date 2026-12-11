@@ -295,10 +295,7 @@ def deviations_to_surface(
     import numpy as np
     from vtkmodules.vtkFiltersCore import vtkImplicitPolyDataDistance
 
-    # `sample_points` bounds the work and reports how much was measured. Imported at module
-    # scope it would be this module calling itself; the local import keeps the dependency clear.
-    from stokes_agent.fidelity import sample_points
-
+    # `sample_points` (above) bounds the work and reports how much was measured.
     sample, sampled, total = sample_points(points, limit=limit)
     if sampled == 0:
         return np.zeros(0), 0, total
