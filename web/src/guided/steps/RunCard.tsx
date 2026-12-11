@@ -5,12 +5,12 @@
  * (`stateLine`, `progressFraction`), and the iteration limit is the solver settings' `iterations`, changed by
  * the same `solve.configure` the Solve panel uses.
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { CircleAlert, CircleCheck, CircleHelp, CircleX, LoaderCircle, Play, Square } from "lucide-react";
 import { Button } from "../../components/ui";
 import ResidualPlot from "../../panels/ResidualPlot";
 import { isRunActive } from "../../panels/runApi";
-import { configureSolve, pressRun, resumeRun, useRunButton, useRunContext } from "../../panels/runControl";
+import { configureSolve, loadEngines, pressRun, resumeRun, useRunButton, useRunContext } from "../../panels/runControl";
 import { canResume, findSolverSettings, progressFraction, residualTarget, stepLimit, type Tone } from "../../panels/runPanelModel";
 import { useStore } from "../../state/store";
 import GuidedCard from "../GuidedCard";
@@ -21,6 +21,20 @@ import { readCase } from "../guidedTree";
 import { CASE_PICKS, CaseQuickSettings } from "./CaseSettingsCard";
 import { useAction } from "../useAction";
 import RunTime from "./RunTime";
+
+/** The engines that choose their own linear solver (coupledSimpleFoam): no pressure-solver choice for them. */
+const COUPLED = new Set(["coupled.simple", "coupled.gpu"]);
+/** The engines that run on the GPU whatever the pressure solver says. */
+const GPU_ENGINES = new Set(["coupled.gpu", "gpu.simple"]);
+/** gpuSimpleFoam (ADR-0054): one process, and its pressure is always on the GPU (AmgX or gpuAMG). */
+const GPU_SIMPLE = "gpu.simple";
+/** Where the GPU pays (ADR-0051, ADR-0054): the tooltip of a GPU choice. */
+const GPU_ADVICE =
+  "On a workstation GPU the GPU pays on large meshes. gpuSimpleFoam ran Stokes' 40k-cell duct 5x faster than serial foamRun and " +
+  "measured 12-23x foamRun on 10 cores at 0.6-1M cells; the coupled GPU engine beat 6 cores from about a million cells. " +
+  "The GPU pressure solvers alone pay from about a million cells: there gpuAMG was 7-34% faster per step than AmgX.";
+/** The pressure solvers, by engine: gpuSimpleFoam has no CPU choice. */
+const PRESSURE_OPTIONS: Record<string, string> = { cpu: "CPU (GAMG)", gpu: "GPU (AmgX)", gpu_amg: "GPU (gpuAMG)" };
 
 const TONE_ICON: Record<Tone, typeof CircleCheck> = { neutral: CircleHelp, busy: LoaderCircle, ok: CircleCheck, warn: CircleAlert, bad: CircleX };
 
@@ -39,6 +53,11 @@ export default function RunCard({ step }: { step: GuidedStep }) {
   const [targetDraft, setTargetDraft] = useState<string | null>(null);
 
   const settings = useMemo(() => findSolverSettings(tree), [tree]);
+  const engines = useRunContext((c) => c.engines);
+  const enginesLoaded = useRunContext((c) => c.loaded);
+  useEffect(() => {
+    if (!enginesLoaded) void loadEngines();
+  }, [enginesLoaded]);
   // An imported case runs its own controlDict, so the model's Iterations would change nothing it
   // runs; its end time is in the case's own settings above. Cores is the solve's for both.
   const caseId = useMemo(() => readCase(tree)?.id ?? null, [tree]);
@@ -89,6 +108,30 @@ export default function RunCard({ step }: { step: GuidedStep }) {
   };
 
   const cores = coresOf(settings);
+  const engineId = typeof settings?.params.engine === "string" && settings.params.engine !== "" ? settings.params.engine : (engines.find((e) => e.built)?.id ?? "");
+  const stored = settings?.params.pressure_solver;
+  const gpuSimple = engineId === GPU_SIMPLE;
+  // gpuSimpleFoam solves its pressure on the GPU in any case: its "cpu" is AmgX (ADR-0054).
+  const pressure = stored === "gpu_amg" ? "gpu_amg" : stored === "gpu" || gpuSimple ? "gpu" : "cpu";
+  const pressureChoices = Object.entries(PRESSURE_OPTIONS).filter(([value]) => !(gpuSimple && value === "cpu"));
+  const onGpu = GPU_ENGINES.has(engineId) || (!COUPLED.has(engineId) && pressure !== "cpu");
+  // gpuSimpleFoam is one process with its pressure on the GPU: choosing it sets both.
+  const chooseEngine = (id: string) => {
+    if (id === engineId) return;
+    void action.run(async () => {
+      if (settings === null) await configureSolve({});
+      const extra = id === GPU_SIMPLE ? { cores: 1, pressure_solver: pressure === "gpu_amg" ? "gpu_amg" : "gpu" } : {};
+      await configureSolve({ values: { engine: id, ...extra } });
+    });
+  };
+  // With FoamWin win.17 both GPU pressure solvers run on any number of cores (ADR-0051 addendum).
+  const choosePressure = (value: string) => {
+    if (value === pressure) return;
+    void action.run(async () => {
+      if (settings === null) await configureSolve({});
+      await configureSolve({ values: { pressure_solver: value } });
+    });
+  };
   const commitCores = () => {
     const text = coresDraft;
     setCoresDraft(null);
@@ -106,6 +149,53 @@ export default function RunCard({ step }: { step: GuidedStep }) {
       {isCase && caseId !== null && <CaseQuickSettings caseId={caseId} picks={CASE_PICKS.run} />}
       {/* Steady or transient, shown once a value varies in time (ADR-0022 addendum 2026-11-24). */}
       {!isCase && <RunTime settings={settings} setup={setup} active={active} action={action} />}
+      {!isCase && enginesLoaded && engines.length > 0 && (
+        <label className="guided-field" title={engines.find((e) => e.id === engineId)?.why || "The program that solves the case."}>
+          <span>Solver</span>
+          <select
+            className="field"
+            aria-label="Solver engine"
+            value={engineId}
+            disabled={active || action.busy}
+            onChange={(e) => chooseEngine(e.target.value)}
+            data-ws="guided-engine"
+          >
+            {engines.map((e) => (
+              <option key={e.id} value={e.id} disabled={!e.built} title={e.built ? e.why : `Not available: ${e.why}`}>
+                {e.label}
+                {e.built ? "" : " (unavailable)"}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {!isCase && enginesLoaded && engineId !== "" && !COUPLED.has(engineId) && (
+        <label
+          className="guided-field"
+          title={
+            gpuSimple
+              ? "gpuSimpleFoam's pressure solver: NVIDIA AmgX, or FoamWin's own gpuAMG (FoamWin win.17), faster on large meshes."
+              : "Where the pressure equation is solved: GAMG on the CPU, or on the GPU with NVIDIA AmgX or FoamWin's own gpuAMG. Needs FoamWin's bin/amgx and the CUDA 12 runtime; gpuAMG and several cores need FoamWin win.17."
+          }
+        >
+          <span>Pressure solver</span>
+          <select
+            className="field"
+            aria-label="Pressure solver"
+            value={pressure}
+            disabled={active || action.busy}
+            onChange={(e) => choosePressure(e.target.value)}
+            data-ws="guided-pressure-solver"
+          >
+            {pressureChoices.map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {!isCase && onGpu && <Note tip={GPU_ADVICE} data-ws="guided-gpu-note">The GPU pays on large meshes</Note>}
       {!isCase && settings?.params.transient !== true && <>
       <label className="guided-field">
         <span>Iterations</span>

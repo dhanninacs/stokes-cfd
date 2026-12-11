@@ -11,6 +11,7 @@ import {
   groupSettingsFields,
   meshSettingIncluded,
   searchSettingsGroups,
+  solverOptionLabel,
   solverSettingIncluded,
   type SolverContext,
 } from "./settingsPresentation";
@@ -55,13 +56,14 @@ describe("settings presentation taxonomy", () => {
   it("places every solver setting in its intended group", () => {
     expect(SOLVER_SETTINGS_SECTIONS.map((section) => [section.title, section.fields])).toEqual([
       ["Model", ["engine", "turbulence", "energy", "density_model", "molar_mass", "transient"]],
+      ["Species and combustion", ["mechanism", "mechanism_file", "reactions", "combustion_model", "chemistry_solver", "inert_specie", "composition_basis", "initial_composition", "initial_temperature"]],
       ["Transient", ["delta_t", "end_time", "adjustable_time_step", "max_courant", "write_time", "time_average", "average_start"]],
       ["Initial turbulence", ["initial_velocity", "initial_intensity", "initial_length_scale", "initial_viscosity_ratio"]],
       ["Reference conditions", ["gravity", "operating_pressure"]],
       ["Run limits", ["iterations", "residual_target"]],
       ["Relaxation", ["relax_pressure", "relax_velocity", "relax_turbulence", "relax_energy"]],
       ["Output", ["write_interval"]],
-      ["Execution", ["host", "cores"]],
+      ["Execution", ["host", "cores", "pressure_solver"]],
       ["Result slice", ["slice_origin", "slice_normal"]],
     ]);
     expect(fieldsOf(SOLVER_SETTINGS_SECTIONS)).toHaveLength(new Set(fieldsOf(SOLVER_SETTINGS_SECTIONS)).size);
@@ -94,6 +96,12 @@ describe("settings presentation taxonomy", () => {
     expect(solverSettingIncluded("relax_velocity", coupled)).toBe(false);
     expect(solverSettingIncluded("relax_pressure", coupled)).toBe(false);
     expect(solverSettingIncluded("relax_energy", coupled)).toBe(true);
+    expect(solverOptionLabel("pressure_solver", "gpu")).toBe("GPU (AmgX)");
+    expect(solverOptionLabel("pressure_solver", "gpu_amg")).toBe("GPU (gpuAMG)");
+    expect(solverOptionLabel("turbulence", "laminar")).toBe("laminar");
+    // The pressure solver is foamRun's: shown for the segregated engines, not the coupled ones.
+    expect(solverSettingIncluded("pressure_solver", segregated)).toBe(true);
+    expect(solverSettingIncluded("pressure_solver", { ...STEADY, engine: "coupled.gpu" })).toBe(false);
     // A transient run writes no relaxation at all.
     for (const name of ["relax_pressure", "relax_velocity", "relax_turbulence", "relax_energy"]) {
       expect(solverSettingIncluded(name, { ...segregated, energy: true, turbulence: "kEpsilon", transient: true })).toBe(false);

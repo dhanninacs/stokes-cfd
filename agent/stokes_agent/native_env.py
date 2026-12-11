@@ -96,6 +96,113 @@ def _mpi_builds(appbin: Path) -> dict[str, str]:
     return {}
 
 
+#: The CUDA 12 runtime DLLs AmgX imports; a folder set is usable only when all of them are found.
+CUDA_REQUIRED = ("cublas64_12.dll", "cusparse64_12.dll", "cusolver64_11.dll")
+#: The DLL name prefixes of the CUDA runtime pieces AmgX loads (cusparse also needs nvJitLink).
+_CUDA_PREFIXES = ("cublas", "cusparse", "cusolver", "nvjitlink", "cudart")
+
+
+def cuda_folders(listed: object = None) -> list[str]:
+    """The folders that hold the CUDA 12 runtime AmgX loads, or [] when one of `CUDA_REQUIRED` is
+    missing from all of them (ADR-0049; FoamWin #5).
+
+    Looked for, in order: the FoamWin handshake's `gpu.cudaBin` list (win.10 and later), then
+    `FOAMWIN_CUDA_BIN` (folders separated by `;`, such as the bin folders of the nvidia-*-cu12 pip
+    wheels, which need no administrator), then `CUDA_PATH` (the toolkit's folder or its bin, as the
+    installer or some machines set it). Every existing absolute folder holding a CUDA runtime DLL is
+    returned once, in that order.
+    """
+    candidates: list[str] = []
+    if isinstance(listed, dict) and isinstance(listed.get("cudaBin"), list):
+        candidates += [c for c in listed["cudaBin"] if isinstance(c, str)]
+    candidates += [c for c in os.environ.get("FOAMWIN_CUDA_BIN", "").split(";") if c.strip()]
+    cuda = os.environ.get("CUDA_PATH", "")
+    if cuda:
+        candidates += [str(Path(cuda) / "bin"), cuda]
+    folders: list[str] = []
+    names: set[str] = set()
+    for candidate in candidates:
+        folder = Path(candidate.strip())
+        if not (folder.is_absolute() and folder.is_dir()):
+            continue
+        dlls = {
+            d.name.lower()
+            for d in folder.glob("*.dll")
+            if d.name.lower().startswith(_CUDA_PREFIXES)
+        }
+        if not dlls:
+            continue
+        resolved = str(folder.resolve())
+        if resolved not in folders:
+            folders.append(resolved)
+            names |= dlls
+    return folders if all(name in names for name in CUDA_REQUIRED) else []
+
+
+#: The tool name the agent gives FoamWin's AmgX solver library (ADR-0051): never run, only loaded
+#: into a serial foamRun through `-libs` (`jobs._launch_libs`).
+AMGX_LIBRARY = "libamgxSolvers"
+#: The tool name of coupledSimpleFoam's GPU chemistry model (ADR-0053), loaded the same way. Its
+#: gpuchem.dll links the CUDA runtime statically: it needs the NVIDIA driver, not CUDA_PATH.
+GPU_CHEMISTRY_LIBRARY = "libgpuChemistry"
+#: FoamWin's gpuAMG solver library (win.17; ADR-0051 addendum 2026-12-11), loaded like AmgX's. Its
+#: presence also marks an install whose AmgX library runs under `-parallel` (win.16+).
+GPU_AMG_LIBRARY = "libgpuAMGSolvers"
+#: gpuSimpleFoam (FoamWin win.13+, ADR-0054), beside its gpuSimple.dll.
+GPU_SIMPLE = "gpuSimpleFoam"
+
+
+def _gpu_build(appbin: Path, tools: dict[str, str], listed: object = None) -> list[str]:
+    """Add the AmgX (GPU) build of coupledSimpleFoam to ``tools``; the folders it loads from
+    (ADR-0049).
+
+    FoamWin installs it as `bin/amgx/coupledSimpleFoam.exe` beside `amgxsh.dll`. AmgX imports the
+    CUDA 12 runtime, which the run's PATH would otherwise lack (it holds only the install's own
+    folders): `cuda_folders` finds it, from the handshake's `gpu` block, `FOAMWIN_CUDA_BIN` or
+    `CUDA_PATH`. Only a file directly in `bin/amgx` counts.
+    """
+    folder = appbin / "amgx"
+    exe = folder / "coupledSimpleFoam.exe"
+    has_exe = exe.is_file() and exe.resolve().parent == folder.resolve()
+    if has_exe:
+        tools["coupledSimpleFoamAmgX"] = str(exe)
+    # **AmgX for any solver** (FoamWin v14.0.0-win.9+, ADR-0051): `bin/amgx/libamgxSolvers.dll`
+    # gives foamRun `solver AmgX;`. Named as a tool only with the CUDA runtime found, so a run
+    # without it is refused with the reason instead of failing inside the solver.
+    library = folder / "libamgxSolvers.dll"
+    cuda = cuda_folders(listed)
+    has_amgx = bool(cuda) and _directly_in(library, folder)
+    if has_amgx:
+        tools[AMGX_LIBRARY] = str(library)
+    # **gpuAMG for any solver** (win.17): the same CUDA runtime as AmgX.
+    gpu_amg = folder / "libgpuAMGSolvers.dll"
+    has_gpu_amg = bool(cuda) and _directly_in(gpu_amg, folder)
+    if has_gpu_amg:
+        tools[GPU_AMG_LIBRARY] = str(gpu_amg)
+    # **gpuSimpleFoam** (win.13+, ADR-0054): the program and the library it calls.
+    simple = folder / "gpuSimpleFoam.exe"
+    has_simple = (
+        bool(cuda)
+        and _directly_in(simple, folder)
+        and _directly_in(folder / "gpuSimple.dll", folder)
+    )
+    if has_simple:
+        tools[GPU_SIMPLE] = str(simple)
+    # **GPU chemistry for the species engine** (ADR-0053): libgpuChemistry.dll beside gpuchem.dll.
+    chemistry = folder / "libgpuChemistry.dll"
+    has_chemistry = _directly_in(chemistry, folder) and _directly_in(folder / "gpuchem.dll", folder)
+    if has_chemistry:
+        tools[GPU_CHEMISTRY_LIBRARY] = str(chemistry)
+    if not (has_exe or has_amgx or has_gpu_amg or has_simple or has_chemistry):
+        return []
+    return [str(folder), *cuda]
+
+
+def _directly_in(path: Path, folder: Path) -> bool:
+    """A regular file whose real place is `folder` itself (not a link out of it)."""
+    return path.is_file() and path.resolve().parent == folder.resolve()
+
+
 def capture(path: Path, timeout: float) -> EngineEnv:
     """Return EngineEnv from a validated FoamWin handshake (lazy import avoids a cycle)."""
     from .engine_env import UTILITIES, EngineEnv, EngineEnvError
@@ -194,6 +301,7 @@ def capture(path: Path, timeout: float) -> EngineEnv:
             launcher = str(executable.resolve())
             search.extend((str(libbin / "msmpi"), str(executable.parent)))
             tools.update(_mpi_builds(appbin))
+        search.extend(_gpu_build(appbin, tools, data.get("gpu")))
         search.extend((str(libbin / "dummy"), str(shell.parents[2])))
         env["PATH"] = os.pathsep.join(search)
         return EngineEnv(

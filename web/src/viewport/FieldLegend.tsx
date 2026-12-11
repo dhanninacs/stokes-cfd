@@ -14,7 +14,8 @@
  * written in the view's format (`legendModel.formatTickWith`). Surfaces and ink are the shared tokens (`glass`, `--text`,
  * `--text-muted`); the only colours that are not are the map's own.
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { Eye, EyeOff, GripHorizontal, RectangleHorizontal, RectangleVertical, RotateCcw } from "lucide-react";
 import { NO_FIELD, fieldRange, fieldTitle, fieldUnits, formatTick, parseRangeInput, rangeForField, resultsShown, type Range } from "../panels/fieldsModel";
 import { clippedEnds, dropReadout, legendLabels, legendOf, legendTickCount, setManualEnd, type Clipped } from "../panels/legendModel";
 import { useVariables } from "../panels/variablesControl";
@@ -24,7 +25,9 @@ import { atTimeText, pressureDrop, runForMonitors } from "../panels/monitorsMode
 import { useMonitorsAt } from "../panels/monitorsAt";
 import { hasSeveralTimes, rangeScopeOf, spansAllTimes } from "../panels/fieldsModel";
 import { steppedGradientCssFor } from "../state/colormap";
+import { createPortal } from "react-dom";
 import { useStore } from "../state/store";
+import { DEFAULT_SPOT, placeLegend, readSpot, writeSpot, type LegendOrient, type LegendSpot } from "./legendPlacement";
 
 /**
  * The drop from the inlet to the outlet that the run's monitors give, as a line under the legend (T-219 D).
@@ -43,6 +46,18 @@ function DropReadout({ value, inlet, outlet, units, density, when }: { value: nu
   );
 }
 
+/** A legend title with its unit drawn apart: "Velocity magnitude |U|" and a quieter "m/s". */
+function TitleText({ title }: { title: string }) {
+  const m = /^(.*?)\s*\(([^()]*)\)\s*$/.exec(title);
+  if (m === null) return <>{title}</>;
+  return (
+    <>
+      <span>{m[1]}</span>
+      <span className="field-legend-unit">{m[2]}</span>
+    </>
+  );
+}
+
 /** One field's title and bar with its five ticks, highest first. */
 function LegendBlock({
   title,
@@ -56,7 +71,9 @@ function LegendBlock({
   clipped,
   extent,
   clipNote,
+  orient,
 }: {
+  orient: LegendOrient;
   title: string;
   bar: string;
   ticks: string[];
@@ -90,7 +107,7 @@ function LegendBlock({
   return (
     <>
       <div className="field-legend-title" onDoubleClick={onPrint} data-editable={onPrint ? "" : undefined} title={onPrint ? "Double-click for print size" : undefined}>
-        {title}
+        <TitleText title={title} />
       </div>
       {/*
         **The range's SCOPE is stated, because a component's is not the run's.** A derived `Ux` is
@@ -104,7 +121,7 @@ function LegendBlock({
           {scope}
         </div>
       )}
-      <div className="field-legend-body">
+      <div className="field-legend-body" data-orient={orient}>
         <div className="field-legend-bar" style={{ background: bar }} aria-hidden="true" data-above={clipped.above || undefined} data-below={clipped.below || undefined} />
         <ol className="field-legend-ticks" aria-label="Values from highest to lowest">
           {ticks.map((label, i) => (
@@ -145,8 +162,116 @@ function LegendBlock({
   );
 }
 
+/**
+ * The legend's frame: **moved by a drag anywhere on it** (snapping to the window's edges on release), with a
+ * small toolbar on hover to turn the bar horizontal or vertical, put it back in its place, or hide it. A hidden
+ * legend leaves a "Legend" chip where it was. Position, direction and hidden are the viewer's own
+ * (`legendPlacement`), so a moved legend stays put across stages, runs and reloads (2026-11-25).
+ */
+function LegendShell({ spot, setSpot, label, ws, children }: { spot: LegendSpot; setSpot: (next: LegendSpot) => void; label: string; ws: string; children: ReactNode }) {
+  const card = useRef<HTMLDivElement>(null);
+  const [live, setLive] = useState<{ x: number; y: number } | null>(null);
+  const [, setTick] = useState(0);
+  // The latest spot and setter for the window listeners of a drag in progress.
+  const latest = useRef({ spot, setSpot });
+  latest.current = { spot, setSpot };
+  // A smaller window keeps a moved legend on screen.
+  useEffect(() => {
+    const onResize = () => setTick((n) => n + 1);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+  const size = () => {
+    const r = card.current?.getBoundingClientRect();
+    return { w: r?.width ?? 120, h: r?.height ?? 200 };
+  };
+  const win = () => ({ w: window.innerWidth, h: window.innerHeight });
+  /*
+    **The drag listens on the window, not on the card.** A moved legend is drawn at the top of the page (a
+    portal, below), so the first move of a drag from its home place re-mounts the card under `body`: a pointer
+    captured by the old element would be lost there, a window listener is not.
+  */
+  const down = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    const target = e.target as HTMLElement;
+    if (target.closest("input, button, [data-editable]") !== null) return;
+    const r = card.current?.getBoundingClientRect();
+    if (r === undefined) return;
+    e.preventDefault();
+    const dx = e.clientX - r.left;
+    const dy = e.clientY - r.top;
+    const id = e.pointerId;
+    const measured = { w: r.width, h: r.height };
+    let last: { x: number; y: number } | null = null;
+    const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== id) return;
+      last = placeLegend(ev.clientX - dx, ev.clientY - dy, measured, win(), false);
+      setLive(last);
+    };
+    const up = (ev: PointerEvent) => {
+      if (ev.pointerId !== id) return;
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      if (last !== null) latest.current.setSpot({ ...latest.current.spot, pos: placeLegend(last.x, last.y, measured, win(), true) });
+      setLive(null);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+  };
+  const at = live ?? (spot.pos === null ? null : placeLegend(spot.pos.x, spot.pos.y, size(), win(), false));
+  const style = at === null ? undefined : { position: "fixed" as const, left: at.x, top: at.y, right: "auto", bottom: "auto", margin: 0 };
+  // Moved, the legend is drawn at the top of the page so it floats over the side panels: inside the viewport
+  // its z-index cannot leave the viewport's stacking context.
+  const place = (node: ReactNode) => (at === null ? node : createPortal(node, document.body));
+  if (spot.hidden) {
+    return place(
+      <button type="button" className="field-legend-chip glass no-drag" style={style} onClick={() => setSpot({ ...spot, hidden: false })} data-ws={`${ws}-show`}>
+        <Eye size={12} aria-hidden="true" /> Legend
+      </button>,
+    );
+  }
+  const vertical = spot.orient === "vertical";
+  return place(
+    <div
+      ref={card}
+      className="field-legend glass"
+      role="group"
+      aria-label={label}
+      data-ws={ws}
+      data-orient={spot.orient}
+      data-moved={at !== null || undefined}
+      data-dragging={live !== null || undefined}
+      style={style}
+      onPointerDown={down}
+    >
+      <div className="field-legend-tools" role="toolbar" aria-label="Legend">
+        <GripHorizontal size={12} className="field-legend-grip" aria-hidden="true" />
+        <button type="button" className="field-legend-tool no-drag" title={vertical ? "Lay the bar flat" : "Stand the bar upright"} aria-label={vertical ? "Horizontal legend" : "Vertical legend"} onClick={() => setSpot({ ...spot, orient: vertical ? "horizontal" : "vertical" })}>
+          {vertical ? <RectangleHorizontal size={12} /> : <RectangleVertical size={12} />}
+        </button>
+        {spot.pos !== null && (
+          <button type="button" className="field-legend-tool no-drag" title="Put the legend back in its place" aria-label="Reset the legend's place" onClick={() => setSpot({ ...spot, pos: null })}>
+            <RotateCcw size={12} />
+          </button>
+        )}
+        <button type="button" className="field-legend-tool no-drag" title="Hide the legend" aria-label="Hide the legend" onClick={() => setSpot({ ...spot, hidden: true })}>
+          <EyeOff size={12} />
+        </button>
+      </div>
+      {children}
+    </div>,
+  );
+}
+
 export function FieldLegend() {
   const [print, setPrint] = useState(false);
+  const [spot, setSpotState] = useState<LegendSpot>(() => (typeof window === "undefined" ? DEFAULT_SPOT : readSpot()));
+  const setSpot = (next: LegendSpot) => {
+    setSpotState(next);
+    writeSpot(next);
+  };
   const stage = useStore((s) => s.stage);
   const view = useStore((s) => s.results.view);
   const data = useStore((s) => s.results.data);
@@ -186,20 +311,17 @@ export function FieldLegend() {
   const blocks = fields.map((field) => ({ field, range: rangeForField(view, data, field) })).filter((b): b is { field: string; range: Range } => b.range !== null);
   if (blocks.length === 0) {
     return readout === null ? null : (
-      <div className="field-legend glass" role="group" aria-label="Pressure drop" data-ws="field-legend-drop">
+      <LegendShell spot={spot} setSpot={setSpot} label="Pressure drop" ws="field-legend-drop">
         {readout}
-      </div>
+      </LegendShell>
     );
   }
   const titleOf = (field: string) => variableTitle(variableOf(variables, field), field, fieldUnits(data, field)) || fieldTitle(data, field);
   const label = blocks.map((b) => titleOf(b.field)).join("; ");
+  const horizontal = spot.orient === "horizontal";
   return (
-    <div
-      className={`field-legend glass${print ? " field-legend--print" : ""}`}
-      role="group"
-      aria-label={`Colour legend: ${label}`}
-      data-ws="field-legend"
-    >
+    <LegendShell spot={spot} setSpot={setSpot} label={`Colour legend: ${label}`} ws="field-legend">
+      <div className={`field-legend-blocks${print ? " field-legend--print" : ""}`}>
       {blocks.map((b) => {
         const whole = fieldRange(data, b.field);
         const clipped = clippedEnds(b.range, whole);
@@ -211,7 +333,8 @@ export function FieldLegend() {
             clipped={clipped}
             extent={extent}
             clipNote={look.clip ? "Clipped to the range: values past an end are drawn without colour" : "The colours span less than the data: values past an end take that end's colour"}
-            bar={steppedGradientCssFor(look.map, look.bands, look.reverse, "to top", b.range)}
+            orient={spot.orient}
+            bar={steppedGradientCssFor(look.map, look.bands, look.reverse, horizontal ? "to right" : "to top", b.range)}
             ticks={legendLabels(b.range, view, legendTickCount(look.bands))}
           fixed={view.lock !== null && view.lock.field === b.field}
           scope={rangeScopeOf(
@@ -235,6 +358,7 @@ export function FieldLegend() {
         );
       })}
       {readout}
-    </div>
+      </div>
+    </LegendShell>
   );
 }

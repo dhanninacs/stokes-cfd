@@ -1059,6 +1059,23 @@ def test_read_returns_text_and_truncates(tmp_path: Path, env: EngineEnv) -> None
     assert part["size"] == 18
 
 
+def test_read_takes_an_offset_and_its_end(tmp_path: Path, env: EngineEnv) -> None:
+    """A long monitor file is read from where the caller asks (negative: from its end), and the
+    reply says where its text starts, so a reader can take the last rows or the file in pieces."""
+    fake_utility(env, "exit 0")
+    store = make_store(tmp_path)
+    job = store.create({}, [Step("s", ("blockMesh",))])
+    (store.job_dir(job) / "postProcessing" / "m" / "0").mkdir(parents=True)
+    (store.job_dir(job) / "postProcessing" / "m" / "0" / "v.dat").write_text("0 1\n1 2\n2 3\n")
+    tail = store.read(job, "postProcessing/m/0/v.dat", max_bytes=4, offset=-4)
+    assert tail == {"text": "2 3\n", "size": 12, "offset": 8, "truncated": True}
+    middle = store.read(job, "postProcessing/m/0/v.dat", max_bytes=4, offset=4)
+    assert middle["text"] == "1 2\n" and middle["offset"] == 4
+    assert store.read(job, "postProcessing/m/0/v.dat", offset=-99)["text"] == "0 1\n1 2\n2 3\n"
+    with pytest.raises(JobBadParams):
+        store.read(job, "postProcessing/m/0/v.dat", offset=1.5)  # type: ignore[arg-type]
+
+
 def test_read_handles_the_real_postprocessing_directory_name(
     tmp_path: Path, env: EngineEnv
 ) -> None:

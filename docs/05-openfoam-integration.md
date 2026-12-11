@@ -160,7 +160,7 @@ first-class.
 | `of14.VoF` | `foamRun -solver incompressibleVoF` / `compressibleVoF` | free surface, phase change | OF14 | free, v1.5 | |
 | `coupled.simple` | `coupledSimpleFoam` (ADR-0044; serial Eigen now, PETSc MPI later; Linux or WSL hosts) | steady incompressible, laminar or RANS (k-ε, k-ω SST exercised), optional passive-scalar energy, pseudo-transient; Eigen serial or PETSc MPI | OF14 | free | not: transient, non-conformal patches, wedge, fvModels, MRF, multiphase |
 | `coupled.cht` | `coupledSimpleFoam` cht branch | multi-region CHT | OF14 | free, when gated | |
-| `coupled.gpu` | CUDA build via the `-gpu` layer | as `coupled.simple` | OF14 | free, flagged by hardware | one GPU is worth about ten CPU cores on the reference case |
+| `coupled.gpu` | `coupledSimpleFoamAmgX` (FoamWin: `bin/amgx/coupledSimpleFoam.exe`), one rank (ADR-0049) | as `coupled.simple`; the coupled system and T on one NVIDIA GPU (AmgX) | OF14 | free, needs an NVIDIA GPU and the CUDA toolkit | 2.1M-cell duct: 3.4-3.6x the coupled engine on 10 cores, ~20x SIMPLE (FoamWin, measured 2026-11-27) |
 | `fluent` | PyFluent session (meshing and solver) | Fluent's own models mapped from the Stokes tree; v1 covers the same physics list as OF14 | fluent | **paid** | user's licensed Fluent 2024 R2 SP05 or later |
 | ESI set | `simpleFoam`, `pimpleFoam`, `rhoSimpleFoam`, `chtMultiRegionFoam`, `interFoam` | | ESI | free, v1.5 | |
 

@@ -106,7 +106,7 @@ describe("the flow strip's steps", () => {
   it("a fluid body finishes Geometry and opens Fluid with no material", () => {
     const i = input({ tree: tree({ parts: PIPE, domainPart: "p1" }) });
     const view = guidedView(i);
-    expect(view.steps[0]).toMatchObject({ state: "done", hint: "2 bodies · fluid is the fluid" });
+    expect(view.steps[0]).toMatchObject({ state: "done", hint: "2 bodies · fluid: fluid" });
     expect(view.steps[1]).toMatchObject({ state: "attention", hint: "Pick the fluid in fluid" });
     expect(view.active).toBe("fluid");
   });

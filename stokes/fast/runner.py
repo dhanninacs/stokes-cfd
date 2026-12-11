@@ -23,7 +23,7 @@ import math
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import numpy as np
@@ -32,10 +32,18 @@ from numpy.typing import NDArray
 from stokes.errors import StokesError
 from stokes.fast.case import FastCase
 from stokes.fast.errors import FastInvalid, FastTooFast, FastUnstable
+from stokes.fast.following import Following, follow
 from stokes.fast.grid import FIDELITY_DEFAULT, Grid, grid_for
-from stokes.fast.health import Health, instability
-from stokes.fast.lattice import SPEED, SPEED_MIN, Scaling, scaling_for
-from stokes.fast.plane import plane_mesh, thermal_mesh
+from stokes.fast.health import Health, guard_response, instability, sa_fallback, wall_fallback
+from stokes.fast.lattice import (
+    SPALART_ALLMARAS,
+    SPEED,
+    SPEED_MIN,
+    WALL_MODELS,
+    Scaling,
+    scaling_for,
+)
+from stokes.fast.plane import OUTSIDE, plane_mesh, thermal_mesh
 from stokes.fast.ports import OUTLET, inlet_gains, pack_ports
 from stokes.fast.steady import Sample, settle_steps, steady
 from stokes.fast.zones import (
@@ -75,16 +83,27 @@ GUARD_FRAMES = 10
 RAMP_STEPS = 2000
 RAMP_BATCH = 100
 FIELDS = ("U", "Ux", "Uy", "Uz", "p", "T")
-#: The turbulence closures a run takes: the lattice's own choice by the cell Reynolds number,
-#: or one of ``stokes.fast.lattice.CLOSURES``.
+#: The turbulence closures a run takes: ``auto`` (the solve's model, mapped by
+#: ``stokes.fast.following``; with none, the lattice's own choice by the cell Reynolds number), or
+#: one of ``stokes.fast.lattice.CLOSURES``.
 AUTO = "auto"
-TURBULENCE = (AUTO, "smagorinsky", "shear_improved", "wale", "vreman")
+TURBULENCE = (AUTO, "smagorinsky", "shear_improved", "wale", "vreman", SPALART_ALLMARAS)
+#: What the status says (``wall_note``) after an ``auto`` run dropped its wall function.
+WALL_DROPPED_NOTE = "turned off after the run went unstable"
+#: What the status says (``closure_note``) after a run that follows the solve's RANS model dropped
+#: Spalart-Allmaras for the LES closure.
+SA_DROPPED_NOTE = "Spalart-Allmaras went unstable here; the preview runs the LES closure instead"
 #: How a run may keep its populations (``stokes.fast.wgsl.STORAGES``).
 STORAGE_DEFAULT = "f32"
 #: **A steady run holds**: after this many steady frames in a row the lattice steps one batch,
 #: then waits ``HOLD_SECONDS``, so the GPU is the viewport's again (about a tenth of the load).
 #: Any request, and any frame that is not steady, ends the hold.
 HOLD_FRAMES = 10
+#: **Watched points** (``FastRunner.watch``): read after every batch of steps, not with the frames,
+#: because a frame builds the plane's triangles and comes a few times a second on a large lattice,
+#: far too seldom for a wake that sheds a vortex every few hundred steps. At most this many samples
+#: are kept between two reads (``FastRunner.watched``); older ones are dropped.
+WATCH_KEEP = 200_000
 HOLD_SECONDS = 0.25
 #: **Steps of the temperature per lattice step once the flow is steady and the heat is not.** A
 #: solid heated by a flux warms at its stepped heat capacity (measured 2026-11-22: 2.76 W of 3 W
@@ -153,6 +172,9 @@ class Frame:
     """The temperature's own mesh (it covers the solids too), with ``thermal_triangles``; its
     values are ``values["T"]``. None when the temperature is not solved."""
     thermal_triangles: NDArray[np.uint32] | None = None
+    thermal_names: frozenset[str] = frozenset({"T"})
+    """The values drawn on the temperature's mesh: ``T``, and in a reacting case the mixture
+    fraction and the species (``stokes.fast.reacting``)."""
     streams: list[dict[str, Any]] = field(default_factory=list)  # Any: JSON
     """One entry per fluid zone (``stokes.fast.zones.streams``)."""
     holding: bool = False
@@ -172,7 +194,7 @@ class Frame:
     def mesh_of(self, name: str) -> tuple[str, NDArray[np.float32], NDArray[np.uint32]]:
         """Which mesh a value is drawn on (its key, positions and triangles): the
         temperature's own, or the flow's."""
-        if name == "T" and self.thermal_positions is not None:
+        if name in self.thermal_names and self.thermal_positions is not None:
             assert self.thermal_triangles is not None
             return "t", self.thermal_positions, self.thermal_triangles
         return "f", self.positions, self.triangles
@@ -184,10 +206,21 @@ class Frame:
         heats = [s["heat"] for s in self.streams if "heat" in s]
         return float(sum(heats)) if heats else None
 
+    mass_in: float = 0.0
+    """The flows the balance is judged on (``imbalance``): in a reacting case each port cell's
+    velocity in its density over the oxidiser's, so that a flame's expansion is no imbalance; 0
+    otherwise, when the volume flows are."""
+    mass_out: float = 0.0
+
     @property
     def imbalance(self) -> float:
         """Outflow less inflow, as a share of the inflow: 0 once the flow is steady and the
-        lattice conserves it; what is left is the walls' and the ports' discretisation."""
+        lattice conserves it; what is left is the walls' and the ports' discretisation. A reacting
+        case's is the mass's: hot gas leaves in several times the volume the cold streams brought
+        (measured 2026-12-07, a microgravity coflow flame: +44 % by volume), which the health check
+        took for a runaway and restarted the lattice from rest, slower, on."""
+        if self.mass_in > 0.0:
+            return (self.mass_out - self.mass_in) / self.mass_in
         return (self.flow_out - self.flow_in) / self.flow_in if self.flow_in > 0.0 else 0.0
 
     def to_json(self) -> dict[str, Any]:  # Any: JSON
@@ -223,6 +256,16 @@ class Frame:
 class FastRunner:
     """One Fast run: ``update`` a case, ``configure`` the display or fidelity, ``stop`` it."""
 
+    _device = "gpu"
+    """The hardware asked for (``stokes.fast.device.open_device``); set by ``start``."""
+    _hold = True
+    """Whether a steady run steps slowly until something changes; set by ``start``."""
+    _wall_model = AUTO
+    """The wall model asked for: ``auto``, ``off`` or ``spalding``."""
+    _cells: tuple[FastCase, Grid, NDArray[np.uint32]] | None = None
+    """The case, grid and cell flags of the last classification, for Confirm (ADR-0050); kept
+    whatever later edits only change values, and replaced when the cells change."""
+
     def __init__(self, emit: Emit, density: float = 1000.0) -> None:
         self._emit = emit
         self._lock = threading.Lock()
@@ -249,6 +292,11 @@ class FastRunner:
         """Each fluid's cells across its passages (``stokes.fast.zones.cells_across``)."""
         self._turbulence = AUTO
         """The closure asked for: ``auto`` or a key of ``stokes.fast.lattice.CLOSURES``."""
+        self._sa_dropped = False
+        """Set when a run following the solve's RANS model ran away and started again with the LES
+        closure in place of Spalart-Allmaras (``stokes.fast.health.sa_fallback``)."""
+        self._wall_dropped = False
+        """Set when an ``auto`` run ran away and started again with the wall function off."""
         self._reapply = False
         self._warm_start = True
         """Whether a fine lattice starts from a coarser one's solution."""
@@ -262,13 +310,32 @@ class FastRunner:
         """The fidelity of the lattice the running one took its flow from, until it is steady."""
         self._warmed_until = 0.0
         """When ``_warmed_from`` is dropped whether or not the flow is steady (monotonic time)."""
+        self._sampled: dict[str, NDArray[np.float32]] = {}
+        """Imported bodies' sampled fields (``stokes.fast.sdf``) by their triangles' digest."""
         self._gains: dict[str, float] = {}
         """Each inlet's gain (``stokes.fast.ports.inlet_gains``), from the last classification."""
         self._flags: NDArray[np.uint32] | None = None
         """The cell flags of ``_apply``'s last classification; None when it did not classify."""
         self._thread: threading.Thread | None = None
+        self._watch = _Watch()
 
     # ------------------------------------------------------------------ the API side (any thread)
+
+    def watch(self, points: Any) -> None:  # Any: an (n, 3) array-like of metres
+        """Sample the velocity and the pressure at ``points`` (m) after every batch of steps, as
+        an OpenFOAM ``probes`` function does, for a time series (a shedding frequency, say).
+        ``watched`` returns them. A point outside the fluid reads zero."""
+        array = np.asarray(points, dtype=np.float64).reshape(-1, 3)
+        with self._lock:
+            self._watch.points, self._watch.cells, self._watch.samples = array, None, []
+
+    def watched(self) -> list[tuple[int, float, NDArray[np.float32]]]:
+        """The samples taken since the last call, oldest first: ``(step, time, values)`` with
+        ``values`` an ``(n, 4)`` array of ``Ux, Uy, Uz`` (m/s) and ``p`` (kinematic, m2/s2) per
+        watched point; ``time`` is the flow time in seconds since the start."""
+        with self._lock:
+            out, self._watch.samples = self._watch.samples, []
+        return out
 
     def start(
         self,
@@ -276,7 +343,12 @@ class FastRunner:
         fidelity: int | None = None,
         warm_start: bool = True,
         storage: str = STORAGE_DEFAULT,
+        device: str = "gpu",
+        hold: bool = True,
     ) -> None:
+        """Start the run. ``hold`` (the default) lets a steady run step slowly until something
+        changes; off, it keeps stepping at full speed, which a flow that never settles in the
+        steady test's sense (a vortex street whose pressure drop barely moves) needs."""
         from stokes.fast.wgsl import STORAGES
 
         if storage not in STORAGES:
@@ -285,7 +357,9 @@ class FastRunner:
                 details={"storage": storage},
             )
         self._storage = storage
+        self._device = device
         self._warm_start = warm_start
+        self._hold = hold
         self.update(case)
         if fidelity is not None:
             self.configure(fidelity=fidelity)
@@ -303,7 +377,13 @@ class FastRunner:
         axis: int | None = None,
         offset: float | None = None,
         turbulence: str | None = None,
+        wall_model: str | None = None,
     ) -> None:
+        if wall_model is not None and wall_model not in WALL_MODELS:
+            raise FastInvalid(
+                f"the wall model is one of {list(WALL_MODELS)}; got {wall_model!r}",
+                details={"wall_model": wall_model},
+            )
         if turbulence is not None and turbulence not in TURBULENCE:
             raise FastInvalid(
                 f"the turbulence closure is one of {list(TURBULENCE)}; got {turbulence!r}",
@@ -327,6 +407,11 @@ class FastRunner:
                 self._fidelity_pending = fidelity
             if turbulence is not None and turbulence != self._turbulence:
                 self._turbulence = turbulence
+                self._sa_dropped = False
+                self._reapply = True
+            if wall_model is not None and wall_model != self._wall_model:
+                self._wall_model = wall_model
+                self._wall_dropped = False
                 self._reapply = True
             if axis == AUTOMATIC:
                 self._display = Display(None, offset)
@@ -350,6 +435,16 @@ class FastRunner:
         with self._lock:
             return self._frame
 
+    def cells(self) -> tuple[FastCase, Grid, NDArray[np.uint32], Frame] | None:
+        """What Confirm solves on (ADR-0050): the case in force, the grid and cell flags of the
+        last classification, and the last frame; None before the first classification."""
+        with self._lock:
+            if self._cells is None:
+                return None
+            _classified, grid, flags = self._cells
+            case = self._case if self._case is not None else _classified
+            return case, grid, flags, self._frame
+
     def status(self) -> dict[str, Any]:  # Any: JSON
         with self._lock:
             out: dict[str, Any] = {  # Any: JSON
@@ -357,12 +452,14 @@ class FastRunner:
                 "fidelity": self._warm_target or self._fidelity,
                 "warm_start": self._warm_start,
                 "storage": self._storage,
+                "device": self._device,
                 "warming": self._warm_target is not None,
                 "warmed_from": self._warmed_from,
                 "frame": self._frame.to_json(),
                 "adapter": dict(self._adapter),
                 "density": self.density,
                 "turbulence": self._turbulence,
+                "wall_model": self._wall_model,
                 "automatic_plane": self._display.axis is None,
             }
             if self._grid is not None:
@@ -373,10 +470,21 @@ class FastRunner:
                 out["dt"] = self._scaling.dt
                 out["les"] = self._scaling.les
                 out["closure"] = self._scaling.closure
+                out["wall"] = self._scaling.wall_model
+                if self._wall_dropped:
+                    out["wall_note"] = WALL_DROPPED_NOTE
+                if self._sa_dropped:
+                    out["closure_note"] = SA_DROPPED_NOTE
                 if self._case is not None:
                     out["cell_reynolds"] = self._scaling.reynolds
+                    out["following"] = {
+                        **self._following(self._case).to_json(),
+                        "active": self._turbulence == AUTO,
+                    }
                     out["zones"] = describe(self._case.all_zones)
                     out["thermal"] = self._case.thermal
+                    if self._case.reacting is not None:
+                        out["reacting"] = self._case.reacting.summary()
                     out["time_means"] = list(self._case.time_means)
             if self._error is not None:
                 out["error"] = dict(self._error)
@@ -389,7 +497,7 @@ class FastRunner:
 
         lattice: Any = None  # Any: stokes.fast.device.Lattice, imported with wgpu
         try:
-            device, adapter = open_device()
+            device, adapter = open_device(self._device)
             with self._lock:
                 self._adapter = adapter.to_json()
                 short = self._storage == "f16" and not adapter.f16
@@ -427,6 +535,7 @@ class FastRunner:
     def _loop(self, device: Any) -> Any:  # noqa: PLR0912, PLR0915  # Any: device in, Lattice out
         lattice: Any = None  # Any: Lattice
         speed = SPEED
+        flame_restarted = False  # a reacting run's one restart for its guard (decision 39)
         cells_of_port: list[NDArray[np.uint32]] = []
         batch = 20
         last_frame = 0.0
@@ -462,6 +571,8 @@ class FastRunner:
             if fidelity is not None and fidelity != self._fidelity:
                 self._fidelity = fidelity
                 self._force_les = False  # a new grid tries laminar again
+                self._wall_dropped = False
+                self._sa_dropped = False
                 if self._case is not None and case is None:
                     case = self._case
                 geometry_key = ""  # a new fidelity is a new grid
@@ -491,6 +602,7 @@ class FastRunner:
                     flags = self._flags if self._flags is not None else lattice.read_flags()
                     cells_of_port = _port_cells(flags, len(case.ports))
                     with self._lock:
+                        self._cells = (case, lattice.grid, flags.copy())
                         codes = flags & 0xFF
                         shaped = codes.reshape(lattice.grid.nz, lattice.grid.ny, lattice.grid.nx)
                         self._resolution = cells_across(shaped, case.all_zones)
@@ -513,7 +625,7 @@ class FastRunner:
                 self._wake.wait(0.2)
                 self._wake.clear()
                 continue
-            if steady_frames >= HOLD_FRAMES and self._wake.wait(HOLD_SECONDS):
+            if self._hold and steady_frames >= HOLD_FRAMES and self._wake.wait(HOLD_SECONDS):
                 steady_frames = 0  # a request: back to full speed until steady again
             self._wake.clear()
             ramp = min(1.0, (steps - ramp_start) / RAMP_STEPS)
@@ -521,10 +633,16 @@ class FastRunner:
                 batch = min(batch, RAMP_BATCH)
             lattice.set_params(self._params(lattice, ramp=ramp))
             started = time.perf_counter()
-            lattice.step(batch, thermal_steps=catch_up)
+            lattice.step(
+                batch, thermal_steps=catch_up * (self._scaling.scalar_steps if self._scaling else 1)
+            )
             lattice.finish()
             spent = max(time.perf_counter() - started, 1e-6)
             steps += batch
+            if self._scaling is not None:
+                self._watch.time += batch * self._scaling.dt
+            if self._watch.points is not None:
+                self._sample_watched(lattice, steps)
             mlups = lattice.grid.cells * batch / spent / 1e6
             batch = int(min(2000, max(1, batch * BATCH_SECONDS / spent)))
             now = time.monotonic()
@@ -539,13 +657,19 @@ class FastRunner:
             # (ADR-0047 addendum 5); NaN at any time. A frame with a sign of a runaway is not
             # valid: it says so, and it is never part of a steady window.
             judged = (now >= settled_from and steps - ramp_start >= RAMP_STEPS) or nan
+            case_reacts = self._case is not None and self._case.reacting is not None
             cell_steps = float(max(steps - sampled_at, 1)) * max(self._fluid_cells, 1)
             sampled_at = steps
             sign = (
+                # A reacting case's balance is no sign: while its flame settles the hot gas that
+                # replaces the cold leaves as mass the inlets never brought (measured 2026-12-07:
+                # the health check restarted a microgravity coflow flame from rest, slower, until
+                # tau reached 1/2 and it did run away). Its runaways show in the guard and the
+                # swing.
                 instability(
                     frame.dp,
-                    frame.flow_in,
-                    frame.flow_out,
+                    1.0 if case_reacts else frame.flow_in,
+                    1.0 if case_reacts else frame.flow_out,
                     swing,
                     frame.guard,
                     cell_steps,
@@ -589,7 +713,94 @@ class FastRunner:
                         self._frame = frame
                     self._emit("fast.frame", **frame.to_json())
                     continue
+                if self._scaling is not None and sa_fallback(
+                    self._turbulence, self._scaling.closure, self._scaling.les
+                ):
+                    # **The first recovery of a run that follows the solve's RANS model drops
+                    # Spalart-Allmaras** (decision 43): the lattice starts again from rest at the
+                    # same speed with the LES closure.
+                    log.info("Fast run drops Spalart-Allmaras: the lattice ran away")
+                    self._sa_dropped = True
+                    self._emit(
+                        "fast.warning",
+                        code="fast.sa_off",
+                        message=f"the lattice went unstable ({_SIGNS[reason]}) with "
+                        "Spalart-Allmaras: it starts again from rest with the LES closure",
+                    )
+                    health.clear()
+                    swinging = guarding = 0
+                    lattice, _ = self._apply(device, lattice, self._case, speed, "")
+                    lattice.reset()
+                    self._from_rest()
+                    lattice.classify(self._params(lattice, init=True))
+                    history.clear()
+                    flowing.clear()
+                    settled_from = time.monotonic() + SETTLE_SECONDS
+                    ramp_start = steps
+                    with self._lock:
+                        self._frame = frame
+                    self._emit("fast.frame", **frame.to_json())
+                    continue
+                if self._scaling is not None and wall_fallback(
+                    self._wall_model, self._scaling.wall_model
+                ):
+                    # **The first recovery of an ``auto`` run drops the wall function** (decision
+                    # 36): the lattice starts again from rest at the asked-for speed, not one the
+                    # guard halved while the wall function was the cause (2026-12-09; see the
+                    # guard's wall answer below).
+                    log.info("Fast run drops the wall function: the lattice ran away")
+                    self._wall_dropped = True
+                    self._emit(
+                        "fast.warning",
+                        code="fast.wall_off",
+                        message=f"the lattice went unstable ({_SIGNS[reason]}): "
+                        "it starts again from rest with the wall function off",
+                    )
+                    health.clear()
+                    swinging = guarding = 0
+                    speed = SPEED
+                    lattice, _ = self._apply(device, lattice, self._case, speed, "")
+                    lattice.reset()
+                    self._from_rest()
+                    lattice.classify(self._params(lattice, init=True))
+                    history.clear()
+                    flowing.clear()
+                    settled_from = time.monotonic() + SETTLE_SECONDS
+                    ramp_start = steps
+                    with self._lock:
+                        self._frame = frame
+                    self._emit("fast.frame", **frame.to_json())
+                    continue
                 slower = max(SPEED_MIN, 0.5 * speed)
+                if case_reacts and not health.spent:
+                    # **A reacting run starts again from rest at the same speed** (decision 39):
+                    # the scalar keeps its flame, so the lattice no longer meets the start-up's
+                    # ignition (fuel burning into air at rest, seven times its density in one step:
+                    # 40 m/s from inlets at 0.1 in the first millisecond of a counter-flow,
+                    # measured 2026-12-08); a slower lattice is a smaller tau.
+                    log.info(
+                        "Fast run restarts its flame's flow: the lattice ran away",
+                        extra=fields(reason=reason, speed=speed),
+                    )
+                    self._emit(
+                        "fast.warning",
+                        code=FastUnstable.code,
+                        message=f"the lattice went unstable ({_SIGNS[reason]}): "
+                        "its flow starts again from rest around the flame",
+                    )
+                    health.restart()
+                    swinging = guarding = 0
+                    lattice.reset_flow()
+                    self._from_rest()
+                    lattice.classify(self._params(lattice, init=True))
+                    history.clear()
+                    flowing.clear()
+                    settled_from = time.monotonic() + SETTLE_SECONDS
+                    ramp_start = steps
+                    with self._lock:
+                        self._frame = frame
+                    self._emit("fast.frame", **frame.to_json())
+                    continue
                 if health.spent or slower >= speed or not self._slows(lattice, slower):
                     # **A restart that would replay the same lattice is not made**: a viscous
                     # flow's lattice speed is already held below the asked-for one
@@ -632,7 +843,97 @@ class FastRunner:
             swinging = (
                 swinging + 1 if frame.guard > 0 and not laminar and now >= settled_from else 0
             )
-            if swinging >= RESTRICTIVE_FRAMES and speed > SPEED_MIN:
+            answer = (
+                guard_response(
+                    self._turbulence,
+                    self._scaling.closure,
+                    self._scaling.les,
+                    self._sa_dropped,
+                    self._wall_model,
+                    self._scaling.wall_model,
+                    speed < SPEED,
+                )
+                if swinging >= RESTRICTIVE_FRAMES and self._scaling is not None
+                else ""
+            )
+            if answer == "sa":
+                # The guard still holds the flow after the lattice speed was halved, with
+                # Spalart-Allmaras in force: its instability, not a restrictive core. The LES
+                # closure (decision 43).
+                log.info("Fast run drops Spalart-Allmaras: the guard still holds the flow")
+                self._sa_dropped = True
+                self._emit(
+                    "fast.warning",
+                    code="fast.sa_off",
+                    message="the stability guard is holding the flow with Spalart-Allmaras: "
+                    "it starts again from rest with the LES closure",
+                )
+                swinging = guarding = 0
+                health.clear()
+                lattice, _ = self._apply(device, lattice, self._case, speed, "")
+                lattice.reset()
+                self._from_rest()
+                lattice.classify(self._params(lattice, init=True))
+                history.clear()
+                flowing.clear()
+                settled_from = time.monotonic() + SETTLE_SECONDS
+                ramp_start = steps
+                continue
+            if answer == "wall":
+                # The same for the wall function once Spalart-Allmaras has been dropped
+                # (decisions 36 and 43): measured on a square duct, the guard holds the flow with
+                # the LES and the wall function in force at a cell Reynolds number of 156, and
+                # halving the lattice speed does not help (the cell Reynolds number is the same);
+                # without the wall function the lattice runs.
+                log.info("Fast run drops the wall function: the guard is holding the flow")
+                self._wall_dropped = True
+                self._emit(
+                    "fast.warning",
+                    code="fast.wall_off",
+                    message="the stability guard is holding the flow: "
+                    "it starts again from rest with the wall function off",
+                )
+                swinging = guarding = 0
+                health.clear()
+                # **Back to the full lattice speed** (2026-12-09): the halvings that came before
+                # were the guard's first answer and did not help (the cell Reynolds number does not
+                # change with the speed); the wall function was the cause. The run starts from rest
+                # either way, so it starts at the asked-for speed, and the guard halves it again
+                # only if it still holds. Kept at the halved speed, a city block in a wind tunnel
+                # ran at 0.004 instead of 0.05: 12.5 times the steps for the same flow.
+                speed = SPEED
+                lattice, _ = self._apply(device, lattice, self._case, speed, "")
+                lattice.reset()
+                self._from_rest()
+                lattice.classify(self._params(lattice, init=True))
+                history.clear()
+                flowing.clear()
+                settled_from = time.monotonic() + SETTLE_SECONDS
+                ramp_start = steps
+                continue
+            # Not in a reacting case: its hot gas runs several times its inlets' speed (a
+            # microgravity coflow flame's base 4.7 times the fuel's, measured 2026-12-07), so the
+            # guard clips a start-up's head now and then; halving the speed restarted it from rest
+            # with tau nearer 1/2, where its flame's front grew a cell-to-cell mode and ran away.
+            # Its lattice speed is planned for its burnt gas instead (``_scale``), and a guard that
+            # keeps holding it restarts its flow at the same speed around the flame (above, and
+            # here once): the start-up's ignition is what the guard holds then.
+            if swinging >= RESTRICTIVE_FRAMES and case_reacts and not flame_restarted:
+                log.info(
+                    "Fast run restarts its flame's flow: the guard is holding it",
+                    extra=fields(guard=frame.guard, swing=swing),
+                )
+                flame_restarted = True
+                swinging = guarding = 0
+                health.clear()
+                lattice.reset_flow()
+                self._from_rest()
+                history.clear()
+                flowing.clear()
+                settled_from = time.monotonic() + SETTLE_SECONDS
+                ramp_start = steps
+                continue
+            if swinging >= RESTRICTIVE_FRAMES and speed > SPEED_MIN and not case_reacts:
                 log.info(
                     "Fast run lowers the lattice speed: the guard is holding the flow",
                     extra=fields(guard=frame.guard, swing=swing),
@@ -640,13 +941,22 @@ class FastRunner:
                 speed = max(SPEED_MIN, 0.5 * speed)
                 swinging = 0
                 health.clear()
+                before = self._scaling
                 lattice, _ = self._apply(device, lattice, self._case, speed, "")
-                lattice.reset()
-                self._from_rest()
+                # **The flow is kept** (2026-12-09): the guard holding fast cells is no sign the
+                # flow is wrong, only that its lattice speed is too high, and restarting from rest
+                # threw away every developed eddy at each halving (a city block halved from 0.05
+                # to 0.004 and started again four times). The velocities and pressures are
+                # rescaled to the new units instead; from rest only when that cannot be done.
+                if self._keep_flow(lattice, before):
+                    ramp_start = steps - RAMP_STEPS
+                else:
+                    lattice.reset()
+                    self._from_rest()
+                    ramp_start = steps
                 history.clear()
                 flowing.clear()
                 settled_from = time.monotonic() + SETTLE_SECONDS
-                ramp_start = steps
                 continue
             frame.restrictive = speed < SPEED
             heat = sum(abs(s.get("heat", 0.0)) for s in frame.streams)
@@ -668,14 +978,40 @@ class FastRunner:
                 window = settle_steps(lattice.grid, self._scaling)
                 promote = settled or steps - ramp_start >= RAMP_STEPS + WARM_CAP * window
             steady_frames = steady_frames + 1 if frame.steady else 0
-            frame.holding = steady_frames >= HOLD_FRAMES
+            frame.holding = self._hold and steady_frames >= HOLD_FRAMES
+            # Never in a reacting case: its scalar is its density, and several scalar steps to one
+            # lattice step would hand the lattice only the last one's mass source.
             catch_up = (
-                THERMAL_CATCH_UP if settled and not frame.steady and self._case.thermal else 1
+                THERMAL_CATCH_UP
+                if settled
+                and not frame.steady
+                and self._case.thermal
+                and self._case.reacting is None
+                else 1
             )
             frame.catching_up = catch_up > 1
             with self._lock:
                 self._frame = frame
             self._emit("fast.frame", **frame.to_json())
+
+    def _keep_flow(self, lattice: Any, before: Scaling | None) -> bool:  # Any: Lattice
+        """Rescale the flow on ``lattice`` from the ``before`` scaling to the current one, the
+        cells unchanged (True), or say it cannot be (False: nothing stepped yet, the cells or the
+        case changed, or Spalart-Allmaras runs, whose working variable is kept in lattice units
+        the rescale does not cover)."""
+        now = self._scaling
+        if (
+            before is None
+            or now is None
+            or self._case is None
+            or lattice.steps == 0
+            or lattice.sa
+            or before.dx != now.dx
+        ):
+            return False
+        ratio = before.speed / now.speed
+        lattice.rescale(ratio, ratio * ratio, _params(lattice.grid, now, self._case, start=True))
+        return True
 
     def _slows(self, lattice: Any, speed: float) -> bool:  # Any: Lattice
         """Whether asking for the lattice speed ``speed`` lowers the one the lattice runs at."""
@@ -686,24 +1022,87 @@ class FastRunner:
             return False
         return scaling.inlet_lattice_speed < self._scaling.inlet_lattice_speed * (1.0 - 1e-6)
 
+    def _following(self, case: FastCase) -> Following:
+        """What the preview follows (``stokes.fast.following``): the solve's model mapped, and,
+        once Spalart-Allmaras ran away and was dropped, what is actually run: the status then
+        agrees with ``closure_note`` instead of saying the preview runs the model it dropped."""
+        mapped = follow(case.solve_model, case.solve_family)
+        if not (self._sa_dropped and mapped.closure == SPALART_ALLMARAS):
+            return mapped
+        effective = self._scaling.closure if self._scaling is not None else None
+        return replace(
+            mapped,
+            closure=effective,
+            same=False,
+            note=f"the solve uses {mapped.solve_model}; Spalart-Allmaras went unstable here, "
+            "so the preview runs the LES closure",
+        )
+
+    def _closure(self, case: FastCase) -> str | None:
+        """The closure to give the lattice: a hand-chosen one wins; ``auto`` follows the solve's
+        model; None leaves the lattice to choose by its cell Reynolds number."""
+        if self._turbulence != AUTO:
+            return self._turbulence
+        mapped = follow(case.solve_model, case.solve_family).closure
+        return None if self._sa_dropped and mapped == SPALART_ALLMARAS else mapped
+
+    def _sample_watched(self, lattice: Any, steps: int) -> None:  # Any: Lattice
+        """One sample of the watched points (``watch``), in SI."""
+        with self._lock:
+            points, found = self._watch.points, self._watch.cells
+        if points is None or self._scaling is None:
+            return
+        if found is None or found[0] != lattice.grid:
+            found = (lattice.grid, cells_at(lattice.grid, points))
+            with self._lock:
+                self._watch.cells = found
+        got, _warmth = lattice.gather_all(found[1])
+        speed = self._scaling.speed
+        values = np.empty((got.shape[0], 4), dtype=np.float32)
+        values[:, :3] = got[:, :3] * speed
+        values[:, 3] = self._reference + got[:, 3] / 3.0 * speed * speed
+        with self._lock:
+            samples = self._watch.samples
+            samples.append((steps, self._watch.time, values))
+            if len(samples) > WATCH_KEEP:
+                del samples[: len(samples) - WATCH_KEEP]
+
     def _scale(self, dx: float, case: FastCase, speed: float) -> Scaling:
         """The scaling of ``case`` on cells of size ``dx`` at the asked-for lattice speed."""
         flowing = any(zone.kind != "solid" for zone in case.all_zones)
+        if case.reacting is not None and flowing:
+            # **A flame's burnt gas is planned under the guard** (``reacting.hot_speed``): a
+            # reacting run is not slowed once it runs (that restarted it from rest nearer tau's
+            # limit), so its lattice speed is set at the start for the outflow it will have.
+            from stokes.fast.reacting import HOT_LATTICE_SPEED, hot_speed
+
+            hot = hot_speed(case.ports, case.reacting)
+            if hot > case.fastest > 0.0:
+                speed = min(speed, HOT_LATTICE_SPEED * case.fastest / hot)
         # Solids alone conduct: there is no flow to scale, and any step serves.
-        return scaling_for(
+        scaling = scaling_for(
             dx,
             case.fastest if flowing else 1.0,
             case.nu if flowing else dx,
             speed,
             les=self._force_les,
-            closure=None if self._turbulence == AUTO else self._turbulence,
+            closure=self._closure(case),
+            wall_model="off" if self._wall_dropped else self._wall_model,
+            substep=case.reacting is not None,
             zones=[
                 (case.fastest_in(index), zone.nu)
                 for index, zone in enumerate(case.all_zones)
                 if zone.kind != "solid"
             ],
-            diffusivity=fluid_diffusivity(case) if case.thermal else 0.0,
+            diffusivity=(
+                max(fluid_diffusivity(case), case.reacting.max_diffusivity)
+                if case.reacting is not None
+                else fluid_diffusivity(case)
+                if case.thermal
+                else 0.0
+            ),
         )
+        return replace(scaling, depth=case.depth) if case.flat >= 0 else scaling
 
     def _unstable(
         self,
@@ -730,7 +1129,7 @@ class FastRunner:
             },
         )
 
-    def _apply(
+    def _apply(  # noqa: PLR0915 - the steps of bringing a lattice in line, in order
         self, device: Any, lattice: Any, case: FastCase, speed: float, geometry_key: str
     ) -> tuple[Any, bool]:  # Any: wgpu device and Lattice
         """Bring the lattice in line with ``case``: the same grid kept, a new one built."""
@@ -748,7 +1147,7 @@ class FastRunner:
         # stable; refused only when even the finest is not.
         refused: StokesError | None = None
         for fidelity in range(self._fidelity, 6):
-            grid = grid_for(case.low, case.high, fidelity, max_cells=limit)
+            grid = grid_for(case.low, case.high, fidelity, max_cells=limit, flat=case.flat)
             try:
                 scaling = self._scale(grid.dx, case, speed)
             except FastTooFast as exc:
@@ -770,14 +1169,22 @@ class FastRunner:
         del densities
         with self._lock:
             self._reference = reference
+        self._sample_bodies(device, case)
         table, masks = self._pack(case, scaling)
         # A value-only edit (a speed, a pressure) rewrites the port table; a new field recompiles.
         texts = zone_texts(case)
-        key = repr((texts, case.thermal))
+        flamelet = case.reacting
+        react_table = (
+            flamelet.gpu_table(reference_temperature(case)) if flamelet is not None else None
+        )
+        key = repr((texts, case.thermal, flamelet.digest if flamelet is not None else ""))
         if rebuilt or lattice.field_text != key or not lattice.update_ports(table, masks):
-            lattice.load(key, table, masks, zones=texts, thermal=case.thermal)
+            lattice.load(key, table, masks, zones=texts, thermal=case.thermal, reacting=react_table)
+        elif react_table is not None:
+            lattice.set_table(react_table)
         params = _params(lattice.grid, scaling, case)
         lattice.set_params(params)
+        lattice.set_sa(scaling.les and scaling.closure == SPALART_ALLMARAS)
         self._flags = None
         if not same_geometry:
             lattice.classify(_params(lattice.grid, scaling, case, init=rebuilt))
@@ -894,18 +1301,31 @@ class FastRunner:
         deliver the port's own area times its speed."""
         assert self._scaling is not None
         shares = [(flags[cells] >> 16).astype(np.float64) / 65535.0 for cells in cells_of_port]
-        self._gains = inlet_gains(list(case.ports), shares, lattice.grid.dx)
+        self._gains = inlet_gains(
+            list(case.ports), shares, lattice.grid.dx, face=self._scaling.face
+        )
         table, masks = self._pack(case, self._scaling)
         lattice.update_ports(table, masks)
+
+    def _sample_bodies(self, device: Any, case: FastCase) -> None:  # Any: wgpu device
+        """Sample each imported body's field on the device, once per body (``stokes.fast.sdf``)."""
+        from stokes.fast.sdf import sample_on_device
+
+        for spec in case.sampled:
+            if spec.digest not in self._sampled:
+                if len(self._sampled) >= 4:
+                    self._sampled.pop(next(iter(self._sampled)))
+                self._sampled[spec.digest] = sample_on_device(device, spec)
 
     def _pack(
         self, case: FastCase, scaling: Scaling
     ) -> tuple[NDArray[np.float32], NDArray[np.uint32]]:
-        """The port table with the zones' rows behind it, and the masks."""
+        """The port table with the zones' rows behind it, and the masks, which end with the
+        imported bodies' sampled fields in zone order."""
         densities = {
             p.name: scaling.density(p.pressure - self._reference) - 1.0 for p in case.outlets
         }
-        return pack_ports(
+        table, masks = pack_ports(
             list(case.ports),
             scaling.speed,
             densities,
@@ -914,6 +1334,11 @@ class FastRunner:
             reference_temperature=reference_temperature(case),
             cell_size=scaling.dx,
         )
+        if case.sampled:
+            from stokes.fast.sdf import stack
+
+            masks = np.concatenate([masks, stack([self._sampled[s.digest] for s in case.sampled])])
+        return table, masks
 
     def _params(self, lattice: Any, init: bool = False, ramp: float = 1.0) -> bytes:  # Any: Lattice
         assert self._scaling is not None and self._case is not None
@@ -934,6 +1359,7 @@ class FastRunner:
         inlet_p: list[float] = []
         outlet_p: list[float] = []
         flow_in = flow_out = inlet_area = 0.0
+        mass_in = mass_out = 0.0
         swing = 0.0
         samples: list[PortSample] = []
         for port, cells in zip(case.ports, cells_of_port, strict=False):
@@ -946,12 +1372,15 @@ class FastRunner:
             swing = max(swing, abs(excess))
             pressure = self._reference + scaling.pressure(1.0 + excess)
             through = port_flow(sample, scaling)
+            weighed = port_flow(sample, scaling, _density_ratio(case, warmth))
             if port.kind == OUTLET:
                 outlet_p.append(pressure)
                 flow_out += through
+                mass_out += weighed
             else:
                 inlet_p.append(pressure)
                 flow_in -= through
+                mass_in -= weighed
                 inlet_area += port.area
         dp = (float(np.mean(inlet_p)) - float(np.mean(outlet_p))) if inlet_p and outlet_p else 0.0
         with self._lock:
@@ -968,6 +1397,21 @@ class FastRunner:
             warm_positions, warm_triangles, values["T"] = thermal_mesh(
                 grid, axis, plane, both[1], reference_temperature(case)
             )
+            if case.reacting is not None:
+                # The temperature's buffer holds the mixture fraction: the table gives the rest,
+                # averaged over the sub-grid variance the shaders take, from the plane and its two
+                # neighbours.
+                count = (grid.nx, grid.ny, grid.nz)[axis]
+                below, above = (
+                    lattice.sample_plane(axis, k, _params(grid, scaling, case, axis=axis, plane=k))[
+                        1
+                    ]
+                    for k in (max(plane - 1, 0), min(plane + 1, count - 1))
+                )
+                variance = _variance_on_plane(
+                    grid, axis, plane, (below, both[1], above), reference_temperature(case)
+                )
+                values.update(case.reacting.fields(values["T"], variance))
         frame = Frame(
             step=steps,
             mlups=mlups,
@@ -976,6 +1420,8 @@ class FastRunner:
             inlet_speed=flow_in / inlet_area if inlet_area > 0.0 else 0.0,
             flow_in=flow_in,
             flow_out=flow_out,
+            mass_in=mass_in if case.reacting is not None else 0.0,
+            mass_out=mass_out if case.reacting is not None else 0.0,
             guard=guard,
             geometry_version=geometry_version,
             axis=axis,
@@ -985,7 +1431,10 @@ class FastRunner:
             values=values,
             thermal_positions=warm_positions,
             thermal_triangles=warm_triangles,
-            streams=streams(case, samples, scaling, self._reference),
+            streams=_reacting_streams(case, streams(case, samples, scaling, self._reference)),
+            thermal_names=frozenset(case.reacting.fields(np.zeros(1)))
+            if case.reacting
+            else frozenset({"T"}),
         )
         return frame, swing, nan > 0
 
@@ -1019,7 +1468,45 @@ def _params(
         zones=len(case.all_zones),
         thermal=case.thermal,
         start=start,
+        wall=scaling.wall_model == "spalding",
+        react=case.reacting is not None,
+        scalar_steps=scaling.scalar_steps,
     )
+
+
+@dataclass
+class _Watch:
+    """The watched points (``FastRunner.watch``) and their samples not yet read."""
+
+    points: NDArray[np.float64] | None = None
+    """The points asked for (m), or None."""
+    cells: tuple[Grid, NDArray[np.uint32]] | None = None
+    """The cells holding the points, for the grid they were found on."""
+    samples: list[tuple[int, float, NDArray[np.float32]]] = field(default_factory=list)
+    """Step, flow time (s) and values of each sample."""
+    time: float = 0.0
+    """The physical time the flow has run since the start, s (the sum of the steps' dt)."""
+
+
+def _reacting_streams(
+    case: FastCase, found: list[dict[str, Any]]
+) -> list[dict[str, Any]]:  # Any: JSON
+    """A reacting case's streams without the temperature figures: its scalar is the mixture
+    fraction, so the inflow and outflow 'temperatures' and the heat are not ones."""
+    if case.reacting is None:
+        return found
+    return [{k: v for k, v in s.items() if k not in ("t_in", "t_out", "heat")} for s in found]
+
+
+def cells_at(grid: Grid, points: NDArray[np.float64]) -> NDArray[np.uint32]:
+    """The flat index of the cell holding each point (m), clamped into the grid; a 2D case's
+    ``flat`` axis has its one cell."""
+    counts = (grid.nx, grid.ny, grid.nz)
+    index = []
+    for axis in range(3):
+        at = np.floor((points[:, axis] - grid.origin[axis]) / grid.dx).astype(np.int64)
+        index.append(np.zeros_like(at) if axis == grid.flat else np.clip(at, 0, counts[axis] - 1))
+    return (index[0] + grid.nx * (index[1] + grid.ny * index[2])).astype(np.uint32)
 
 
 def _alike(one: FastCase, other: FastCase) -> bool:
@@ -1035,11 +1522,46 @@ def _port_cells(flags: NDArray[np.uint32], ports: int) -> list[NDArray[np.uint32
     return [np.flatnonzero(adjacency == k + 1).astype(np.uint32) for k in range(ports)]
 
 
+def _density_ratio(case: FastCase, warmth: NDArray[np.float32]) -> NDArray[np.float64] | None:
+    """A reacting case's port cells' density over the oxidiser's, from the mixture fraction their
+    temperature buffer carries (less the reference); None for any other case."""
+    flamelet = case.reacting
+    if flamelet is None:
+        return None
+    z = np.asarray(warmth, dtype=np.float64) + reference_temperature(case)
+    return np.interp(np.clip(z, 0.0, 1.0), flamelet.z, flamelet.rho) / float(flamelet.rho[0])
+
+
+def _variance_on_plane(
+    grid: Grid,
+    axis: int,
+    plane: int,
+    planes: tuple[NDArray[np.float32], NDArray[np.float32], NDArray[np.float32]],
+    reference: float,
+) -> NDArray[np.float32]:
+    """The normalised sub-grid variance at the vertices ``thermal_mesh`` draws on ``plane``, from
+    the plane's and its two neighbours' ``(n2, n1, 4)`` scalars (``stokes.fast.reacting``)."""
+    from stokes.fast.reacting import plane_variance
+
+    below, here, above = planes
+    code = np.rint(here[:, :, 1])
+    fluid = (
+        (code != OUTSIDE) & (np.rint(below[:, :, 1]) == code) & (np.rint(above[:, :, 1]) == code)
+    )
+    sv = plane_variance(
+        below[:, :, 0] + reference, here[:, :, 0] + reference, above[:, :, 0] + reference, fluid
+    )
+    held = here.copy()
+    held[:, :, 0] = sv
+    return thermal_mesh(grid, axis, plane, held, 0.0)[2]
+
+
 def _plane_of(grid: Grid, case: FastCase, display: Display) -> tuple[int, int]:
     """The plane's axis and cell index: the asked-for one, else the mid-plane normal to the
-    fluid box's shortest side."""
+    fluid box's shortest side (a 2D case's plane itself)."""
     sides = [case.high[a] - case.low[a] for a in range(3)]
-    axis = display.axis if display.axis is not None else int(np.argmin(sides))
+    automatic = case.flat if case.flat >= 0 else int(np.argmin(sides))
+    axis = display.axis if display.axis is not None else automatic
     counts = (grid.nx, grid.ny, grid.nz)
     if display.offset is None:
         position = 0.5 * (case.low[axis] + case.high[axis])

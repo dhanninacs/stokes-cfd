@@ -121,6 +121,22 @@ source /opt/openfoam14/etc/bashrc
 cartesianMesh -help | head -3 && pMesh -help | head -3 && tetMesh -help | head -3
 ```
 
+## 3b. Gmsh (optional, for tetrahedra with prism layers)
+
+Use Gmsh **4.15 or newer** from gmsh.info, not the distribution's package.
+Ubuntu 24.04's `gmsh` (4.12.1) has no Netgen optimiser, and it crashes on an
+Eigen assertion while growing boundary layers; layers were measured to work on
+4.15.2, the version FoamWin bundles. Stokes accepts a Gmsh without Netgen
+and says so in the mesh's warnings, but layers need the newer one.
+
+```bash
+mkdir -p ~/.local/opt ~/.local/bin && cd "$(mktemp -d)"
+curl -fLO https://gmsh.info/bin/Linux/gmsh-4.15.2-Linux64.tgz
+tar -xzf gmsh-4.15.2-Linux64.tgz && mv gmsh-4.15.2-Linux64 ~/.local/opt/
+ln -sf ~/.local/opt/gmsh-4.15.2-Linux64/bin/gmsh ~/.local/bin/gmsh
+bash -lc 'command -v gmsh && gmsh --version'   # ~/.local/bin must come first
+```
+
 ## 4. Get Stokes and build it
 
 ```bash
@@ -192,6 +208,51 @@ Without the window:
 .venv/bin/stokes tree demo
 ```
 
+## Fast mode (GPU preview)
+
+Fast mode runs on the GPU through `wgpu` (`pip install -e ".[fast]"`). It needs
+a hardware adapter with compute shaders: a Vulkan driver on Linux (Mesa's
+`radv` or `anv`, or NVIDIA's). It refuses a software adapter (`llvmpipe`) and an
+adapter without compute shaders, and says which one it found.
+
+**On WSL** the GPU is reached through Direct3D 12, and Ubuntu ships no Vulkan
+driver for that. Mesa's Dozen (`dzn`, Vulkan on D3D12) is one; build only that
+driver, at the Mesa version the distribution has (25.2.8 on Ubuntu 24.04):
+
+```bash
+sudo apt-get install meson ninja-build pkg-config python3-mako python3-yaml \
+  python3-packaging bison flex glslang-tools libvulkan-dev libdrm-dev \
+  libexpat1-dev zlib1g-dev libzstd-dev directx-headers-dev git
+python3 -m venv ~/src/mesonvenv && ~/src/mesonvenv/bin/pip install "meson>=1.4,<1.9"
+git clone --depth 1 --branch mesa-25.2.8 https://gitlab.freedesktop.org/mesa/mesa.git ~/src/mesa
+cd ~/src/mesa && PATH=~/src/mesonvenv/bin:$PATH meson setup build \
+  --prefix="$HOME/.local/opt/mesa-dzn" --buildtype=release \
+  -Dvulkan-drivers=microsoft-experimental -Dgallium-drivers= -Dplatforms= \
+  -Dglx=disabled -Degl=disabled -Dgbm=disabled -Dopengl=false \
+  -Dgles1=disabled -Dgles2=disabled -Dllvm=disabled -Dvideo-codecs= \
+  -Dvulkan-layers= -Dtools= -Dbuild-tests=false
+PATH=~/src/mesonvenv/bin:$PATH ninja -C build && PATH=~/src/mesonvenv/bin:$PATH meson install -C build
+```
+
+Then start Stokes with:
+
+```bash
+export VK_ICD_FILENAMES=$HOME/.local/opt/mesa-dzn/share/vulkan/icd.d/dzn_icd.x86_64.json
+export LD_LIBRARY_PATH=/usr/lib/wsl/lib
+export STOKES_FAST_ALLOW_NONCONFORMANT=1
+```
+
+`wgpu` hides Dozen by default because it is not a conformant Vulkan driver;
+`STOKES_FAST_ALLOW_NONCONFORMANT=1` lets Stokes ask for it. Leave it unset on
+a machine with a conformant driver.
+
+Measured on 2026-11-25 on an Intel UHD (integrated) laptop: through Dozen, Fast
+mode's GPU tests behave as they do on the same GPU natively on Windows
+(13 and 12 of 27 pass, about 58 million cell updates a second). The failures are
+the GPU's, on both systems: runs that restart as "ran away", time limits set for
+a discrete GPU, and running out of the shared memory. A discrete GPU is what
+Fast mode is measured on.
+
 ## MPI
 
 Runs on more than one core use OpenMPI's launcher. Stokes adds `--oversubscribe`
@@ -219,6 +280,9 @@ The app log is `~/.stokes/logs/app.log`; look there first when something fails.
 | cfMesh meshes have inverted cells or "Could not find a boundary region" | You built cfMesh 1.2.0. Rebuild with the port in step 3. |
 | `cartesianMesh: command not found` | cfMesh is not built or its bin folder is not on the path; re-source `etc/bashrc`. |
 | Four ranks refused on a small VM | The OpenMPI `--oversubscribe` flag is only added when OpenMPI is identified; set `STOKES_OPENFOAM_BASHRC` to the install's env script. |
+| Gmsh with layers stops; the log ends in an Eigen assertion | The distribution's Gmsh is too old. Install 4.15 (step 3b). |
+| Fast mode: "the only GPU adapter is a software one" | No Vulkan driver reaches the GPU. Install your GPU's Vulkan driver, or on WSL build Dozen (see Fast mode). |
+| Fast mode: "cannot run compute shaders" | The adapter is an OpenGL driver without compute (WSL's `d3d12` OpenGL). Use a Vulkan driver. |
 | `npm ci` stops with `EBADENGINE` / "Unsupported engine" | Install Node.js 22.12 or newer (`node --version`). |
 | `pip install -e .` says there is no `pyproject.toml` | You cloned the default `main` branch, which is documentation only. Run `git checkout linux` in the checkout. |
 | `pip install` says the Python is too old | Stokes needs 3.13 or 3.14 (step 1). |

@@ -39,6 +39,7 @@ from typing import TYPE_CHECKING, Any
 from stokes.compile.coupled import simple as coupled_writer
 from stokes.compile.of14 import adjoint as adjoint_writer
 from stokes.compile.of14 import fluid as fluid_writer
+from stokes.compile.of14 import species as species_writer
 from stokes.compile.of14 import steps as solve_steps
 from stokes.compile.of14 import write as solve_write
 from stokes.log import fields, get_logger
@@ -78,6 +79,78 @@ MONITOR_FILES: tuple[tuple[str, str, str], ...] = (
 #: function, and the last value is what is wanted.
 MAX_MONITOR_FILES = 32
 MAX_MONITOR_BYTES = 256 * 1024
+#: The most of the residual history read back, in `job.read`'s 1 MiB pieces; `MAX_HISTORY` blocks
+#: of a reacting run are about 50 MB.
+MAX_HISTORY_BYTES = 64 * 1024 * 1024
+HISTORY_PIECE_BYTES = 1024 * 1024
+
+
+def read_tail(runner: Any, job: str, path: str, max_bytes: int) -> str | None:
+    """The last ``max_bytes`` of a job file as whole lines, or None when it cannot be read.
+
+    An agent older than `job.read`'s ``offset`` refuses it; its start is read instead, less a
+    last line the cap cut (a value cut mid-number reads as another number: 2.9 for 2.93e+02).
+    """
+    try:
+        reply = runner.call(
+            "job.read", job=job, path=path, max_bytes=max_bytes, offset=-max_bytes, timeout=60.0
+        )
+    except Exception:
+        log.debug("tail of %s not readable by offset; reading its start", path, exc_info=True)
+        try:
+            reply = runner.call("job.read", job=job, path=path, max_bytes=max_bytes, timeout=60.0)
+        except Exception:
+            log.debug("%s unreadable", path, exc_info=True)
+            return None
+    if not isinstance(reply, dict):
+        return None
+    return _whole_lines(str(reply.get("text") or ""), reply)
+
+
+def read_whole(runner: Any, job: str, path: str) -> str | None:
+    """A job file whole, in pieces, up to `MAX_HISTORY_BYTES`; None when it cannot be read."""
+    pieces: list[str] = []
+    offset = 0
+    while offset < MAX_HISTORY_BYTES:
+        try:
+            reply = runner.call(
+                "job.read",
+                job=job,
+                path=path,
+                max_bytes=HISTORY_PIECE_BYTES,
+                **({"offset": offset} if offset else {}),
+                timeout=60.0,
+            )
+        except Exception:
+            log.debug("%s unreadable at %d", path, offset, exc_info=True)
+            break
+        if not isinstance(reply, dict):
+            break
+        raw = str(reply.get("text") or "")
+        if offset and int(reply.get("offset", -1)) != offset:
+            break  # an agent without `offset` sent the start again
+        pieces.append(raw)
+        offset += len(raw.encode("utf-8"))
+        if not raw or offset >= int(reply.get("size") or 0):
+            break
+    if not pieces:
+        return None
+    # A last line still being written is left in: the history's lines are JSON, and a cut one
+    # does not parse.
+    return "".join(pieces)
+
+
+NEWLINE = "\n"
+
+
+def _whole_lines(text: str, reply: dict[str, Any]) -> str:  # Any: the agent's JSON
+    """``text`` less a first line that starts mid-line and a last line with no newline (cut by
+    the cap, or still being written by the solver)."""
+    if int(reply.get("offset") or 0) > 0 and NEWLINE in text:
+        text = text.split(NEWLINE, 1)[1]
+    if not text.endswith(NEWLINE) and NEWLINE in text:
+        text = text.rsplit(NEWLINE, 1)[0] + NEWLINE
+    return text
 
 
 class FoamRunExecutor:
@@ -348,14 +421,11 @@ def _read_history(runner: Any, job: str) -> list[dict[str, Any]]:
     """
     import json
 
-    try:
-        reply = runner.call(
-            "job.read", job=job, path=HISTORY_FILE, max_bytes=1024 * 1024, timeout=60.0
-        )
-    except Exception:
+    text = read_whole(runner, job, HISTORY_FILE)
+    if text is None:
         return []
     blocks: list[dict[str, Any]] = []
-    for raw in str(reply.get("text") or "").splitlines():
+    for raw in text.splitlines():
         line = raw.strip()
         if not line:
             continue
@@ -456,14 +526,10 @@ def _last_values(runner: Any, job: str, path: str, count: int) -> list[float] | 
     The file is `# Time\\n<time>\\t<value>...` per write, one column per averaged field in the
     order the function names them, so the last row's last `count` fields are the values.
     """
-    try:
-        reply = runner.call(
-            "job.read", job=job, path=path, max_bytes=MAX_MONITOR_BYTES, timeout=60.0
-        )
-    except Exception:
-        log.debug("monitor %s unreadable", path, exc_info=True)
+    text = read_tail(runner, job, path, MAX_MONITOR_BYTES)
+    if text is None:
         return None
-    for raw in reversed(str(reply.get("text") or "").splitlines()):
+    for raw in reversed(text.splitlines()):
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
@@ -484,15 +550,19 @@ def case_for(snap: SolveSnapshot) -> tuple[dict[str, str], list[dict[str, Any]]]
     writer, which refuses an engine it does not know. The catalogue still marks `of14.fluid`
     unbuilt, so no run reaches the first branch until ADR-0027 step 5.
     """
+    if snap.regions and snap.engine == coupled_writer.GPU_ENGINE:
+        from stokes.compile.coupled import conjugate
+
+        return conjugate.write(snap), conjugate.steps(snap, snap.region_order)
     if snap.regions:
         from stokes.compile.of14 import multi_region
 
         return multi_region.write(snap), multi_region.steps(snap, snap.region_order)
-    if snap.engine == fluid_writer.ENGINE:
+    if snap.engine in fluid_writer.ENGINES:
         return fluid_writer.write(snap), fluid_writer.steps(snap)
     if snap.engine == adjoint_writer.ENGINE:
         return adjoint_writer.write_adjoint(snap), adjoint_writer.adjoint_steps(snap)
-    if snap.engine == coupled_writer.ENGINE:
+    if snap.engine in coupled_writer.ENGINES:
         return coupled_writer.write(snap), coupled_writer.steps(snap)
     return solve_write(snap), solve_steps(snap)
 
@@ -504,7 +574,11 @@ def case_for(snap: SolveSnapshot) -> tuple[dict[str, str], list[dict[str, Any]]]
 EXECUTORS: dict[str, type[FoamRunExecutor]] = {
     NAME: FoamRunExecutor,
     fluid_writer.ENGINE: FoamRunExecutor,
+    species_writer.ENGINE: FoamRunExecutor,
     coupled_writer.ENGINE: FoamRunExecutor,
+    coupled_writer.GPU_ENGINE: FoamRunExecutor,
+    # ADR-0054: gpuSimpleFoam runs the incompressible writer's case (`case_for`).
+    "gpu.simple": FoamRunExecutor,
     # ADR-0038: the adjoint case runs like any other; only its writer differs (`case_for`).
     "of14.adjoint": FoamRunExecutor,
 }

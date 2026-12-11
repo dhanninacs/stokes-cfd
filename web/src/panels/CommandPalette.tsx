@@ -57,11 +57,16 @@ function Highlight({ text, indices, tone }: { text: string; indices: number[]; t
   return <>{parts}</>;
 }
 
-/** The sections of the list while nothing is typed: the API commands first, as the palette always was. */
+/**
+ * The sections of the list while nothing is typed: what a user does first (Actions: open a panel, run,
+ * switch view), then Layout, then the API commands. With the commands first the empty palette opened on
+ * `app.info`, `app.notices`, `boundary.assign`... - forty identifiers before any action (2026-11-25).
+ * Typing still ranks everything together, and Recent stays on top.
+ */
 const SECTIONS: { title: string; has(item: PaletteItem): boolean }[] = [
-  { title: "Commands", has: (item) => item.kind === "command" },
   { title: "Actions", has: (item) => item.kind === "ui" && item.section === "actions" },
   { title: "Layout", has: (item) => item.kind === "ui" && item.section === "layout" },
+  { title: "Commands", has: (item) => item.kind === "command" },
 ];
 
 function buildEntries(items: readonly PaletteItem[], query: string, recent: readonly string[]): Entry[] {

@@ -29,6 +29,8 @@ INLET_KINDS = ("velocity_inlet", "mass_flow_inlet")
 
 #: The writer every fluid region's case goes through.
 _FLUID_ENGINE = "of14.fluid"
+#: The engine whose multi-region case is the coupled solver's conjugate one (ADR-0049).
+GPU_CONJUGATE_ENGINE = "coupled.gpu"
 
 
 def interface_patch(region: str, neighbour: str) -> str:
@@ -128,9 +130,12 @@ def build_multi_region(
         )
     lead = fluids[0]
     monitors = tuple(name for fluid in fluids for name in fluid.monitor_patches)
+    # **The GPU engine keeps its id** (ADR-0049): its conjugate writer solves one fluid and its
+    # solids as one temperature system; every other engine choice is foamMultiRun's case.
+    chosen = str(params.get("engine") or "")
     return replace(
         lead,
-        engine=MULTI_REGION_ENGINE,
+        engine=GPU_CONJUGATE_ENGINE if chosen == GPU_CONJUGATE_ENGINE else MULTI_REGION_ENGINE,
         regions=tuple(cases),
         region_order=tuple(str(name) for name in mesh_status.get("region_order") or ()),
         monitor_patches=monitors,

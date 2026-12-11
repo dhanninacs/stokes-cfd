@@ -39,6 +39,8 @@ from stokes.compile.snapshot import (
 )
 
 from . import fluid_thermo, turbulence
+from . import pressure as gpu_pressure
+from . import species as species_writer
 from .boundaries import validate_patch, velocity_field
 from .control import average_function, purge_write, stop_function, transient_write
 from .time_functions import function1, start_value, uniform_fixed_value
@@ -46,8 +48,10 @@ from .time_functions import function1, start_value, uniform_fixed_value
 #: Changes in thermodynamics, time controls and model fields invalidate earlier generated cases.
 WRITER_VERSION = "of14-fluid/7"  # 7: second-order energy convection (linearUpwind)
 
-#: The one engine this writer expresses (ADR-0027 decision 1).
+#: The one engine this writer expresses (ADR-0027 decision 1), and the species engine whose gas
+#: path it shares (ADR-0052): `species_writer` adds the mixture, chemistry and species fields.
 ENGINE = "of14.fluid"
+ENGINES = (ENGINE, species_writer.ENGINE)
 
 _SOLVER = "fluid"
 _FLOW_RATE_FUNC = "patchFlowRate"
@@ -96,9 +100,40 @@ def write(snap: SolveSnapshot) -> dict[str, str]:
             "ph_rgh", _p_rgh(snap), cls="volScalarField", location="0"
         )
     written.update(turbulence.field_files(snap))
+    if snap.species is not None:
+        written.update(_species_files(snap))
     if snap.cores > 1:
         written["system/decomposeParDict"] = decompose_par_dict(snap.cores)
     return written
+
+
+def _species_files(snap: SolveSnapshot) -> dict[str, str]:
+    """The species engine's files (ADR-0052): the mechanism, the mixture, chemistry and Y."""
+    case = species_writer.validate(snap)
+    files = species_writer.chemkin_files(case)
+    files["constant/physicalProperties"] = render_file(
+        "physicalProperties", species_writer.physical_properties(case), location="constant"
+    )
+    files["constant/chemistryProperties"] = render_file(
+        "chemistryProperties", species_writer.chemistry_properties(case), location="constant"
+    )
+    files["constant/reactionProperties"] = render_file(
+        "reactionProperties", species_writer.reaction_properties(case), location="constant"
+    )
+    for name in (None, *species_writer.field_species(snap, case)):
+        parts = species_writer.species_field(snap, name, case)
+        files[f"0/{name or 'Ydefault'}"] = render_file(
+            name or "Ydefault",
+            _volume_field(Raw("[0 0 0 0 0 0 0]"), parts["internal"], parts["boundary"]),
+            cls="volScalarField",
+            location="0",
+        )
+    return files
+
+
+def solver_name(snap: SolveSnapshot) -> str:
+    """The `foamRun -solver` this snapshot runs: `multicomponentFluid` with species."""
+    return species_writer.SOLVER if snap.species is not None else _SOLVER
 
 
 def steps(snap: SolveSnapshot) -> list[dict[str, Any]]:
@@ -110,16 +145,23 @@ def steps(snap: SolveSnapshot) -> list[dict[str, Any]]:
     """
     _validate(snap)
     run: list[dict[str, Any]] = []
+    if snap.species is not None:
+        run.append(species_writer.chemkin_step())
     if snap.cores > 1:
         run.append(decompose_step())
+    end = snap.end_time if snap.transient else snap.iterations
+    parse_params: dict[str, Any] = {"end_time": end}
+    if snap.species is not None:
+        # One folded residual series for every species (ADR-0052 decision 7).
+        parse_params["species"] = list(snap.species.species)
     run.append(
         {
             "name": "solve",
-            "argv": ["foamRun", "-solver", _SOLVER],
+            "argv": ["foamRun", "-solver", solver_name(snap)],
             **({"ranks": snap.cores} if snap.cores > 1 else {}),
-            "timeout_s": 7200,
+            "timeout_s": 7200 if snap.species is None else 86400,
             "parse": "foamRun",
-            "parse_params": {"end_time": snap.end_time if snap.transient else snap.iterations},
+            "parse_params": parse_params,
         }
     )
     if snap.cores > 1:
@@ -139,7 +181,8 @@ def steps(snap: SolveSnapshot) -> list[dict[str, Any]]:
 
 def basis(snap: SolveSnapshot) -> str:
     """This writer's part of the run basis, as `stokes.compile.of14.basis` is for its engine."""
-    return f"{WRITER_VERSION}:{snap.engine}:{snap.turbulence}"
+    species = f":{species_writer.WRITER_VERSION}" if snap.species is not None else ""
+    return f"{WRITER_VERSION}:{snap.engine}:{snap.turbulence}{species}"
 
 
 # ---------------------------------------------------------------------- validation
@@ -147,10 +190,16 @@ def basis(snap: SolveSnapshot) -> str:
 
 def _validate(snap: SolveSnapshot) -> None:
     """Everything this case cannot be, checked before a single file is printed."""
-    if snap.engine != ENGINE:
+    if snap.engine not in ENGINES:
         raise CompileUnsupported(
-            f"engine {snap.engine!r} is not written by the fluid writer; it writes {ENGINE}",
+            f"engine {snap.engine!r} is not written by the fluid writer; it writes "
+            f"{', '.join(ENGINES)}",
             details={"code": "compile.unsupported", "engine": snap.engine},
+        )
+    if (snap.engine == species_writer.ENGINE) != (snap.species is not None):
+        raise CompileInvalid(
+            f"{species_writer.ENGINE} needs a species block, and only it takes one",
+            details={"code": "compile.invalid", "engine": snap.engine},
         )
     if not snap.energy:
         raise CompileUnsupported(
@@ -159,6 +208,7 @@ def _validate(snap: SolveSnapshot) -> None:
             details={"code": "compile.unsupported", "energy": False},
         )
     _validate_numbers(snap)
+    gpu_pressure.validate(snap)
     fluid_thermo.validate(snap)
     turbulence.validate(snap)
     if not snap.patches:
@@ -291,7 +341,7 @@ def _word_or_refuse(text: str, what: str) -> None:
 def _control_dict(snap: SolveSnapshot) -> Dict:
     """Time and output controls; transient durations are physical seconds."""
     items: list[Any] = [
-        Entry("solver", Word(_SOLVER)),
+        Entry("solver", Word(solver_name(snap))),
         Entry("startFrom", Word("startTime")),
         Entry("startTime", 0),
         Entry("stopAt", Word("endTime")),
@@ -299,6 +349,8 @@ def _control_dict(snap: SolveSnapshot) -> Dict:
         Entry("deltaT", snap.delta_t if snap.transient else 1),
         # timeStep/write_interval, or physical write times and the adaptive step (`control.py`).
         *transient_write(snap),
+        # A reacting run's adaptive step is capped as well (`species.REACTING_MAX_DELTA_T`).
+        *species_writer.time_limit(snap),
         Entry("purgeWrite", purge_write(snap)),
         Entry("writeFormat", Word("ascii")),
         Entry("writePrecision", 8),
@@ -407,6 +459,14 @@ def _grad_schemes(snap: SolveSnapshot) -> tuple[Entry, ...]:
     return (default, Entry("grad(U)", Raw("cellLimited Gauss linear 1")))
 
 
+def _non_orthogonal_correctors(snap: SolveSnapshot) -> int:
+    """PIMPLE's non-orthogonal correctors: none on a mesh measured orthogonal (each one repeats
+    every pressure solve), two above `NON_ORTHO_LIMIT`, one otherwise (and when unmeasured)."""
+    if snap.non_orthogonal:
+        return 2
+    return 0 if snap.orthogonal else 1
+
+
 def _relaxation(snap: SolveSnapshot) -> tuple[float, float]:
     """`(pressure, equations)` under-relaxation: tighter on a non-orthogonal mesh."""
     return (0.2, 0.5) if snap.non_orthogonal else (0.3, 0.7)
@@ -430,7 +490,11 @@ def _fv_schemes(snap: SolveSnapshot) -> Dict:
     div_schemes = [
         Entry("default", Word("none")),
         Entry("div(phi,U)", Raw(f"{convection} linearUpwind grad(U)")),
-        Entry(f"div(phi,{energy})", Raw(f"{convection} {_energy_scheme(snap, energy)}")),
+        # multicomponentFluid convects the species and the enthalpy with one scheme, `Yi_h`:
+        # bounded (limitedLinear 1) so a mass fraction stays in 0..1 (ADR-0052).
+        Entry("div(phi,Yi_h)", Raw(f"{convection} limitedLinear 1"))
+        if snap.species is not None
+        else Entry(f"div(phi,{energy})", Raw(f"{convection} {_energy_scheme(snap, energy)}")),
         # The kinetic energy in the energy equation: central differencing is what tipped the elbow's
         # tetrahedral mesh into a negative temperature, so a non-orthogonal mesh takes upwind.
         Entry("div(phi,K)", Raw(f"{convection} {'upwind' if snap.non_orthogonal else 'linear'}")),
@@ -461,6 +525,8 @@ def _fv_solution(snap: SolveSnapshot) -> Dict:
     hydrostatic = _hydrostatic(snap)
 
     def pressure_solver(final: bool = False) -> Dict:
+        if gpu_pressure.on_gpu(snap):
+            return Dict(gpu_pressure.gpu_solver(snap, 1e-07, 0 if final else 0.1))
         return Dict(
             (
                 Entry("solver", Word("GAMG")),
@@ -486,17 +552,18 @@ def _fv_solution(snap: SolveSnapshot) -> Dict:
     ]
     if hydrostatic:
         solvers.append(Entry("ph_rgh", pressure_solver()))
-    solvers.append(Entry(f'"(U|{energy})"', transport_solver()))
+    transported = f"U|{energy}|Yi.*" if snap.species is not None else f"U|{energy}"
+    solvers.append(Entry(f'"({transported})"', transport_solver()))
     if snap.transient:
         solvers.extend(
             (
                 Entry(f"{pressure}Final", pressure_solver(final=True)),
-                Entry(f'"(U|{energy})Final"', transport_solver(final=True)),
+                Entry(f'"({transported})Final"', transport_solver(final=True)),
             )
         )
     pimple = [
         Entry("momentumPredictor", Word("yes")),
-        Entry("nNonOrthogonalCorrectors", 2 if snap.non_orthogonal else 1),
+        Entry("nNonOrthogonalCorrectors", _non_orthogonal_correctors(snap)),
     ]
     if hydrostatic:
         pimple += [
@@ -685,8 +752,9 @@ def _fixed_temperature(condition: PatchCondition) -> Dict:
 
 
 def _temperature(snap: SolveSnapshot) -> Dict:
-    """`0/T`: the material's `T_ref` inside, and one condition per patch from its `thermal`."""
-    initial = _uniform(snap.T_ref)
+    """`0/T`: the material's `T_ref` inside (the species engine's initial temperature), and one
+    condition per patch from its `thermal`."""
+    initial = _uniform(snap.species.initial_temperature if snap.species is not None else snap.T_ref)
 
     def entry(condition: PatchCondition) -> Dict:
         thermal = condition.thermal

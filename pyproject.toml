@@ -124,6 +124,7 @@ max-branches = 15
 "tools/**" = ["T20", "S603", "S607", "PLR0912", "PLR0915"]
 "tests/**" = ["S", "PLR", "T20", "N802", "ERA001"]
 "stokes/**" = ["S101"]
+"stokes/fast/confirm_solver.py" = ["N803", "N806"]  # matrix notation: A x = b, L and R cells of a face
 
 [tool.ruff.lint.isort]
 known-first-party = ["stokes", "stokes_agent"]
@@ -149,7 +150,7 @@ explicit_package_bases = true
 exclude = '^tools/(bench_.*|measure_browser_load|test_interactions|test_outline|test_gui_flow|test_mesh_find|fake_results)\.py$'
 
 [[tool.mypy.overrides]]
-module = ["pint", "pint.*", "lark", "lark.*", "msgpack", "piplicenses", "vtkmodules.*", "pyqtgraph", "pyqtgraph.*", "OCP", "OCP.*", "scipy", "scipy.*", "yaml", "wgpu", "wgpu.*"]
+module = ["pint", "pint.*", "lark", "lark.*", "msgpack", "piplicenses", "vtkmodules.*", "pyqtgraph", "pyqtgraph.*", "OCP", "OCP.*", "scipy", "scipy.*", "yaml", "wgpu", "wgpu.*", "cupy", "cupy.*", "cupyx", "cupyx.*", "nvmath", "nvmath.*", "nvidia", "nvidia.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]

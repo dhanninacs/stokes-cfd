@@ -163,7 +163,7 @@ describe("readSetupContext: the solver settings", () => {
   it("reads energy, turbulence and transient from /solver/settings", () => {
     const settings = node("/solver/settings", "solver_settings", { energy: true, turbulence: "kOmegaSST", transient: true });
     const tree = node("/", "project", {}, [node("/solver", "group", {}, [settings])]);
-    expect(readSetupContext(tree)).toEqual({ energy: true, turbulence: "kOmegaSST", transient: true });
+    expect(readSetupContext(tree)).toEqual({ energy: true, species: false, turbulence: "kOmegaSST", transient: true });
   });
 });
 
@@ -190,7 +190,7 @@ describe("changedFromDefault: the dot on Advanced", () => {
 const SOLVER_NAMES = [
   "engine", "host", "turbulence", "energy", "density_model", "molar_mass", "transient", "delta_t", "end_time",
   "initial_velocity", "initial_intensity", "initial_length_scale", "initial_viscosity_ratio", "gravity", "operating_pressure",
-  "iterations", "write_interval", "residual_target", "cores", "slice_origin", "slice_normal",
+  "iterations", "write_interval", "residual_target", "cores", "slice_origin", "slice_normal", "pressure_solver",
 ];
 const MESH_NAMES = [
   "mesher", "host", "base_size", "surface_size", "domain", "domain_part", "box", "margin", "max_cells", "cores", "speed", "max_non_ortho",
@@ -211,8 +211,8 @@ function mesh(params: Record<string, unknown>) {
 describe("the solver page: Basic is the flow model and the iterations", () => {
   it("has a Basic set, and a steady laminar run shows exactly those two fields", () => {
     expect(hasBasicSet("solver_settings")).toBe(true);
-    expect(BASIC.solver_settings).toEqual(["turbulence", "iterations", "residual_target"]);
-    expect(solver({})("basic")).toEqual(["turbulence", "iterations", "residual_target"]);
+    expect(BASIC.solver_settings).toEqual(["engine", "turbulence", "iterations", "residual_target", "pressure_solver"]);
+    expect(solver({})("basic")).toEqual(["engine", "turbulence", "iterations", "residual_target", "pressure_solver"]);
   });
 
   it("hides time step and end time until the run is transient", () => {
@@ -224,7 +224,7 @@ describe("the solver page: Basic is the flow model and the iterations", () => {
     const names = ["initial_velocity", "initial_intensity", "initial_length_scale", "initial_viscosity_ratio"];
     expect(solver({ turbulence: "laminar" })("hidden")).toEqual(expect.arrayContaining(names));
     expect(solver({ turbulence: "kOmegaSST" })("advanced")).toEqual(expect.arrayContaining(names));
-    expect(solver({ turbulence: "kOmegaSST" })("basic")).toEqual(["turbulence", "iterations", "residual_target"]);
+    expect(solver({ turbulence: "kOmegaSST" })("basic")).toEqual(["engine", "turbulence", "iterations", "residual_target", "pressure_solver"]);
   });
 
   it("hides the density model and molar mass until the energy equation is on", () => {
@@ -236,7 +236,7 @@ describe("the solver page: Basic is the flow model and the iterations", () => {
     const levels = visibleFields("solver_settings", SOLVER_NAMES, {}, DEFAULT_CONTEXT);
     expect(Object.keys(levels).sort()).toEqual([...SOLVER_NAMES].sort());
     expect(advancedNames("solver_settings", levels, SOLVER_NAMES)).toEqual(
-      expect.arrayContaining(["engine", "energy", "transient", "residual_target", "write_interval", "host", "slice_origin"]),
+      expect.arrayContaining(["energy", "transient", "residual_target", "write_interval", "host", "slice_origin"]),
     );
     expect(advancedNames("solver_settings", levels, SOLVER_NAMES)).not.toContain("iterations");
     // Gravity and the operating pressure mean something only with the energy equation on.
@@ -247,7 +247,7 @@ describe("the solver page: Basic is the flow model and the iterations", () => {
 
   it("reads the context from the node's own params, with the defaults for what they leave out", () => {
     expect(setupContextOf({})).toEqual(DEFAULT_CONTEXT);
-    expect(setupContextOf({ energy: true, turbulence: "kEpsilon", transient: true })).toEqual({ energy: true, turbulence: "kEpsilon", transient: true });
+    expect(setupContextOf({ energy: true, turbulence: "kEpsilon", transient: true })).toEqual({ energy: true, species: false, turbulence: "kEpsilon", transient: true });
   });
 });
 

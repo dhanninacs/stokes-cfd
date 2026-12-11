@@ -119,6 +119,52 @@ def test_the_prolongation_weighs_the_eight_cells_round_a_point_within_one_body()
     assert "if (sum <= 1e-6) { return; }" in text  # no cell of the body near: as classified
 
 
+def test_the_rescale_multiplies_fluid_velocities_and_densities_in_place() -> None:
+    """Lowering the lattice speed on the same cells (2026-12-09): each fluid cell's velocity times
+    the speeds' ratio and its density deviation times the square, solid cells untouched."""
+    from stokes.fast.wgsl import rescale_shader
+
+    text = rescale_shader()
+    assert "if (!isFluid(flags[id] & 0xffu)) { return; }" in text
+    assert "vel[id] = vec4f(v.xyz * C.velocity, v.w * C.density);" in text
+
+
+def test_the_guard_keeps_the_flow_when_it_lowers_the_lattice_speed() -> None:
+    """The guard's halving rescales the flow (``_keep_flow``) and goes back to rest only when that
+    cannot be done; a run that went unstable still restarts from rest (its flow is not valid)."""
+    import inspect
+
+    from stokes.fast.runner import FastRunner
+
+    loop = inspect.getsource(FastRunner._loop)
+    halving = loop[loop.index("if swinging >= RESTRICTIVE_FRAMES and speed > SPEED_MIN") :]
+    halving = halving[: halving.index("continue")]
+    assert "self._keep_flow(lattice, before)" in halving
+    assert halving.index("self._keep_flow(") < halving.index("lattice.reset()")
+    keep = inspect.getsource(FastRunner._keep_flow)
+    assert "lattice.sa" in keep and "before.dx != now.dx" in keep
+    assert "lattice.rescale(ratio, ratio * ratio" in keep
+
+
+def test_dropping_the_wall_function_goes_back_to_the_full_lattice_speed() -> None:
+    """Both places that drop the wall function (a runaway, the guard's wall answer) restart from
+    rest at ``SPEED``, not at a speed the guard halved while the wall function was the cause
+    (2026-12-09: a city block kept 0.004 and took 1,586 s for 8 s of flow; at 0.05, 192 s)."""
+    import inspect
+
+    from stokes.fast.runner import FastRunner
+
+    loop = inspect.getsource(FastRunner._loop)
+    for marker in (
+        'log.info("Fast run drops the wall function: the lattice ran away")',
+        'log.info("Fast run drops the wall function: the guard is holding the flow")',
+    ):
+        branch = loop[loop.index(marker) :]
+        branch = branch[: branch.index("continue")]
+        assert "speed = SPEED\n" in branch
+        assert branch.index("speed = SPEED") < branch.index("self._apply(")
+
+
 def test_a_start_from_velocities_is_its_own_mode_of_the_step() -> None:
     """``init_flag`` 2: the populations are the equilibrium of the cell's velocity and density
     plus what the velocity's strain gives at this lattice's relaxation time."""
@@ -347,8 +393,11 @@ def test_every_step_reads_its_own_number_from_the_clock() -> None:
 
 
 def test_a_restart_from_rest_stops_saying_warm_start() -> None:
-    """The NaN recovery, the hand-over to the LES and a lowered lattice speed all put the lattice
-    back to rest: the flow a warm start gave is gone, and the status no longer claims it."""
+    """The NaN recovery, the hand-over to the LES, a lowered lattice speed, the wall function's
+    dropping and Spalart-Allmaras's dropping (the last two each on a runaway and on the guard
+    holding the flow, ADR-0047 addendum 8) all put the lattice back to rest: the flow a warm start
+    gave is gone, and the status no longer claims it. So do a reacting run's two restarts of its
+    flow around its flame (ADR-0047 decision 39), which keep the scalar."""
     import inspect
 
     runner = FastRunner(lambda *_a, **_k: None)
@@ -357,7 +406,8 @@ def test_a_restart_from_rest_stops_saying_warm_start() -> None:
     runner._from_rest()
     assert runner.status()["warmed_from"] is None
     loop = inspect.getsource(FastRunner._loop)
-    assert loop.count("lattice.reset()") == loop.count("self._from_rest()") == 3
+    assert loop.count("lattice.reset()") == 7 and loop.count("lattice.reset_flow()") == 2
+    assert loop.count("self._from_rest()") == 9
 
 
 def test_a_reset_clears_the_buffers_on_the_gpu() -> None:

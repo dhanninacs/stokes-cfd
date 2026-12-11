@@ -49,6 +49,12 @@ licensed program, found on the user's machine and reached through CoolProp's bac
 (`stokes.physics.materials.providers.refprop`); a packaging test asserts that no REFPROP file
 ships (`tests/test_materials_packaging.py`).
 
+Fast mode's Confirm (ADR-0050) solves on the CPU with SciPy (already a core dependency). Its GPU
+solve needs CuPy (MIT), nvmath-python (Apache-2.0) and NVIDIA cuDSS (NVIDIA's own licence, not on the
+allow-list): none of them is a Stokes dependency or ever imported by Stokes' processes. The user names
+a Python of their own that has them in `STOKES_CONFIRM_GPU_PYTHON`, and Stokes runs
+`stokes/fast/confirm_solver.py` in it as a separate process, through files.
+
 The `explore` extra (ADR-0016) is optional at run time: `stokes.explore` imports pymoo,
 SALib and scikit-learn inside the functions that need them and raises
 `explore.missing_dependency`, naming the extra, when one is absent. The CI installs

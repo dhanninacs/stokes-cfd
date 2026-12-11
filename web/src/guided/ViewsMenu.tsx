@@ -10,7 +10,7 @@
  * the card is `inert` (a field chip pressed mid-export would change the picture being drawn) and the progress is read out
  * by a polite live region outside the card (an inert card is not in the accessibility tree).
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import "./viewsMenu.css";
 import { X } from "lucide-react";
@@ -31,9 +31,12 @@ interface Props {
   onStream: (stream: StreamExtras) => void;
   /** The user chose something: a first picture still waiting for the scene must not overwrite it. */
   onTouch: () => void;
+  /** A class for the button, and what it shows when no export runs (the Results card's tool row: an icon and a word). */
+  className?: string;
+  label?: ReactNode;
 }
 
-export default function ViewsMenu({ stream, onStream, onTouch }: Props) {
+export default function ViewsMenu({ stream, onStream, onTouch, className, label = "Views ▾" }: Props) {
   const execute = useStore((s) => s.execute) as Execute;
   const pushToast = useStore((s) => s.pushToast);
   const log = useStore((s) => s.log);
@@ -152,8 +155,8 @@ export default function ViewsMenu({ stream, onStream, onTouch }: Props) {
   return (
     <>
       <Tooltip label="Save the view on screen, apply a saved one, or export a picture of each" side="top">
-        <Button ref={anchor} aria-haspopup="dialog" aria-expanded={open} aria-disabled={busy !== "" || undefined} onClick={() => busy === "" && setOpen((o) => !o)} data-ws="guided-views">
-          {busy === "" ? "Views ▾" : busy}
+        <Button ref={anchor} className={className} aria-haspopup="dialog" aria-expanded={open} aria-disabled={busy !== "" || undefined} onClick={() => busy === "" && setOpen((o) => !o)} data-ws="guided-views">
+          {busy === "" ? label : busy}
         </Button>
       </Tooltip>
       <Popover open={open} anchor={anchor} onClose={() => setOpen(false)} role="dialog" label="Views" className="menu views-menu" focusSelector=".views-save" placement="top-start">

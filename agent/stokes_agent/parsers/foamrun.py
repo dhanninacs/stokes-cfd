@@ -82,7 +82,7 @@ _TIME = re.compile(r"^Time = ([-0-9.eE+]+)([A-Za-z]*)\s*$")
 # puts the region's name first**, measured on Foundation 14; the residual is then keyed
 # `<region>.<field>`, so two fluids' `Ux` are two curves and not whichever came first.
 _SOLVE = re.compile(
-    r"^(?:([A-Za-z][A-Za-z0-9_]{0,15})\s+)?\S+:\s+Solving for (\w+), "
+    r"^(?:([A-Za-z][A-Za-z0-9_]{0,15})\s+)?\S+:\s+Solving for ([\w()+*-]+), "
     r"Initial residual = ([-0-9.eE+]+), "
     r"Final residual = ([-0-9.eE+]+), No Iterations (\d+)\s*$"
 )
@@ -94,8 +94,13 @@ _CONTINUITY = re.compile(
     r"global = ([-0-9.eE+]+)(?:, cumulative = ([-0-9.eE+]+))?\s*$"
 )
 # `ExecutionTime = 0.346341 s ClockTime = 1 s` — **two spaces** before `ClockTime`. This
-# closes a block.
-_EXECUTION = re.compile(r"^ExecutionTime = ([-0-9.eE+]+) s\s+ClockTime = ([-0-9.eE+]+) s\s*$")
+# closes a block. **gpuSimpleFoam adds its own loop time** (`ExecutionTime = 72.565 s  ClockTime
+# = 73 s  LoopTime = 59.93964 s`, FoamWin win.17, 2026-12-11): a line that ended at `ClockTime`
+# only closed no block of a `gpu.simple` run, which then reported iteration 0 throughout.
+_EXECUTION = re.compile(
+    r"^ExecutionTime = ([-0-9.eE+]+) s\s+ClockTime = ([-0-9.eE+]+) s"
+    r"(?:\s+[A-Za-z]+Time = [-0-9.eE+]+ s)*\s*$"
+)
 # `SIMPLE solution converged in 64 iterations` — **not present in the fixture**, which is a
 # transient
 # PIMPLE run. T-212's duct run is the steady one and does print it; see T213-VERIFY-FORMATS.md.
@@ -110,7 +115,12 @@ FIELD_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.]{0,31}$")
 #: `e` is the `fluid` solver's sensible internal energy. **Reported beside the residuals, never
 #: instead of them**: the residual keys stay the solver's own names, so history files and existing
 #: clients keep reading the same keys, and only a log that solves a labelled field carries labels.
-RESIDUAL_LABELS: dict[str, str] = {"e": "Energy"}
+RESIDUAL_LABELS: dict[str, str] = {"e": "Energy", "Yi": "Species (max)"}
+#: The residual key every species folds into (ADR-0052 decision 7): the largest initial residual
+#: of the species solved in the iteration, so a 53-species mechanism is one line, not 53.
+SPECIES_KEY = "Yi"
+#: At most this many species names are taken from `parse_params`; GRI-Mech has 53.
+MAX_SPECIES = 2000
 
 #: Fields the `fluid` solver prints but does not solve. With `rhoConst` OpenFOAM 14 still prints a
 #: `Solving for rho` row whose initial residual is exactly 0; plotting it would put a flat line at
@@ -127,9 +137,18 @@ class FoamRunParser:
     """
 
     def __init__(
-        self, *, end_time: float = 0.0, job_dir: Path | None = None, log_name: str = "log.solve"
+        self,
+        *,
+        end_time: float = 0.0,
+        job_dir: Path | None = None,
+        log_name: str = "log.solve",
+        species: list[str] | tuple[str, ...] = (),
     ) -> None:
         self._end_time = float(end_time)
+        #: The mechanism's species (`multicomponentFluid`, ADR-0052): their rows fold into `Yi`.
+        self._species = frozenset(
+            str(name) for name in list(species)[:MAX_SPECIES] if isinstance(name, str)
+        )
         self._job_dir = Path(job_dir) if job_dir is not None else None
         #: The step's log, which `read_tail` re-reads. The supervisor names it `log.<step>`.
         self._log_name = str(log_name)
@@ -350,6 +369,11 @@ class FoamRunParser:
     def _take_solve(self, field: str, initial: float) -> None:
         """Record one `Solving for <field>` line's initial residual in the block in progress."""
         if field.rpartition(".")[2] in _UNSOLVED_WHEN_ZERO and initial == 0.0:
+            return
+        if field in self._species:
+            # Every species row of the block, folded into its largest initial residual.
+            self._residuals[SPECIES_KEY] = max(initial, self._residuals.get(SPECIES_KEY, 0.0))
+            self._labels[SPECIES_KEY] = RESIDUAL_LABELS[SPECIES_KEY]
             return
         # **The first occurrence in a block wins**: the solver solves p several times, and the
         # *initial* residual of the first solve is the iteration's convergence measure.

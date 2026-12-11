@@ -563,7 +563,7 @@ def test_the_dialect_and_basis() -> None:
     when the snapshot is identical."""
     assert DIALECT == "of14"
     assert WRITER_VERSION == "of14/3"
-    assert ENGINES == ("of14.incompressibleFluid",)
+    assert ENGINES == ("of14.incompressibleFluid", "gpu.simple")
     assert basis(duct()) == "of14/3:of14.incompressibleFluid:laminar"
 
 

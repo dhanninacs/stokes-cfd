@@ -40,6 +40,13 @@ from stokes.compile.snapshot import SolveSnapshot
 from stokes.engines.turbulence import names_for
 
 ENGINE = "coupled.simple"
+#: The same writer for the GPU engine (ADR-0049): `linearSolver AmgX`, the temperature on the GPU,
+#: one rank, and the AmgX build of the solver.
+GPU_ENGINE = "coupled.gpu"
+ENGINES: tuple[str, ...] = (ENGINE, GPU_ENGINE)
+#: The AmgX build's program name: `bin/amgx/coupledSimpleFoam.exe` in FoamWin (the agent maps it),
+#: an executable of this name on a Linux host's PATH.
+GPU_APPLICATION = "coupledSimpleFoamAmgX"
 #: Enters the run basis: a change to the case this writes marks earlier coupled runs stale.
 #: `coupled/2`: MPI runs on the PETSc backend, and a looser `T` inner tolerance.
 WRITER_VERSION = "coupled/2"
@@ -97,6 +104,9 @@ def write(snap: SolveSnapshot) -> dict[str, str]:
     from stokes.compile import of14
 
     base = dataclasses.replace(snap, engine=_BASE_ENGINE, energy=False)
+    if is_gpu(snap):
+        # One process drives the one GPU: nothing is decomposed, whatever the cores.
+        base = dataclasses.replace(base, cores=1)
     files = of14.write(base)
     files["system/fvSolution"] = render_file("fvSolution", fv_solution(snap), location="system")
     files["system/fvSchemes"] = render_file("fvSchemes", fv_schemes(snap), location="system")
@@ -106,11 +116,32 @@ def write(snap: SolveSnapshot) -> dict[str, str]:
     return files
 
 
+def is_gpu(snap: SolveSnapshot) -> bool:
+    """Whether the snapshot is for the GPU engine."""
+    return snap.engine == GPU_ENGINE
+
+
 def steps(snap: SolveSnapshot) -> list[dict[str, Any]]:
-    """Solve (decomposed above one core), then evaluate the monitors on the final fields."""
+    """Solve (decomposed above one core), then evaluate the monitors on the final fields. The GPU
+    engine always runs one rank: one process drives the one GPU."""
     from stokes.compile.parallel import decompose_step, reconstruct_fields_step
 
     validate(snap)
+    if is_gpu(snap):
+        return [
+            {
+                "name": "solve",
+                "argv": [GPU_APPLICATION],
+                "timeout_s": 7200,
+                "parse": "foamRun",
+                "parse_params": {"end_time": snap.iterations},
+            },
+            {
+                "name": "monitors",
+                "argv": ["foamPostProcess", "-latestTime"],
+                "timeout_s": 1800,
+            },
+        ]
     run: list[dict[str, Any]] = []
     if snap.cores > 1:
         run.append(decompose_step())
@@ -143,7 +174,7 @@ def basis(snap: SolveSnapshot) -> str:
 
 def validate(snap: SolveSnapshot) -> None:
     """What coupledSimpleFoam cannot be asked for, refused in the user's words."""
-    if snap.engine != ENGINE:
+    if snap.engine not in ENGINES:
         raise CompileUnsupported(
             f"engine {snap.engine!r} is not written by the coupled writer",
             details={"code": "compile.unsupported", "engine": snap.engine},
@@ -154,7 +185,12 @@ def validate(snap: SolveSnapshot) -> None:
             "of14.incompressibleFluid engine for a transient run",
             details={"code": "compile.unsupported", "engine": ENGINE, "transient": True},
         )
-    if snap.cores == 1 and snap.cells > DIRECT_MAX_CELLS_3D and not is_two_d(snap):
+    if (
+        not is_gpu(snap)
+        and snap.cores == 1
+        and snap.cells > DIRECT_MAX_CELLS_3D
+        and not is_two_d(snap)
+    ):
         raise CompileUnsupported(
             f"this mesh has {snap.cells:,} cells; coupledSimpleFoam's serial direct solver is "
             f"offered up to {DIRECT_MAX_CELLS_3D:,} cells in 3D (memory and time grow much faster "
@@ -215,7 +251,30 @@ def coupled_dict(snap: SolveSnapshot) -> Dict:
     if snap.energy:
         residuals.append(Entry("T", snap.residual_target))
     entries: list[Entry] = [Entry("nOuterIterations", int(snap.iterations))]
-    if snap.cores > 1:
+    if is_gpu(snap):
+        # The parallel backend's outer-loop settings with the GPU backend (ADR-0049): block AMG on
+        # the whole coupled system, its hierarchy rebuilt every 8 outer iterations and refreshed in
+        # between (`amgxReuse resetup`; without it AmgX solves a stale operator).
+        entries += [
+            Entry("linearSolver", Word("AmgX")),
+            Entry("amgxReuse", Word("resetup")),
+            Entry("pseudoTransient", Word("yes")),
+            Entry("pseudoCo", 50),
+            Entry("adaptiveTolerance", Word("yes")),
+            Entry("relTolMax", 1e-2),
+            Entry("relTolMin", 1e-8),
+            Entry("adaptiveGamma", 0.9),
+            Entry("adaptiveAlpha", 1.5),
+            Entry("pcReuseInterval", 8),
+            Entry("maxLinearIter", 500),
+            # FoamWin v14.0.0-win.12 (coupledSimpleFoam d1a8810): each AmgX solve cuts its own
+            # initial residual by this factor, `relTol` a floor against |b|. Measured on a 83 k-cell
+            # laminar duct (2026-12-05): 19.9 s to 17.0 s, the same 20 outer iterations; FoamWin
+            # measured nearly half the time per outer iteration on a 185 k-cell RANS case. Older
+            # builds ignore the key (win.10 ran the same case unchanged).
+            Entry("relTolReduction", 0.1),
+        ]
+    elif snap.cores > 1:
         entries += [
             Entry("linearSolver", Word("PETSc")),
             Entry("pseudoTransient", Word("yes")),
@@ -256,7 +315,7 @@ def fv_solution(snap: SolveSnapshot) -> Dict:
                 "T",
                 Dict(
                     (
-                        Entry("solver", Word("PBiCGStab")),
+                        Entry("solver", Word("AmgX" if is_gpu(snap) else "PBiCGStab")),
                         Entry("preconditioner", Word("DILU")),
                         # A loose relative tolerance, as for p and U: `residualControl` decides
                         # convergence, and solving T to 1e-12 every outer iteration only costs

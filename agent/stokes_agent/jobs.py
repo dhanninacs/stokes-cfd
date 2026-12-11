@@ -79,7 +79,7 @@ from .engine_env import (
     resolve_engine,
     resolve_utility,
 )
-from .flags import ALLOWED_FLAGS, FORBIDDEN_FLAGS, POSITIONAL
+from .flags import ALLOWED_FLAGS, FORBIDDEN_FLAGS, PINNED_ARGV, POSITIONAL
 from .flags_external import ExternalFlagRefused, check_external_argv
 from .jobpaths import (
     EXTERNAL_TOP_RE,
@@ -152,7 +152,15 @@ ALLOWED_UTILITIES = frozenset(
         # takes no argument at all (`flags.py`). It never runs the `controlDict` functions, so
         # `foamPostProcess -latestTime` evaluates the run's monitors on the final fields after it.
         "coupledSimpleFoam",
+        # Its AmgX (GPU) build (ADR-0049): the same solver, one rank, no argument.
+        "coupledSimpleFoamAmgX",
+        # **gpuSimpleFoam** (ADR-0054): reads the incompressible case and takes no argument; one
+        # process. It runs the `controlDict` functions itself, as foamRun does.
+        "gpuSimpleFoam",
         "foamPostProcess",
+        # **Species and combustion** (ADR-0052): the case's CHEMKIN mechanism into OpenFOAM's
+        # `constant/reactions` and `constant/thermo`; its five paths are pinned (`flags.py`).
+        "chemkinToFoam",
     }
 )
 
@@ -192,6 +200,14 @@ COUPLED_MPI_WINDOWS = (
 
 MAX_FILE_BYTES = 512 * 1024 * 1024
 MAX_LOG_BYTES = 64 * 1024 * 1024
+"""The log size at which a step's log is looked at: one that is flooding (`flooding_line`) is
+killed here; a healthy one goes on, and is looked at again every `MAX_LOG_BYTES` more."""
+#: The most log a step may write, flooding or not (disk safety).
+#:
+#: **A healthy log can pass `MAX_LOG_BYTES`** (2026-12-06): an 8-core hydrogen counter-flow flame,
+#: 11 species and two PIMPLE iterations a step, writes 4.5 kB a step and was killed at 0.294 s of
+#: its 0.3 s, 14,766 steps in, with nothing wrong. Only a flood is stopped at the first limit.
+MAX_HEALTHY_LOG_BYTES = 512 * 1024 * 1024
 
 #: The most one job's folder may hold.
 #:
@@ -613,17 +629,139 @@ SPLITTERS = frozenset({"decomposePar", "reconstructPar"})
 GENERIC_FIELDS_LIBS = '("libgenericFvFields.dll")'
 
 
+#: The AmgX solver library as `-libs` names it (FoamWin, ADR-0051).
+AMGX_LIBS = '("libamgxSolvers.dll")'
+#: A case that solves an equation with AmgX: `solver AmgX;` in its `system/fvSolution`.
+_AMGX_SOLVER = re.compile(r"\bsolver\s+AmgX\s*;")
+#: The same for FoamWin's gpuAMG (win.17; ADR-0051 addendum 2026-12-11).
+_GPU_AMG_SOLVER = re.compile(r"\bsolver\s+gpuAMG\s*;")
+
+
+def _fv_solution(utility: str, job_dir: Path) -> str:
+    """A foamRun step's `system/fvSolution`, or "" for any other step or an unreadable file."""
+    if utility != "foamRun":
+        return ""
+    path = job_dir / "system" / "fvSolution"
+    try:
+        return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+    except OSError:
+        return ""
+
+
+def wants_amgx(utility: str, job_dir: Path) -> bool:
+    """Whether a foamRun step's case solves an equation with AmgX (ADR-0051): the case names only
+    the solver, and the agent loads the library itself (`_launch_libs`)."""
+    return bool(_AMGX_SOLVER.search(_fv_solution(utility, job_dir)))
+
+
+def wants_gpu_amg(utility: str, job_dir: Path) -> bool:
+    """Whether a foamRun step's case solves an equation with gpuAMG (FoamWin win.17)."""
+    return bool(_GPU_AMG_SOLVER.search(_fv_solution(utility, job_dir)))
+
+
+def _amgx_refusal(
+    engine: EngineEnv, utility: str, ranks: int, job_dir: Path
+) -> dict[str, str] | None:
+    """Why a step whose case names `solver AmgX;` or `solver gpuAMG;` cannot run (ADR-0051), or
+    None: the install must have FoamWin's library with the CUDA runtime, and a parallel step an
+    install whose libraries gather the ranks to one GPU. That is FoamWin win.17, marked by its
+    libgpuAMGSolvers.dll (AmgX's library learnt `-parallel` in win.16; an install has no version
+    to read, so the newer library stands for both)."""
+    wanted = [
+        name
+        for name, wants in (("libamgxSolvers", wants_amgx), ("libgpuAMGSolvers", wants_gpu_amg))
+        if wants(utility, job_dir)
+    ]
+    for name in wanted:
+        if resolve_utility(engine, name) is None:
+            return {
+                "code": "agent.missing_utility",
+                "message": missing_utility_reason(engine, name),
+            }
+    if wanted and ranks > 1 and resolve_utility(engine, "libgpuAMGSolvers") is None:
+        return {
+            "code": "agent.invalid",
+            "message": "this FoamWin's GPU pressure solver runs in one process; set Cores to 1, "
+            "or install FoamWin v14.0.0-win.17 or later, whose GPU solvers run on several cores",
+        }
+    return None
+
+
+#: The GPU chemistry library as `-libs` names it (coupledSimpleFoam's, in FoamWin's bin/amgx;
+#: ADR-0053).
+GPU_CHEMISTRY_LIBRARY = "libgpuChemistry.dll"
+#: A case whose chemistry is integrated on the GPU: `type gpu;` in `constant/chemistryProperties`.
+_GPU_CHEMISTRY = re.compile(r"^\s*type\s+gpu\s*;", re.MULTILINE)
+
+
+def wants_gpu_chemistry(utility: str, job_dir: Path) -> bool:
+    """Whether a foamRun step's case integrates its chemistry on the GPU (ADR-0053): the case
+    names only the model, and the agent loads the library itself (`_launch_libs`)."""
+    if utility != "foamRun":
+        return False
+    path = job_dir / "constant" / "chemistryProperties"
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+    except OSError:
+        return False
+    return bool(_GPU_CHEMISTRY.search(text))
+
+
+def _gpu_chemistry_refusal(
+    engine: EngineEnv, utility: str, ranks: int, job_dir: Path
+) -> dict[str, str] | None:
+    """Why a step whose case names `type gpu;` chemistry cannot run (ADR-0053), or None: one
+    process (its library goes in through `-libs`, which MPI launches mangle), and the install must
+    have the library."""
+    if not wants_gpu_chemistry(utility, job_dir):
+        return None
+    if ranks > 1:
+        return {
+            "code": "agent.invalid",
+            "message": "the GPU chemistry solver runs in one process; set Cores to 1 or the "
+            "chemistry solver to CPU",
+        }
+    if resolve_utility(engine, "libgpuChemistry") is None:
+        return {
+            "code": "agent.missing_utility",
+            "message": missing_utility_reason(engine, "libgpuChemistry"),
+        }
+    return None
+
+
 def _launch_libs(utility: str, job_dir: Path) -> list[str]:
-    """The `-libs` the agent adds itself at launch: `_split_libs`, for the serial utilities only.
+    """The `-libs` the agent adds itself at launch: `_split_libs`, for the serial utilities only,
+    and FoamWin's AmgX library for a serial foamRun whose case names `solver AmgX;` (ADR-0051).
 
     **Never for an MPI step.** Measured on FoamWin (2026-11-08): `-libs '("libfvConstraints.dll")'`
     on a parallel foamRun lost its quotes through mpiexec's own command-line parsing and the
     solver stopped at "wrong token type - expected string". It was not needed either: the
-    `fluid` solver read the energy case's `limitTemperature` constraint without it. ``job_dir``
-    is kept for a rule that needs the case's files.
+    `fluid` solver read the energy case's `limitTemperature` constraint without it. AmgX is serial
+    in any case: the launch refuses a parallel AmgX step before it gets here. So is the GPU
+    chemistry library (ADR-0053), which a case asks for with `type gpu;`; both go in one list.
     """
-    del job_dir
+    if os.name == "nt":
+        names = [
+            *(("libamgxSolvers.dll",) if wants_amgx(utility, job_dir) else ()),
+            *(("libgpuAMGSolvers.dll",) if wants_gpu_amg(utility, job_dir) else ()),
+            *((GPU_CHEMISTRY_LIBRARY,) if wants_gpu_chemistry(utility, job_dir) else ()),
+        ]
+        if names:
+            return ["-libs", "(" + " ".join(f'"{name}"' for name in names) + ")"]
     return _split_libs(utility)
+
+
+def _mpi_libs(libs: list[str]) -> list[str]:
+    """`-libs` for an MPI launch: the GPU libraries of a parallel foamRun (ADR-0051 addendum
+    2026-12-11), as a list of bare words.
+
+    **Measured on FoamWin (2026-11-08):** `-libs '("libfvConstraints.dll")'` through mpiexec lost
+    its quotes and the solver stopped at "wrong token type - expected string". A library name is a
+    word OpenFOAM's file-name reader accepts, so `(libamgxSolvers.dll)` needs no quotes to lose.
+    """
+    if len(libs) != 2 or libs[0] != "-libs":
+        return libs
+    return ["-libs", libs[1].replace('"', "")]
 
 
 def _split_libs(utility: str) -> list[str]:
@@ -1206,6 +1344,14 @@ class JobStore:
         rather than passed through because it looked harmless.
         """
         argv = step.argv
+        pinned = PINNED_ARGV.get(argv[0])
+        if pinned is not None:
+            if tuple(argv[1:]) != pinned:
+                raise JobBadParams(
+                    f"{argv[0]} takes exactly {' '.join(pinned)}",
+                    details={"utility": argv[0]},
+                )
+            return
         allowed = ALLOWED_FLAGS.get(argv[0], {})
         positional = POSITIONAL.get(argv[0])
         index = 1
@@ -1800,15 +1946,17 @@ class JobStore:
         except JobError as exc:
             return "failed", None, {"code": exc.code, "message": exc.message}
         resolved = resolve_utility(engine, step.argv[0])
-        if resolved is None:
-            return (
-                "failed",
-                None,
-                {
-                    "code": "agent.missing_utility",
-                    "message": missing_utility_reason(engine, step.argv[0]),
-                },
-            )
+        refusal = (
+            {
+                "code": "agent.missing_utility",
+                "message": missing_utility_reason(engine, step.argv[0]),
+            }
+            if resolved is None
+            else _amgx_refusal(engine, step.argv[0], step.ranks, job_dir)
+            or _gpu_chemistry_refusal(engine, step.argv[0], step.ranks, job_dir)
+        )
+        if refusal is not None or resolved is None:
+            return "failed", None, refusal
         libs = _launch_libs(step.argv[0], job_dir)
         argv = [resolved, *step.argv[1:], *libs]
         if step.ranks > 1:
@@ -1819,7 +1967,9 @@ class JobStore:
                     None,
                     {"code": "agent.missing_utility", "message": mpi_unavailable_reason(engine)},
                 )
-            # `libs` is empty for every utility the agent launches over MPI (`_launch_libs`).
+            # Over MPI the library names go **unquoted** (`_mpi_libs`): mpiexec's command-line
+            # parsing drops the quotes, and OpenFOAM reads a bare word as a file name.
+            libs = _mpi_libs(libs)
             argv = [
                 launcher,
                 engine.mpi_count_flag,
@@ -2023,6 +2173,7 @@ class JobStore:
         last_event = 0.0
         pending: list[str] = []
         dropped = 0
+        looked_at = 0  # the log's size when it was last found healthy past the limit
         while True:
             # Shutdown may race launch before its PID reaches the record. The worker
             # owns the process handle and closes that gap without trusting saved PIDs.
@@ -2053,7 +2204,7 @@ class JobStore:
                     dropped += self._take(job, step.name, pending, tail, parser)
                 # The cap holds for a step that already ended, too: one that wrote past it and
                 # exited between two checks was reported `done` with the whole log left on disk.
-                if not (log_path.exists() and log_path.stat().st_size > MAX_LOG_BYTES):
+                if not (log_path.exists() and log_path.stat().st_size > looked_at + MAX_LOG_BYTES):
                     break
             elif time.monotonic() - started > step.timeout_s:
                 self._kill_group(process)
@@ -2066,18 +2217,26 @@ class JobStore:
                         "message": f"{step.name} ran longer than {step.timeout_s}s",
                     },
                 )
-            if log_path.exists() and log_path.stat().st_size > MAX_LOG_BYTES:
+            size = log_path.stat().st_size if log_path.exists() else 0
+            flood: str | None = None
+            if size > looked_at + MAX_LOG_BYTES:
+                flood = flooding_line(log_path)
+                looked_at = size if flood is None and size <= MAX_HEALTHY_LOG_BYTES else looked_at
+            if size > looked_at + MAX_LOG_BYTES:
                 if rc is None:  # a reaped process's PID may already belong to another
                     self._kill_group(process)
-                self._truncate_log(log_path)
-                offset = min(offset, MAX_LOG_BYTES)
+                limit = MAX_LOG_BYTES if flood else MAX_HEALTHY_LOG_BYTES
+                self._truncate_log(log_path, limit)
+                offset = min(offset, limit)
                 self._flush(job, step.name, pending, dropped, log_path, offset, parser)
                 return (
                     "failed",
                     None,
                     {
                         "code": "agent.log_limit",
-                        "message": f"{step.name} wrote more than {MAX_LOG_BYTES} bytes of log",
+                        "message": f"{step.name} wrote more than {limit} bytes of log"
+                        + (f"; the line it repeated most: {flood}" if flood else ""),
+                        **({"repeated": flood} if flood else {}),
                     },
                 )
             time.sleep(LOG_SIZE_CHECK_S / 10 if rc is None else 0)
@@ -2086,7 +2245,7 @@ class JobStore:
         # CANCELLED, not failed. Measured: a group killed during `foamRun` reports 143.
         if self._cancelling(job_dir):
             return "cancelled", rc, None
-        if rc == 0:
+        if rc == 0 or (rc == 1 and _gmsh_without_netgen(step, job_dir, parser)):
             return "done", rc, None
         return (
             "failed",
@@ -2123,14 +2282,14 @@ class JobStore:
         del pending[:excess]
         return excess
 
-    def _truncate_log(self, log_path: Path) -> None:
-        """Cut a log that went over `MAX_LOG_BYTES` back to the limit and end it with a marker.
+    def _truncate_log(self, log_path: Path, keep: int) -> None:
+        """Cut a log that went over its limit back to ``keep`` bytes and end it with a marker.
 
         The step was killed for writing too much; what it wrote in the meantime must not stay on
         disk, and a reader of the file must be able to tell it was cut (`LOG_TRUNCATED_MARKER`).
         """
         with contextlib.suppress(OSError), log_path.open("r+b") as handle:
-            handle.truncate(MAX_LOG_BYTES)
+            handle.truncate(keep)
             handle.seek(0, os.SEEK_END)
             handle.write(f"\n{LOG_TRUNCATED_MARKER}\n".encode())
 
@@ -2652,8 +2811,17 @@ class JobStore:
         found.sort(key=lambda item: str(item.get("created", "")), reverse=True)
         return found
 
-    def read(self, job: str, path: str, max_bytes: int = 1_048_576) -> dict[str, Any]:
-        """A text file inside a job folder, from its start, up to ``max_bytes``.
+    def read(
+        self, job: str, path: str, max_bytes: int = 1_048_576, offset: int = 0
+    ) -> dict[str, Any]:
+        """A text file inside a job folder: up to ``max_bytes`` from byte ``offset`` (from its
+        end when negative, as ``seek`` takes it). The reply's ``offset`` is where the text starts,
+        so a reader can take a long file in pieces, or only its last rows.
+
+        **Reading only the start was a bug for a long run** (2026-12-06): an 8-core flame's
+        residual history was 3.6 MB, of which the first 1 MB was read, so the run's time and last
+        residuals were those of 30 % of the way through; its monitor files were cut mid-number at
+        256 kB, and the last "row" read 2.9 for a 293 K inlet.
 
         **Used for ``postProcessing/`` files**, which is why the path rules are the relaxed ones: an
         OpenFOAM function object names its output directory after its own invocation, and that name
@@ -2665,6 +2833,8 @@ class JobStore:
         self._check_id(job)
         if not isinstance(max_bytes, int) or not 1 <= max_bytes <= MAX_READ_BYTES:
             raise JobBadParams(f"max_bytes must be 1..{MAX_READ_BYTES}; got {max_bytes!r}")
+        if not isinstance(offset, int) or isinstance(offset, bool):
+            raise JobBadParams(f"offset must be an integer; got {offset!r}")
         job_dir = self.job_dir(job)
         self._load(job)
         try:
@@ -2674,12 +2844,15 @@ class JobStore:
         if not target.is_file():
             raise JobBadParams(f"job {job} has no file {path}", details={"path": path})
         size = target.stat().st_size
+        start = max(0, size + offset) if offset < 0 else min(offset, size)
         with target.open("rb") as handle:
+            handle.seek(start)
             raw = handle.read(max_bytes)
         return {
             "text": raw.decode("utf-8", errors="replace"),
             "size": size,
-            "truncated": size > max_bytes,
+            "offset": start,
+            "truncated": start > 0 or start + len(raw) < size,
         }
 
     def outputs(self, job: str) -> dict[str, Any]:
@@ -2909,6 +3082,26 @@ class JobStore:
             self._save(job_dir, state)
 
 
+#: The mesh Gmsh saves (`stokes.mesh.drivers.gmsh.MSH_FILE`; `flags.POSITIONALS["gmshToFoam"]`).
+_GMSH_MESH = "constant/domain.msh"
+
+
+def _gmsh_without_netgen(step: Step, job_dir: Path, parser: _StepParser | None) -> bool:
+    """Whether a Gmsh step that exited 1 did so only because its Gmsh has no Netgen.
+
+    **A distribution's Gmsh may be built without Netgen** (Ubuntu's 4.12.1; FoamWin's has it), and
+    such a Gmsh exits 1 on `Mesh.OptimizeNetgen` after making and saving the whole mesh. The script
+    is the same on every host, so the host is what decides: the step counts as done only when that
+    is Gmsh's one error and the mesh file is there. The error stays in the step's report, where the
+    mesh service turns it into a warning.
+    """
+    if not step.argv or Path(step.argv[0]).stem.lower() != "gmsh" or parser is None:
+        return False
+    from .parsers.gmsh import only_missing_netgen
+
+    return only_missing_netgen(parser.report()) and (job_dir / _GMSH_MESH).is_file()
+
+
 class _StepParser:
     """One step's parser, plus the rate limit and the coalescing the supervisor applies to it.
 
@@ -3110,3 +3303,43 @@ def _group_alive(pgid: int) -> bool:
     except PermissionError:
         return True
     return True
+
+
+#: Bytes from the end of a log that went over the limit, read for the line that filled it.
+FLOOD_TAIL_BYTES = 256 * 1024
+#: Times a line (its numbers aside) must repeat in that tail to be named as the flood.
+FLOOD_MIN_REPEATS = 20
+#: The share of that tail's lines one line must be to be a flood. A healthy reacting PIMPLE
+#: log's commonest line (the pressure solve) is 17 % of its tail; a thermo-range flood is nearly
+#: all of it.
+FLOOD_SHARE = 0.4
+
+
+def flooding_line(log_path: Path) -> str | None:
+    """The line a step is flooding its log with (numbers aside), or None for a healthy log.
+
+    A log goes over the limit because one message repeats: OpenFOAM's `janafThermo ... out of
+    temperature range` once per cell per step (a reacting swirl burner, 2026-12-06, 160 000 times
+    in 800 steps). Naming it turns "wrote more than N bytes" into the reason the run failed.
+    """
+    try:
+        with log_path.open("rb") as handle:
+            handle.seek(max(0, log_path.stat().st_size - FLOOD_TAIL_BYTES))
+            text = handle.read().decode("utf-8", "replace")
+    except OSError:
+        return None
+    counts: dict[str, int] = {}
+    example: dict[str, str] = {}
+    for raw in text.splitlines()[1:]:  # the first may be cut mid-line
+        line = raw.strip()
+        if len(line) < 12 or line.startswith(("-->", "From function", "in file")):
+            continue
+        key = re.sub(r"[-+]?\d[\d.eE+-]*", "#", line)
+        counts[key] = counts.get(key, 0) + 1
+        example.setdefault(key, line)
+    if not counts:
+        return None
+    key = max(counts, key=lambda k: counts[k])
+    share = counts[key] / sum(counts.values())
+    flooding = counts[key] >= FLOOD_MIN_REPEATS and share >= FLOOD_SHARE
+    return example[key][:300] if flooding else None

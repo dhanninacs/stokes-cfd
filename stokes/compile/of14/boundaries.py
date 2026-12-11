@@ -70,6 +70,22 @@ def _inlet_velocity(condition: PatchCondition, rho: float) -> Dict:
     if condition.velocity is None:
         # `validate_patch` refuses this too; kept here so the function is total on its own.
         raise CompileInvalid(f"the inlet {condition.name!r} has no velocity")
+    if condition.normal_speed is not None:
+        # Faces on several planes: each face's own inward normal (`surfaceNormalFixedValue`, read
+        # from its header in OpenFOAM 14: `refValue` is positive outward). It has no function of
+        # time, so a varying speed on such an inlet is refused rather than written as one vector.
+        if condition.velocity_profile is not None:
+            raise CompileUnsupported(
+                f"the inlet {condition.name!r} faces several ways and its speed varies in time; "
+                "give it a constant speed, or split it into one boundary per plane",
+                details={"code": "compile.unsupported", "patch": condition.name},
+            )
+        return Dict(
+            (
+                Entry("type", Word("surfaceNormalFixedValue")),
+                Entry("refValue", Raw(f"uniform {-condition.normal_speed}")),
+            )
+        )
     if condition.velocity_profile is not None:
         # The direction stays; the speed follows the profile (`velocity` is direction x mean).
         return uniform_fixed_value(

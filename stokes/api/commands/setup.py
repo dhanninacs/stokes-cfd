@@ -195,6 +195,7 @@ def setup_defaults(
         holder = _holding_region(geo.project, parts)
     picks = _picks(geo, parts, inlet, outlet)
     job = _Defaults(ctx, template, geo, ids, parts, holder)
+    job.warnings.extend(_inward_openings(geo, picks))
     chosen = job.choose_material(material)
     region = job.choose_region(chosen)
     job.move_bodies(region)
@@ -335,6 +336,76 @@ def _picks(
             )
         found[name] = stamped
     return found
+
+
+def _inward_openings(geo: _Geometry, picks: dict[str, tuple[Member, ...]]) -> list[str]:
+    """A warning for each picked inlet or outlet that faces back into its own body.
+
+    **Why** (2026-12-09): a body cut by a boolean (a wind tunnel less its buildings) numbers its
+    faces in no order a user can guess from the outer box. Face 4 of such a body was a building's
+    front, not the tunnel's exit; the outlet drew the flow into the building and the preview blew
+    up with no word on why. An opening's flow leaves along its outward normal; a ray from the
+    middle of the picked faces along that normal that meets the body again means the faces look
+    into the body (a hole's wall, a recess) rather than out of it. A warning, not a refusal: an
+    opening at the bottom of a recess is legitimate."""
+    import numpy as np
+
+    from stokes.api.commands.selection import _member_triangles
+    from stokes.geometry.topology import part_face_count
+
+    found: list[str] = []
+    for name, members in picks.items():
+        for member in members:
+            if member.whole:
+                continue
+            mesh = geo.store.mesh(member.part)
+            if mesh is None:
+                continue
+            count = part_face_count(mesh)
+            ids = np.asarray(member.ids(None), dtype=np.int64)
+            ids = ids[(ids >= 0) & (ids < count)]
+            picked = _member_triangles(mesh, ids, False)
+            rest = _member_triangles(mesh, np.setdiff1d(np.arange(count), ids), False)
+            if picked.shape[0] == 0 or rest.shape[0] == 0:
+                continue
+            if _looks_inward(picked, rest):
+                shown = ", ".join(str(int(i)) for i in ids[:6]) + (", ..." if ids.size > 6 else "")
+                found.append(
+                    f"the {name} (face {shown} of {geo.path(member.part)}) faces back into the "
+                    "body: a line out of it along its normal meets the body again, so it is a "
+                    "hole's or a recess's wall rather than an opening on the outside. On a body "
+                    "cut by a boolean the face numbers do not follow the outer shape; check this "
+                    "is the face meant"
+                )
+    return found
+
+
+def _looks_inward(picked: Any, rest: Any) -> bool:  # Any: (n, 3, 3) float arrays
+    """Whether the ray from the area-weighted centre of ``picked`` along its area-weighted
+    normal meets any triangle of ``rest`` (Moller-Trumbore, all triangles at once)."""
+    import numpy as np
+
+    cross = np.cross(picked[:, 1] - picked[:, 0], picked[:, 2] - picked[:, 0])
+    area = np.linalg.norm(cross, axis=1)
+    normal = cross.sum(axis=0)
+    length = float(np.linalg.norm(normal))
+    if length <= 0.0 or area.sum() <= 0.0:
+        return False
+    direction = normal / length
+    centre = (picked.mean(axis=1) * area[:, None]).sum(axis=0) / area.sum()
+    size = float(np.ptp(np.concatenate([picked, rest]).reshape(-1, 3), axis=0).max())
+    v0, e1, e2 = rest[:, 0], rest[:, 1] - rest[:, 0], rest[:, 2] - rest[:, 0]
+    p = np.cross(direction, e2)
+    det = np.einsum("ij,ij->i", e1, p)
+    ok = np.abs(det) > 1e-15 * max(size, 1e-12) ** 2
+    inv = np.where(ok, 1.0 / np.where(ok, det, 1.0), 0.0)
+    s = centre - v0
+    u = np.einsum("ij,ij->i", s, p) * inv
+    q = np.cross(s, e1)
+    v = (q @ direction) * inv
+    t = np.einsum("ij,ij->i", e2, q) * inv
+    hit = ok & (u >= 0.0) & (v >= 0.0) & (u + v <= 1.0) & (t > 1e-6 * size)
+    return bool(hit.any())
 
 
 # ---------------------------------------------------------------- the tags of the tree

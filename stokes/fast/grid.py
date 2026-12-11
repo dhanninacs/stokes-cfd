@@ -16,6 +16,10 @@ from stokes.fast.errors import FastInvalid
 
 #: Cells across the fluid box's smallest side, per fidelity.
 CELLS_ACROSS = {1: 24, 2: 32, 3: 48, 4: 64, 5: 96}
+#: Cells across the smaller side of a 2D case's plane, per fidelity: eight times the 3D figure, so
+#: fidelity 5 is a plane of about a million cells on a 2:1 box, which steps as fast as a 3D grid
+#: of 100 cubed.
+CELLS_ACROSS_2D = {1: 192, 2: 256, 3: 384, 4: 512, 5: 768}
 FIDELITY_DEFAULT = 2
 PADDING = 2
 #: The most cells any grid holds. What caps a grid in practice is the adapter's largest buffer
@@ -51,6 +55,12 @@ class Grid:
     fidelity: int
     coarsened: bool = False
     """True when the cell cap made the cells larger than the fidelity asked for."""
+    flat: int = -1
+    """The axis across a 2D case's plane (ADR-0031 ``planar``), which has one cell and wraps onto
+    itself; -1 in 3D."""
+    depth: float = 0.0
+    """A 2D case's thickness across its plane, m: how deep the one cell's faces are when a flow
+    is turned into m3/s. 0 in 3D."""
 
     @property
     def cells(self) -> int:
@@ -74,6 +84,7 @@ class Grid:
             "dx": self.dx,
             "fidelity": self.fidelity,
             "coarsened": self.coarsened,
+            "flat": self.flat,
         }
 
 
@@ -82,8 +93,16 @@ def grid_for(
     high: tuple[float, float, float],
     fidelity: int = FIDELITY_DEFAULT,
     max_cells: int = MAX_CELLS,
+    flat: int = -1,
 ) -> Grid:
-    """The grid over the box ``low``..``high`` (m) at ``fidelity``."""
+    """The grid over the box ``low``..``high`` (m) at ``fidelity``.
+
+    **A 2D case** (``flat`` the axis across its plane, ADR-0031 ``planar``) has one cell across
+    the plane, centred on the slab's mid-plane, and no padding there: the lattice wraps onto
+    itself along ``flat`` (``stokes.fast.wgsl.strides``), which is a periodic depth of one cell
+    and makes the flow exactly 2D. The fidelity then counts the cells across the plane's smaller
+    side from ``CELLS_ACROSS_2D``: a plane of cells costs what a 3D grid's one layer does.
+    """
     if fidelity not in CELLS_ACROSS:
         raise FastInvalid(
             f"the fidelity is 1 to 5; got {fidelity}",
@@ -93,16 +112,24 @@ def grid_for(
     if not all(math.isfinite(s) and s > 0.0 for s in sides):
         raise FastInvalid("the fluid has no finite, non-empty box", details={"box": [low, high]})
     limit = min(max_cells, MAX_CELLS)
-    dx = min(sides) / CELLS_ACROSS[fidelity]
+    if flat >= 0:
+        in_plane = [sides[a] for a in range(3) if a != flat]
+        dx = min(in_plane) / CELLS_ACROSS_2D[fidelity]
+    else:
+        dx = min(sides) / CELLS_ACROSS[fidelity]
     coarsened = False
-    while _count(sides, dx) > limit:
+    while _count(sides, dx, flat) > limit:
         dx *= 1.05
         coarsened = True
-    counts = [math.ceil(s / dx) + 2 * PADDING for s in sides]
-    # Centre the box in the grid, so the padding is the same on both sides of every axis.
+    counts = [1 if a == flat else math.ceil(sides[a] / dx) + 2 * PADDING for a in range(3)]
+    # Centre the box in the grid, so the padding is the same on both sides of every axis (and the
+    # one cell of a 2D case's depth sits on the slab's mid-plane).
     origin = tuple(low[a] - 0.5 * (counts[a] * dx - sides[a]) for a in range(3))
-    return Grid(counts[0], counts[1], counts[2], origin, dx, fidelity, coarsened)  # type: ignore[arg-type]  # three floats
+    depth = sides[flat] if flat >= 0 else 0.0
+    return Grid(counts[0], counts[1], counts[2], origin, dx, fidelity, coarsened, flat, depth)  # type: ignore[arg-type]  # three floats
 
 
-def _count(sides: list[float], dx: float) -> int:
-    return math.prod(math.ceil(s / dx) + 2 * PADDING for s in sides)
+def _count(sides: list[float], dx: float, flat: int = -1) -> int:
+    return math.prod(
+        1 if a == flat else math.ceil(s / dx) + 2 * PADDING for a, s in enumerate(sides)
+    )

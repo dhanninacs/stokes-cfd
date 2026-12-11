@@ -347,7 +347,7 @@ def default_document() -> dict[str, JSON]:
             # **Empty means Auto**, which is the shipped behaviour: pick the best host that answers
             # and its newest supported install. A user who never opens Compute still meshes, and the
             # section shows them what was chosen.
-            "compute": {"host": "", "install": "", "auto": True},
+            "compute": {"host": "", "install": "", "auto": True, "confirm_gpu_python": ""},
             # **The guided-meshing stepper's visibility** (ASK Q2, brief M-502): shown by default,
             # collapsible to one line in the Details pane's fixed header. The schema
             # (`schema.py` `PREFERENCES`) validates the value; the default lives here so the shipped

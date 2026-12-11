@@ -14,6 +14,8 @@ the hand-over of :func:`child_main` at spawn. Requests (``type``)::
     index      {provider, refprop_path}         every fluid of a provider as library records
     info       {provider, fluid, composition, basis, phase, T_ref, p_ref, refprop_path}
     evaluate   {provider, fluid, composition, basis, phase, T: [...], p, refprop_path}
+    mechanism  {source, text}                   a reaction mechanism for chemkinToFoam (ADR-0052)
+    flamelet   {source, text, fuel, oxidiser, ...}  Fast mode's equilibrium table (ADR-0047 add. 11)
 
 Replies are ``{"type": "ok", ...}`` or ``{"type": "error", "code", "message", "details"}``;
 non-finite numbers travel as null. The process exits when its pipe closes.
@@ -32,7 +34,15 @@ from typing import Any
 
 MAX_REQUEST_BYTES = 4 * 1024 * 1024
 MAX_REPLY_BYTES = 64 * 1024 * 1024
-REQUESTS: tuple[str, ...] = ("warm", "providers", "index", "info", "evaluate")
+REQUESTS: tuple[str, ...] = (
+    "warm",
+    "providers",
+    "index",
+    "info",
+    "evaluate",
+    "mechanism",
+    "flamelet",
+)
 _refprop: dict[str, Any] = {}  # Any: JSON; the worker's one REFPROP detection, kept for life
 
 
@@ -187,6 +197,21 @@ def _warm(message: dict[str, Any]) -> dict[str, Any]:  # Any: JSON
     return {"loaded": loaded}
 
 
+def _mechanism(message: dict[str, Any]) -> dict[str, Any]:  # Any: JSON
+    """A mechanism converted for ``chemkinToFoam`` (``mechanism_convert``)."""
+    from stokes.physics.materials.mechanism_convert import convert
+
+    text = message.get("text")
+    return convert(str(message.get("source", "")), text if isinstance(text, str) else None)
+
+
+def _flamelet(message: dict[str, Any]) -> dict[str, Any]:  # Any: JSON
+    """Fast mode's equilibrium flamelet table (``flamelet_compute``)."""
+    from stokes.physics.materials.flamelet_compute import flamelet
+
+    return flamelet(message)
+
+
 def handle(message: Any) -> dict[str, Any]:  # Any: the parsed request, checked here
     """One reply for one request; typed errors keep their code."""
     from stokes.errors import StokesError
@@ -199,6 +224,8 @@ def handle(message: Any) -> dict[str, Any]:  # Any: the parsed request, checked 
         "index": _index,
         "info": _info,
         "evaluate": _evaluate,
+        "mechanism": _mechanism,
+        "flamelet": _flamelet,
     }
     try:
         reply = handlers[str(message["type"])](message)

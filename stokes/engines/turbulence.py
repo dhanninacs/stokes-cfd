@@ -7,15 +7,22 @@ the installed Foundation 14 run-time selection tables.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 _INCOMP = "of14.incompressibleFluid"
 _FLUID = "of14.fluid"
+#: ADR-0052: the species engine builds the same compressible momentum family as of14.fluid, so it
+#: offers what of14.fluid offers (added to every model below that names of14.fluid).
+_SPECIES = "of14.multicomponentFluid"
 _BOTH = (_INCOMP, _FLUID)
 #: coupledSimpleFoam (ADR-0044): the models its README says were exercised - laminar, k-epsilon and
 #: k-omega SST. It builds the same incompressible momentum-transport family, so others would
 #: construct, but they are untested with the coupled block and are not offered.
 _COUPLED = "coupled.simple"
+#: The same solver on one NVIDIA GPU (AmgX, ADR-0049): the same momentum models.
+_COUPLED_GPU = "coupled.gpu"
+#: gpuSimpleFoam (ADR-0054): the three models it implements on the GPU.
+_GPU_SIMPLE = "gpu.simple"
 
 
 @dataclass(frozen=True)
@@ -52,10 +59,12 @@ def _les(name: str, fields: tuple[str, ...] = ()) -> TurbulenceSpec:
 MODELS: tuple[TurbulenceSpec, ...] = (
     # Laminar is also the one model of the adjoint engine (ADR-0038): its legacy solver diverges
     # with a frozen turbulence model (measured on FoamWin, 2026-11-12).
-    TurbulenceSpec("laminar", "laminar", (*_BOTH, "of14.adjoint", _COUPLED), (), ()),
-    _ras("kEpsilon", ("k", "epsilon"), engines=(*_BOTH, _COUPLED)),
+    TurbulenceSpec(
+        "laminar", "laminar", (*_BOTH, "of14.adjoint", _COUPLED, _COUPLED_GPU, _GPU_SIMPLE), (), ()
+    ),
+    _ras("kEpsilon", ("k", "epsilon"), engines=(*_BOTH, _COUPLED, _COUPLED_GPU, _GPU_SIMPLE)),
     _ras("RNGkEpsilon", ("k", "epsilon")),
-    _ras("realizableKE", ("k", "epsilon")),
+    _ras("realizableKE", ("k", "epsilon"), engines=(*_BOTH, _GPU_SIMPLE)),
     _ras("LaunderSharmaKE", ("k", "epsilon")),
     _ras("LamBremhorstKE", ("k", "epsilon"), engines=(_INCOMP,)),
     _ras("LienCubicKE", ("k", "epsilon"), engines=(_INCOMP,)),
@@ -73,7 +82,7 @@ MODELS: tuple[TurbulenceSpec, ...] = (
     ),
     _ras("kOmega", ("k", "omega")),
     _ras("kOmega2006", ("k", "omega")),
-    _ras("kOmegaSST", ("k", "omega"), engines=(*_BOTH, _COUPLED)),
+    _ras("kOmegaSST", ("k", "omega"), engines=(*_BOTH, _COUPLED, _COUPLED_GPU)),
     _ras("kOmegaSSTLM", ("k", "omega", "gammaInt", "ReThetat")),
     _ras("kOmegaSSTSAS", ("k", "omega"), transient=True),
     _ras("SpalartAllmaras", ("nuTilda",)),
@@ -99,6 +108,10 @@ MODELS: tuple[TurbulenceSpec, ...] = (
     _les("SpalartAllmarasDDES", ("nuTilda",)),
     _les("SpalartAllmarasIDDES", ("nuTilda",)),
     _les("kOmegaSSTDES", ("k", "omega")),
+)
+MODELS = tuple(
+    replace(spec, engines=(*spec.engines, _SPECIES)) if _FLUID in spec.engines else spec
+    for spec in MODELS
 )
 MODEL_NAMES: tuple[str, ...] = tuple(spec.name for spec in MODELS)
 

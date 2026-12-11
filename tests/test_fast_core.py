@@ -203,6 +203,10 @@ def test_the_packed_table_holds_each_ports_plane_footprint_and_condition() -> No
     assert table[1, 19] == pytest.approx(0.01)  # the density's deviation from 1
     assert table[1, 7] == inlet.mask.size  # the second mask starts after the first
     assert masks.size == inlet.mask.size + outlet.mask.size
+    assert table[0, 26] == 0.0  # no stream density outside a reacting case (read as 1)
+    hot = port_from_triangles(_square(0.0, 0.01), "in", INLET, (-1, 0, 0), velocity=(0.2, 0, 0))
+    table, _ = pack_ports([dataclasses.replace(hot, density=0.55)], to_lattice=4.0, density_of={})
+    assert table[0, 26] == pytest.approx(0.55)
 
 
 def test_a_case_with_no_port_still_packs_a_bindable_table() -> None:
@@ -345,6 +349,16 @@ def test_a_frame_reports_its_flow_balance() -> None:
     assert frame.imbalance == pytest.approx(-0.02)
     assert frame.to_json()["imbalance"] == pytest.approx(-0.02)
     assert Frame().imbalance == 0.0
+
+
+def test_a_reacting_frames_balance_is_its_mass() -> None:
+    """A flame's hot gas leaves in more volume than its cold streams brought: the balance a
+    reacting frame reports is its density-weighted flows', not its volume flows'."""
+    from stokes.fast.runner import Frame
+
+    frame = Frame(flow_in=2.0e-6, flow_out=2.9e-6, mass_in=1.5e-6, mass_out=1.5e-6)
+    assert frame.imbalance == 0.0
+    assert Frame(flow_in=2.0e-6, flow_out=2.9e-6).imbalance == pytest.approx(0.45)
 
 
 # ------------------------------------------------------------------------------ the shown plane

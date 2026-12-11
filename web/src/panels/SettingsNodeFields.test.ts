@@ -146,7 +146,7 @@ describe("SettingsNodeFields server render", () => {
     });
     expect(solverHtml).toContain('class="settings-fields__section"');
     // The section's sentence is the summary's tooltip, not a paragraph under it.
-    expect(solverHtml).toContain('<summary class="settings-fields__summary" title="1 runs serially; larger counts use MPI."');
+    expect(solverHtml).toContain('<summary class="settings-fields__summary" title="1 runs serially; larger counts use MPI. gpuSimpleFoam and the GPU chemistry solver run on 1; the GPU pressure solvers on any count with FoamWin win.17."');
     expect(solverHtml).toContain('<span class="settings-fields__title">Execution</span>');
     expect(solverHtml).not.toContain("settings-fields__description");
     expect(solverHtml).toContain('aria-label="Solver engine"');

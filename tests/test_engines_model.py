@@ -24,9 +24,12 @@ def test_the_catalogue_lists_the_built_engine_and_the_unbuilt_one() -> None:
     assert built == [
         "of14.incompressibleFluid",
         "of14.fluid",
+        "of14.multicomponentFluid",
         "of14.adjoint",
-        "coupled.simple",
-    ]  # ADR-0044
+        "coupled.simple",  # ADR-0044
+        "coupled.gpu",  # ADR-0049
+        "gpu.simple",  # ADR-0054
+    ]
     assert all(spec.why for spec in ENGINES if not spec.built), "an unbuilt engine must say why"
 
 
@@ -70,11 +73,22 @@ def test_the_settings_type_registers_under_solver() -> None:
         "relax_velocity",
         "relax_turbulence",
         "relax_energy",
+        "pressure_solver",
         "cores",
         "adjoint_objective",
         "adjoint_outlets",
         "slice_origin",
         "slice_normal",
+        # ADR-0052: the species engine's settings
+        "mechanism",
+        "mechanism_file",
+        "reactions",
+        "combustion_model",
+        "chemistry_solver",
+        "inert_specie",
+        "composition_basis",
+        "initial_composition",
+        "initial_temperature",
     }
 
 

@@ -276,6 +276,24 @@ def test_the_turbulence_row_goes_once_a_turbulence_model_is_chosen(tmp_path: Pat
     assert texts and all("turbulence models" in text for text in texts)
 
 
+def test_a_composition_asks_for_species_only_when_one_is_set(tmp_path: Path) -> None:
+    # ADR-0052: every inlet carries `composition`, empty by default; an empty one must not tell
+    # the user the inlet "needs species transport", and the species engine answers a set one.
+    session = new_session(tmp_path)
+    body = cube_part(session)
+    fluid(session, body)
+    complete(session, body)
+    session.execute("solve.configure", values={"turbulence": "kOmegaSST"})
+    session.execute("solve.configure", engine="of14.fluid", values={"energy": True})
+    assert "setup.needs_physics" not in codes(check(session))
+    inlet = session.require_project().get(f"{BOUNDARIES}/inlet")
+    session.execute("parameter.set", node=inlet.id, name="composition", value="H2: 1")
+    texts = [one["message"] for one in findings(check(session), "setup.needs_physics")]
+    assert len(texts) == 1 and "species transport" in texts[0]
+    session.execute("solve.configure", engine="of14.multicomponentFluid", values={})
+    assert "setup.needs_physics" not in codes(check(session))
+
+
 def test_a_complete_set_up_is_ready(tmp_path: Path) -> None:
     session = new_session(tmp_path)
     body = cube_part(session)

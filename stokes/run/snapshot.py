@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
@@ -48,6 +49,7 @@ from stokes.compile.snapshot import (
     FLOW_FIELDS,
     KINDS,
     NON_ORTHO_LIMIT,
+    ORTHO_LIMIT,
     PROFILE_FIELDS,
     THERMAL_FIELDS,
     TRANSIENT_CONTROL_DEFAULTS,
@@ -56,12 +58,14 @@ from stokes.compile.snapshot import (
     TWO_D_PATCH_TYPES,
     PatchCondition,
     SolveSnapshot,
+    SpeciesCase,
 )
 from stokes.cores import core_count
-from stokes.engines.catalogue import kinds_for
+from stokes.engines.catalogue import SPECIES_ENGINE, kinds_for
 from stokes.engines.model import RELAXATION_PARAMS
 from stokes.run.errors import SolveInvalid, SolvePartExcluded
 from stokes.run.profiles import apply_profiles, refuse_steady_only
+from stokes.run.species import patch_composition, species_case
 from stokes.run.thermal import gravity_of, thermal_values
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -130,6 +134,9 @@ def build_region_snapshot(
         params["energy"] = energy
     if engine:
         params["engine"] = engine
+    species_on = params.get("engine") == SPECIES_ENGINE
+    if species_on:
+        params["energy"] = True  # the species engine always solves energy (ADR-0052 decision 1)
     energy = bool(params.get("energy"))
     _require_flow_boundaries_meshed(project, mesh_status)
     _require_sound_cells(mesh_status)
@@ -141,6 +148,13 @@ def build_region_snapshot(
             "patch_types": {name: types[name] for name in types if name in held},
         }
     refuse_steady_only(project, str(params.get("engine") or ""))
+    energy_fields = _energy_fields(session, project, part_id, params) if energy else {}
+    species = (
+        species_case(session, params, float(energy_fields.get("T_ref", 300.0)))
+        if species_on
+        else None
+    )
+    basis = str(params.get("composition_basis") or "mass")
     patches = _patches(
         session,
         project,
@@ -149,13 +163,22 @@ def build_region_snapshot(
         turbulence=str(params.get("turbulence") or "laminar") != "laminar",
         kinds=kinds_for(str(params.get("engine") or "")),
         transient=bool(params.get("transient", False)),
+        composition=None
+        if species is None
+        else lambda values, kind, patch: patch_composition(species, values, kind, patch, basis),
     )
     return SolveSnapshot(
-        **(_energy_fields(session, project, part_id, params) if energy else {}),
-        density_model=str(params.get("density_model") or "constant"),
-        molar_mass=_number(params.get("molar_mass"))
+        **energy_fields,
+        # The mixture is an ideal gas whose molar mass is the starting mixture's (ADR-0052).
+        density_model="ideal_gas"
+        if species is not None
+        else str(params.get("density_model") or "constant"),
+        molar_mass=_species_molar_mass(species)
+        if species is not None
+        else _number(params.get("molar_mass"))
         if params.get("molar_mass") is not None
         else 0.02897,
+        species=species,
         transient=bool(params.get("transient", False)),
         delta_t=_number(params.get("delta_t")) if params.get("delta_t") is not None else 0.001,
         end_time=_number(params.get("end_time")) if params.get("end_time") is not None else 1.0,
@@ -171,6 +194,7 @@ def build_region_snapshot(
         settings_id=str(settings.id),
         cores=core_count(params.get("cores", 1)),
         non_orthogonal=_mesh_non_ortho(mesh_status) > NON_ORTHO_LIMIT,
+        orthogonal=_mesh_orthogonal(mesh_status),
         cells=_mesh_cells(mesh_status),
         engine="of14.incompressibleFluid"
         if params.get("engine") == "of14.kOmegaSST"
@@ -183,6 +207,12 @@ def build_region_snapshot(
         relax_velocity=_factor(params, "relax_velocity"),
         relax_turbulence=_factor(params, "relax_turbulence"),
         relax_energy=_factor(params, "relax_energy"),
+        # ADR-0051: the GPU choices; "cpu" (the default) is None, so a CPU run keeps its basis.
+        pressure_solver=(
+            str(params["pressure_solver"])
+            if params.get("pressure_solver") in ("gpu", "gpu_amg")
+            else None
+        ),
         nu=nu,
         rho=_rho(session, project, part_id, nu),
         patches=patches,
@@ -193,6 +223,14 @@ def build_region_snapshot(
         ),
         **_adjoint_fields(params),
     )
+
+
+def _species_molar_mass(species: SpeciesCase) -> float:
+    """The starting mixture's molar mass, kg/mol."""
+    from stokes.physics.species.composition import mean_molar_mass
+
+    masses = dict(zip(species.species, species.molar_masses, strict=True))
+    return mean_molar_mass(species.initial, masses)
 
 
 def _adjoint_fields(params: dict[str, Any]) -> dict[str, Any]:
@@ -515,6 +553,17 @@ def _mesh_non_ortho(mesh_status: dict[str, Any]) -> float:
         return 0.0
 
 
+def _mesh_orthogonal(mesh_status: dict[str, Any]) -> bool:
+    """Whether checkMesh measured the built mesh's max non-orthogonality below `ORTHO_LIMIT`.
+    Unknown is not orthogonal: `_mesh_non_ortho` reads an unmeasured mesh as 0."""
+    quality = mesh_status.get("quality")
+    value = quality.get("max_non_ortho") if isinstance(quality, dict) else None
+    try:
+        return value is not None and 0.0 <= float(value) < ORTHO_LIMIT
+    except (TypeError, ValueError):
+        return False
+
+
 def _mesh_cells(mesh_status: dict[str, Any]) -> int:
     """The built mesh's cell count from `mesh.status`, or its quality block; 0 unknown."""
     quality = mesh_status.get("quality")
@@ -674,6 +723,7 @@ def _patches(
     turbulence: bool = False,
     kinds: tuple[str, ...] = KINDS,
     transient: bool = False,
+    composition: Callable[[dict[str, Any] | None, str, str], Any] | None = None,
 ) -> tuple[PatchCondition, ...]:
     """One `PatchCondition` per patch the MESH has, in the mesh's order.
 
@@ -714,6 +764,12 @@ def _patches(
                         float(centroid[1]),
                         float(centroid[2]),
                     )
+        if composition is not None:
+            # The species engine's inflow and backflow mixtures (ADR-0052 decision 6).
+            node = _boundary_for(project, mesh_status, patch)
+            mixture = composition(None if node is None else dict(node.params), kind, patch)
+            if mixture is not None:
+                values["composition"] = mixture
         if turbulence and kind in ("velocity_inlet", "pressure_outlet"):
             # The inflow group (ADR-0028). Only with kOmegaSST, so a laminar basis is unchanged.
             values.update(_turbulence_values(_boundary_for(project, mesh_status, patch)))
@@ -737,6 +793,7 @@ def _values(
     params = node.params
     if kind == "velocity_inlet":
         direction = str(params.get("direction") or "normal")
+        values: dict[str, Any] = {}
         if direction == "components":
             velocity = (
                 _number(params.get("velocity_x")),
@@ -748,8 +805,15 @@ def _values(
             speed = _number(params.get("velocity"))
             velocity = (unit[0] * speed, unit[1] * speed, unit[2] * speed)
         else:
-            velocity = _along_normal(session, node, _number(params.get("velocity")))
-        return {"velocity": velocity}
+            speed = _number(params.get("velocity"))
+            velocity = _along_normal(session, node, speed)
+            flatness = _anchor(session, str(params.get("tag") or "")).get("flatness", 1.0)
+            if speed != 0.0 and float(flatness) < FLAT_INLET:
+                # One vector for faces that face several ways blows in through one slot and out
+                # through the opposite one (four tangential swirl slots, 2026-12-06: the outflowing
+                # slot held its cells at the thermo table's 3500 K ceiling).
+                values["normal_speed"] = speed
+        return {"velocity": velocity, **values}
     if kind == "mass_flow_inlet":
         return {"mass_flow": _number(params.get("mass_flow"))}
     if kind == "pressure_outlet":
@@ -780,6 +844,12 @@ def _turbulence_values(node: Any) -> dict[str, Any]:
     else:
         values["length_scale"] = _number(params.get("length_scale"))
     return values
+
+
+#: Below this `tag.anchor` flatness (|sum of area x normal| / area) a `normal` inlet is written
+#: face by face (`surfaceNormalFixedValue`). A flat face with a 2 % rim sliver at 90 degrees reads
+#: 0.98; four opposed slots near 0, a half cylinder 0.64.
+FLAT_INLET = 0.9
 
 
 def _along_normal(session: Session, boundary: Any, speed: float) -> tuple[float, float, float]:
@@ -936,13 +1006,20 @@ def solve_basis(snap: SolveSnapshot, mesh_basis: str, mesh_job: str, engine_stri
     from stokes.compile.coupled import simple as coupled_writer
     from stokes.compile.of14 import WRITER_VERSION, multi_region
     from stokes.compile.of14 import fluid as fluid_writer
+    from stokes.compile.of14 import species as species_writer
 
     writer = {
         fluid_writer.ENGINE: fluid_writer.WRITER_VERSION,
+        species_writer.ENGINE: f"{fluid_writer.WRITER_VERSION}+species/1",
         coupled_writer.ENGINE: coupled_writer.WRITER_VERSION,
+        coupled_writer.GPU_ENGINE: coupled_writer.WRITER_VERSION,
     }.get(snap.engine, WRITER_VERSION)
     if snap.regions:
         writer = f"{multi_region.WRITER_VERSION}+{fluid_writer.WRITER_VERSION}"
+        if snap.engine == coupled_writer.GPU_ENGINE:
+            from stokes.compile.coupled import conjugate
+
+            writer = f"{conjugate.WRITER_VERSION}+{coupled_writer.WRITER_VERSION}"
 
     physical_snapshot = asdict(snap)
     if not snap.regions:
@@ -955,6 +1032,8 @@ def solve_basis(snap: SolveSnapshot, mesh_basis: str, mesh_job: str, engine_stri
     # Only when on, so a run on an ordinary mesh keeps the basis it had before the flag existed.
     if not physical_snapshot.get("non_orthogonal"):
         physical_snapshot.pop("non_orthogonal", None)
+    if not physical_snapshot.get("orthogonal"):
+        physical_snapshot.pop("orthogonal", None)
     if not snap.energy:
         for name in ENERGY_FIELDS:
             physical_snapshot.pop(name, None)
@@ -965,10 +1044,10 @@ def solve_basis(snap: SolveSnapshot, mesh_basis: str, mesh_job: str, engine_stri
     for name in RELAXATION_PARAMS:
         if physical_snapshot.get(name) is None:
             physical_snapshot.pop(name, None)
-    for patch in physical_snapshot["patches"]:
-        for name in (*THERMAL_FIELDS, *TURBULENCE_FIELDS, *FLOW_FIELDS, *PROFILE_FIELDS):
-            if patch.get(name) is None:
-                patch.pop(name, None)
+    # The pressure on the CPU is how every run before the setting was solved (ADR-0051).
+    if physical_snapshot.get("pressure_solver") is None:
+        physical_snapshot.pop("pressure_solver", None)
+    _prune_species_and_patches(physical_snapshot)
     body: dict[str, Any] = {
         "writer": writer,
         "engine": engine_string,
@@ -980,6 +1059,33 @@ def solve_basis(snap: SolveSnapshot, mesh_basis: str, mesh_job: str, engine_stri
         body["cores"] = cores
     text = json.dumps(_rounded(body), sort_keys=True, separators=(",", ":"))
     return hashlib.sha1(text.encode("utf-8"), usedforsecurity=False).hexdigest()
+
+
+def _prune_species_and_patches(physical_snapshot: dict[str, Any]) -> None:  # Any: asdict JSON
+    """Drop what is unset, so a basis made before a field existed stays the same.
+
+    The species block is the species engine's only (ADR-0052); its mechanism enters by its
+    digest, not its text. A patch's unset flow, thermal, turbulence, profile and composition
+    values are left out.
+    """
+    if physical_snapshot.get("species") is None:
+        physical_snapshot.pop("species", None)
+    else:
+        for name in ("chemkin", "thermo", "transport"):
+            physical_snapshot["species"].pop(name, None)
+        # The chemistry on the CPU is how every species run before the setting was solved.
+        if physical_snapshot["species"].get("chemistry_solver") is None:
+            physical_snapshot["species"].pop("chemistry_solver", None)
+    for patch in physical_snapshot["patches"]:
+        for name in (
+            *THERMAL_FIELDS,
+            *TURBULENCE_FIELDS,
+            *FLOW_FIELDS,
+            *PROFILE_FIELDS,
+            "composition",
+        ):
+            if patch.get(name) is None:
+                patch.pop(name, None)
 
 
 def _rounded(value: Any) -> Any:

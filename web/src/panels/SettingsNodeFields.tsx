@@ -9,8 +9,10 @@ import BasicAdvanced from "./BasicAdvanced";
 import SchemaFields from "./SchemaFields.tsx";
 import SettingsFields from "./SettingsFields";
 import { Note } from "../components/Note";
-import { MESH_SETTINGS_SECTIONS, SOLVER_SETTINGS_SECTIONS } from "./settingsPresentation";
+import { MESH_SETTINGS_SECTIONS, SOLVER_SETTINGS_SECTIONS, solverOptionLabel } from "./settingsPresentation";
 import { coresDescription } from "./mesherKinds";
+import { useStore } from "../state/store";
+import { mechanismLine, mechanismTip, readMechanism, type MechanismSummary } from "./speciesModel";
 
 export interface SettingsNodeFieldsProps {
   node: NodeSummary;
@@ -75,6 +77,38 @@ function CatalogChoice({
       )}
     </div>
   );
+}
+
+/**
+ * What the chosen mechanism holds (ADR-0052): species and reaction counts and the temperatures its thermo
+ * covers, from `species.mechanism` (converted once in the materials worker, then cached). A refusal (a file
+ * that is missing or not Cantera YAML) is shown in its own words.
+ */
+function MechanismNote({ source, file }: { source: string; file: string }) {
+  const [summary, setSummary] = useState<MechanismSummary | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let live = true;
+    setSummary(null);
+    setError("");
+    if (source === "file" && file.trim() === "") return;
+    const params: Record<string, unknown> = source === "file" ? { source, file } : { source };
+    void useStore
+      .getState()
+      .execute("species.mechanism", params, { silent: true })
+      .then((answer) => {
+        if (live) setSummary(readMechanism(answer));
+      })
+      .catch((e: unknown) => {
+        if (live) setError(e instanceof Error ? e.message : String(e));
+      });
+    return () => {
+      live = false;
+    };
+  }, [source, file]);
+  if (error !== "") return <div role="alert" className="mt-1 text-[12px]" style={{ color: "var(--danger)" }}>{error}</div>;
+  if (summary === null) return null;
+  return <Note className="settings-fields__mechanism" tip={mechanismTip(summary)}>{mechanismLine(summary)}</Note>;
 }
 
 function BoxFields({ node, disabled, onCommit, onEdit, error }: {
@@ -218,6 +252,27 @@ export default function SettingsNodeFields({
       if (mesherId && !items.some((item) => item.id === mesherId)) items.unshift({ id: mesherId, label: "Current mesher unavailable for this domain", built: false, domains: [], why: "", outputStructures: [], title: "Current mesher unavailable for this domain" });
       return <CatalogChoice key="mesher-choice" label="Mesher" items={items} value={mesherId} disabled={disabled} onChoose={(id) => void Promise.resolve(onCommit("mesher", id)).catch(() => undefined)} />;
     }
+    if (name === "mechanism" && mode === "solver" && properties.mechanism) {
+      const source = typeof params.mechanism === "string" ? params.mechanism : "gri30";
+      const file = typeof params.mechanism_file === "string" ? params.mechanism_file : "";
+      return (
+        <div key="species-mechanism" data-ws="species-mechanism">
+          <SchemaFields
+            properties={{ mechanism: properties.mechanism }}
+            values={params}
+            displays={node.displays}
+            status={node.status}
+            nodes={tree}
+            onCommit={onCommit}
+            onEdit={onEdit}
+            disabled={disabled}
+            errors={errors}
+            optionLabel={solverOptionLabel}
+          />
+          <MechanismNote source={source} file={file} />
+        </div>
+      );
+    }
     if (name === "box" && domain === "box") {
       return <BoxFields key="mesh-box-fields" node={node} disabled={disabled} onCommit={onCommit} onEdit={onEdit} error={errors?.box ?? ""} />;
     }
@@ -239,6 +294,7 @@ export default function SettingsNodeFields({
       initialSection={initialSection}
       renderField={renderField}
       tools={basicLayout ? "search" : "full"}
+      optionLabel={mode === "solver" ? solverOptionLabel : undefined}
     />
   );
   if (!basicLayout) return fields;
@@ -251,17 +307,22 @@ export default function SettingsNodeFields({
     ? basicContent
     : basicFieldNames.length > 0 && (
         <div data-ws="solver-basic">
-          <SchemaFields
-            properties={basicProperties}
-            values={params}
-            displays={node.displays}
-            status={node.status}
-            nodes={tree}
-            onCommit={onCommit}
-            onEdit={onEdit}
-            disabled={disabled}
-            errors={errors}
-          />
+          {/* Each Basic field drawn as the sections draw it: the engine as its catalog choice, enum options in words. */}
+          {basicFieldNames.map((name) => renderField(name) ?? (
+            <SchemaFields
+              key={name}
+              properties={{ [name]: basicProperties[name] }}
+              values={params}
+              displays={node.displays}
+              status={node.status}
+              nodes={tree}
+              onCommit={onCommit}
+              onEdit={onEdit}
+              disabled={disabled}
+              errors={errors}
+              optionLabel={solverOptionLabel}
+            />
+          ))}
         </div>
       );
   const also = ALSO_ADVANCED[type] ?? [];

@@ -35,7 +35,7 @@ class Sample:
 def settle_steps(grid: Grid, scaling: Scaling) -> int:
     """Half the lattice steps the flow needs to cross the grid's longest side, or its viscosity
     the shortest, whichever is sooner: the least a window must span to call a run steady."""
-    counts = (grid.nx, grid.ny, grid.nz)
+    counts = [n for axis, n in enumerate((grid.nx, grid.ny, grid.nz)) if axis != grid.flat]
     through = max(counts) / max(scaling.inlet_lattice_speed, 1e-12)
     viscous = min(counts) ** 2 / max(scaling.nu_lattice, 1e-12)
     return int(0.5 * min(through, viscous))

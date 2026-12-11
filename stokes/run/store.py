@@ -73,6 +73,23 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 
 log = logging.getLogger(__name__)
 
+#: The last stamp `_use_stamp` gave, under its lock: a one-element list, so no `global` is needed.
+_STAMP_LOCK = threading.Lock()
+_LAST_STAMP = [0]
+
+
+def _use_stamp() -> int:
+    """A strictly increasing time in nanoseconds, for a cached cut's mtime (the LRU's order).
+
+    **Not the filesystem's own clock**: Linux stamps a file from a coarse kernel clock (a tick of
+    about 4 ms), so cuts written or read within one tick tie and the LRU evicted whichever the
+    directory listed first (measured on ext4 in WSL; NTFS stamps to 100 ns and never tied).
+    """
+    with _STAMP_LOCK:
+        _LAST_STAMP[0] = max(time.time_ns(), _LAST_STAMP[0] + 1)
+        return _LAST_STAMP[0]
+
+
 #: The session extension key, like `GeometryStore`'s.
 EXTENSION = "run"
 
@@ -929,7 +946,7 @@ class RunStore:
             return []
         if len(entries) <= MAX_CACHED_PLANES:
             return []
-        entries.sort(key=lambda path: path.stat().st_mtime)
+        entries.sort(key=lambda path: path.stat().st_mtime_ns)
         removed: list[str] = []
         for path in entries[: len(entries) - MAX_CACHED_PLANES]:
             try:
@@ -1509,7 +1526,8 @@ class RunStore:
         except (OSError, MeshFormatError, MeshInvalid):
             return None
         with contextlib.suppress(OSError):
-            os.utime(path, None)
+            stamp = _use_stamp()
+            os.utime(path, ns=(stamp, stamp))
         return data, header
 
     def _cut_and_cache(
@@ -1679,12 +1697,13 @@ class RunStore:
         #
         # **NO TEST COVERS THIS ORDERING, DELIBERATELY** (claude-win2's 0930, item 1). The shipped
         # path cannot reach the window on this platform: `_load_slice_file` calls
-        # `os.utime(path, None)` on every successful read, so serving a view refreshes the stamp,
-        # and this filesystem's `mtime_ns` granularity is fine enough that two consecutive writes
-        # differ. A test that forces the collision by calling `_evict_slice_view` directly passes
-        # against either ordering - it observes the helper, not the order - so it was deleted
-        # rather than kept as false comfort. The one-line reorder stays: it removes the window
-        # rather than relying on the touch, and it costs nothing.
+        # `os.utime` with `_use_stamp()` on every successful read, so serving a view refreshes the
+        # stamp, and the stamps strictly increase whatever the filesystem's clock (Linux's is
+        # coarse; `_use_stamp` says why). A test that forces the collision by calling
+        # `_evict_slice_view` directly passes against either ordering - it observes the helper,
+        # not the order - so it was deleted rather than kept as false comfort. The one-line
+        # reorder stays: it removes the window rather than relying on the touch, and it costs
+        # nothing.
         self._evict_slice_view(path)
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -1699,6 +1718,11 @@ class RunStore:
                 str(reply["sha256"]),
                 int(reply["size"]),
             )
+            # **Stamped before the trim**: the kernel's own stamp on a new file comes from its
+            # coarse clock and can be older than the stamps `_use_stamp` gave the files already
+            # here, so the trim would evict the cut it just made (seen on Linux, one run in five).
+            stamp = _use_stamp()
+            os.utime(path, ns=(stamp, stamp))
         except OSError as exc:
             # A cache that cannot be written is not a reason to fail the request: the data is in
             # hand and the answer is the same either way. It will simply be computed again.

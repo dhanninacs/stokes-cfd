@@ -273,6 +273,48 @@ def test_the_compiled_field_classifies_cells_as_numpy_does() -> None:
         device.destroy()
 
 
+def test_lowering_the_lattice_speed_keeps_the_developed_flow(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When the guard holds cells for ``RESTRICTIVE_FRAMES`` frames the lattice speed is halved; the
+    flow is rescaled to the new units, not started again from rest (2026-12-09: a city block was
+    halved four times from 0.05 to 0.004 and each time lost its developed flow). The turbulent duct
+    is run to a developed flow, the guard is made to read as holding for those frames, and the
+    first frame after the halving still carries the inflow through the outlet."""
+    from dataclasses import replace
+
+    from stokes.fast import runner as runner_module
+
+    original = runner_module.FastRunner._sample
+    state: dict = {"after": []}  # type: ignore[type-arg]
+
+    def sample(self, lattice, cells_of_port, steps, mlups, geometry_version):  # type: ignore[no-untyped-def]
+        frame, swing, nan = original(self, lattice, cells_of_port, steps, mlups, geometry_version)
+        lowered = self._scaling.inlet_lattice_speed < runner_module.SPEED * 0.99
+        if lowered:
+            state["after"].append(frame)
+        elif steps >= 30_000:
+            frame = replace(frame, guard=5)  # the guard reads as holding until the speed is halved
+        return frame, swing, nan
+
+    monkeypatch.setattr(runner_module.FastRunner, "_sample", sample)
+    runner = FastRunner(lambda *_a, **_k: None)
+    runner.configure(axis=1)
+    runner.start(_duct(20.0, 60.0, 0.05), fidelity=2, hold=False)
+    try:
+        deadline = time.monotonic() + 240
+        while time.monotonic() < deadline and not state["after"]:
+            time.sleep(0.5)
+            assert runner.status()["state"] not in ("failed", "stopped"), runner.status()
+        first = state["after"][0]  # the first frame at the lowered speed
+        # From rest, the outlet would carry next to nothing at first; kept, it carries the inflow.
+        assert first.flow_out == pytest.approx(first.flow_in, rel=0.1)
+        assert first.inlet_speed == pytest.approx(0.05, rel=0.05)
+        assert not first.unstable
+    finally:
+        runner.stop()
+
+
 def test_a_laminar_lattice_that_needs_the_guard_hands_over_to_the_les(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -50,7 +50,7 @@ def a_host() -> SshHost:
     return SshHost(
         name="localhost-test",
         host="127.0.0.1",
-        user="chandra",
+        user=Path.home().name,  # this machine's own account, as the engine fixture logs in
         port=22,
         key=str(Path.home() / ".stokes-test-ssh" / "id_test"),
         python="python3",

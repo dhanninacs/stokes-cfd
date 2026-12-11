@@ -60,8 +60,15 @@ Linux/WSL, and to keep both branches level.
 
 ## Immediate next steps
 
-1. Linux agent: pull `linux`; build the Rust mesher (`native/implicit-mesh`) for the 3 re-tag
-   tests; set up the SSH test key for the 4 SSH tests (see the Linux note).
+0. **Fast mode on an Intel UHD (integrated) GPU** fails 14 to 15 of its 27 GPU tests, the same on
+   native Windows (D3D12/Vulkan) and in WSL through Mesa's Dozen (2026-11-25): laminar runs restart
+   as "ran away" (mass imbalance) where a discrete GPU holds them, runs reach about 58 MLUPS so the
+   tests' time limits run out, and back-to-back devices run out of shared memory ("Not enough memory
+   left"). Find why the lattice runs away on this GPU before calling Fast mode ready on integrated
+   graphics. Linux setup for Gmsh 4.15 and Dozen: `docs/INSTALL-LINUX.md`.
+
+1. Linux agent: pull `linux`; build the Rust mesher (`native/implicit-mesh`) and set up the
+   SSH test key so the tests that skip without them run (see the Linux note).
 2. Autosave into the project: closing relies on the recovery prompt (`recovery.json`), and after
    Restore the view is empty for about 20 s while bodies rebuild, with no message. Add a message or
    progress, and decide on saving into the project (`docs/00-open-questions.md`, U3).

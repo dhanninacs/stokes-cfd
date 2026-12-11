@@ -65,7 +65,10 @@ def _wait(runner: FastRunner, done: Any, seconds: float = 180.0) -> dict[str, An
 
 def _run(case: FastCase, steps: int, **options: Any) -> tuple[FastRunner, dict[str, Any]]:
     fidelity = options.pop("fidelity", 2)
-    start = {k: options.pop(k) for k in ("warm_start", "storage") if k in options}
+    start = {k: options.pop(k) for k in ("warm_start", "storage", "hold") if k in options}
+    # These runs wait for a step count: a steady run's hold (one batch, then a wait) would stall
+    # them short of it.
+    start.setdefault("hold", False)
     runner = FastRunner(lambda *_a, **_k: None)
     runner.configure(axis=1, **options)
     runner.start(case, fidelity=fidelity, **start)
