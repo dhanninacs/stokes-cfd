@@ -4,6 +4,7 @@ process, no cyclic patches, and a CPU case written exactly as before."""
 from __future__ import annotations
 
 import dataclasses
+import sys
 from pathlib import Path
 
 import pytest
@@ -77,6 +78,13 @@ def test_gpu_amg_names_its_solver_steady_and_transient() -> None:
     assert "gpuAMG" in energy["system/fvSolution"]
 
 
+_WINDOWS_ONLY = pytest.mark.skipif(
+    sys.platform != "win32",
+    reason="FoamWin's GPU libraries are native Windows files; the test fakes os.name, "
+    "which the Linux path code does not survive",
+)
+
+
 def _cuda(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     cuda = tmp_path / "cuda" / "bin"
     cuda.mkdir(parents=True)
@@ -106,6 +114,7 @@ def test_foamwin_names_the_amgx_library_only_with_the_cuda_runtime(
     assert search[0] == str(tmp_path / "amgx") and len(search) == 2
 
 
+@_WINDOWS_ONLY
 def test_a_serial_foamrun_on_amgx_loads_the_library_and_a_parallel_one_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -161,6 +170,7 @@ def test_foamwin_win17_names_gpu_amg_and_gpu_simple_foam(
     assert tools["gpuSimpleFoam"] == str(folder / "gpuSimpleFoam.exe")
 
 
+@_WINDOWS_ONLY
 def test_a_parallel_gpu_pressure_runs_on_win17_and_loads_bare_library_names(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
