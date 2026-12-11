@@ -56,7 +56,7 @@ dev = [
   "hypothesis>=6",
   "ruff>=0.6",
   "mypy>=1.11",
-  "pip-licenses>=5",
+  "pip-licenses>=5,<6",  # 6.0 reports a licence file's text where 5 read the classifier
   "pip-audit>=2.7",
   "pre-commit>=3",
 ]
@@ -125,6 +125,7 @@ max-branches = 15
 "tests/**" = ["S", "PLR", "T20", "N802", "ERA001"]
 "stokes/**" = ["S101"]
 "stokes/fast/confirm_solver.py" = ["N803", "N806"]  # matrix notation: A x = b, L and R cells of a face
+"stokes/compile/foam.py" = ["N801"]  # Tuple_ and List_ (T-142); here, not a noqa, which ruff 0.17.7 calls unused
 
 [tool.ruff.lint.isort]
 known-first-party = ["stokes", "stokes_agent"]
