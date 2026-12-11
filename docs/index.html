@@ -1,15 +1,15 @@
 ---
 layout: default
-title: Stokes, an OpenFOAM GUI for Windows and Linux
-description: Stokes is a desktop CFD workbench for OpenFOAM Foundation 14. Import STEP or model the part in the app, preview the flow on the GPU, mesh with snappyHexMesh, cfMesh or Gmsh, run steady or transient with boundary values that change in time, and view results. Native on Windows without WSL, and on Linux.
+title: Stokes, an OpenFOAM GUI for Windows and Linux, built for AI agents
+description: Stokes is a desktop CFD workbench for OpenFOAM Foundation 14. Model or import the part, preview the flow on the GPU, mesh it, solve on the CPU or on one NVIDIA GPU with gpuSimpleFoam, and read the results. Every step is also a tool call, so an AI agent can set up and run a case. Native on Windows without WSL, and on Linux.
 ---
 <section class="hero">
   <div class="wrap">
     <p class="product" translate="no">Stokes</p>
     <h1>CAD in. Results&nbsp;out.</h1>
-    <p class="sub">A desktop GUI for OpenFOAM&nbsp;14 on Windows and Linux. Import a STEP file or model
-    the part in the app, preview the flow on the GPU, then mesh it, run it and read the results, all
-    in one window.</p>
+    <p class="sub">A desktop GUI for OpenFOAM&nbsp;14 on Windows and Linux. Model or import the part,
+    preview the flow on the GPU, mesh it, solve it on the CPU or the GPU, and read the results, in one
+    window. Every step is also a tool call, so an AI agent can do the set-up with&nbsp;you.</p>
     <div class="cta">
       <a class="pill" href="#install" data-track="hero_install" data-track-label="Install (hero)">Install</a>
       <a class="pill outline" href="https://github.com/dhanninacs/stokes-cfd" data-track="hero_github" data-track-label="Source on GitHub (hero)">Source on GitHub</a>
@@ -17,42 +17,40 @@ description: Stokes is a desktop CFD workbench for OpenFOAM Foundation 14. Impor
     <p class="terms">Free for noncommercial use. Pre-alpha, and runs from source for now.</p>
   </div>
   <figure class="film">
-    <video controls playsinline preload="metadata" width="1280" height="720" poster="{{ '/images/video-poster.jpg' | relative_url }}">
-      <source src="{{ '/video/elbow-walkthrough.mp4' | relative_url }}" type="video/mp4">
-      <source src="{{ '/video/elbow-walkthrough.webm' | relative_url }}" type="video/webm">
-      Your browser can’t play this video. <a href="{{ '/video/elbow-walkthrough.mp4' | relative_url }}" data-track="video_download" data-track-label="Download the video">Download it</a>.
+    <video controls playsinline preload="metadata" width="1920" height="1080" poster="{{ '/images/agent-poster.jpg' | relative_url }}">
+      <source src="{{ '/video/stokes-agent-city-block.mp4' | relative_url }}" type="video/mp4">
+      Your browser can’t play this video. <a href="{{ '/video/stokes-agent-city-block.mp4' | relative_url }}" data-track="video_download_agent" data-track-label="Download the agent video">Download it</a>.
     </video>
-    <figcaption>A mixing elbow set up and solved in the app, in a minute and a half. No sound; meshing and solving are sped&nbsp;up.</figcaption>
+    <figcaption>An AI agent sets up a wind study of a city block from an empty project: geometry, inlet and
+    outlet, a GPU preview, a 1.06&nbsp;M-cell mesh and a gpuSimpleFoam solve. Left, the agent’s session; right,
+    Stokes updating live as each call runs. No sound; the waits are fast-forwarded.</figcaption>
   </figure>
 </section>
 
-<section class="band alt" aria-labelledby="steps-title">
+<section class="band alt" id="agents" aria-labelledby="agents-title">
   <div class="wrap">
-    <h2 class="headline" id="steps-title">One case, start to finish.</h2>
-    <p class="intro">Two streams of water at different temperatures meet in a bend. Half the elbow is
-    modelled, with a symmetry plane. Every picture here is that case.</p>
+    <h2 class="headline" id="agents-title">Every step is a tool&nbsp;call.</h2>
+    <p class="intro">The window, the <code>stokes</code> command, a local server and an MCP server all drive
+    the same API. Anything you can click, an agent can call, and you watch the case take shape in the app
+    as it works. A Claude Code plugin ships in the repository.</p>
   </div>
-  <div class="gallery" data-gallery tabindex="0" role="region" aria-label="Setting up the elbow, step by step">
+  <div class="gallery" data-gallery tabindex="0" role="region" aria-label="The city block, set up by an agent">
     <ol class="track">
       <li class="slide">
-        <p><strong>Import.</strong> Open a STEP file and mark the body as fluid.</p>
-        <img src="{{ '/images/thumb-geometry.jpg' | relative_url }}" width="960" height="600" alt="The elbow STEP file imported into Stokes" loading="lazy">
+        <p><strong>Geometry.</strong> Fourteen buildings and a tunnel, cut to leave the air. The tunnel is drawn see-through.</p>
+        <img src="{{ '/images/city-geometry-see-through.jpg' | relative_url }}" width="1280" height="800" alt="A see-through wind tunnel with fourteen buildings inside it, the tallest in red" loading="lazy">
       </li>
       <li class="slide">
-        <p><strong>Boundaries.</strong> Pick a face, call it an inlet, type <code>0.4 [m/s]</code>.</p>
-        <img src="{{ '/images/thumb-boundaries.jpg' | relative_url }}" width="960" height="600" alt="Assigning the two inlets and the outlet by picking faces" loading="lazy">
+        <p><strong>Boundaries.</strong> Inlet at 5&nbsp;m/s, outlet at 0&nbsp;Pa, walls everywhere else.</p>
+        <img src="{{ '/images/city-boundaries.jpg' | relative_url }}" width="1280" height="800" alt="The Boundaries card with the inlet, outlet and wall of the city block" loading="lazy">
       </li>
       <li class="slide">
-        <p><strong>Mesh.</strong> Choose a mesher and a cell size. Quality is checked when it finishes.</p>
-        <img src="{{ '/images/thumb-mesh-fine.jpg' | relative_url }}" width="960" height="600" alt="snappyHexMesh mesh of the elbow" loading="lazy">
+        <p><strong>Solve.</strong> gpuSimpleFoam on one GPU: 600 iterations in 248&nbsp;s, residuals streaming in.</p>
+        <img src="{{ '/images/city-run-residuals.jpg' | relative_url }}" width="1280" height="800" alt="The Run card with gpuSimpleFoam selected and the residual history of 600 iterations" loading="lazy">
       </li>
       <li class="slide">
-        <p><strong>Run.</strong> Residuals stream in as it solves. A run that misses its target says&nbsp;so.</p>
-        <img src="{{ '/images/thumb-residuals.jpg' | relative_url }}" width="960" height="600" alt="Residual history of the solver run" loading="lazy">
-      </li>
-      <li class="slide">
-        <p><strong>Results.</strong> Slices, streamlines, iso-surfaces, probes and plots.</p>
-        <img src="{{ '/images/thumb-temperature.jpg' | relative_url }}" width="960" height="600" alt="Temperature on a slice through the elbow" loading="lazy">
+        <p><strong>Results.</strong> The wind at street level: jets through the front row, calm behind the tower.</p>
+        <img src="{{ '/images/city-results-slice.jpg' | relative_url }}" width="1280" height="800" alt="Velocity on a horizontal slice through the city block, with the building footprints cut out" loading="lazy">
       </li>
     </ol>
   </div>
@@ -60,75 +58,51 @@ description: Stokes is a desktop CFD workbench for OpenFOAM Foundation 14. Impor
     <button type="button" data-dir="-1" aria-label="Previous step"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 5 8l5 5"/></svg></button>
     <button type="button" data-dir="1" aria-label="Next step"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg></button>
   </div>
-</section>
-
-<section class="band" id="transient" aria-labelledby="transient-title">
   <div class="wrap">
-    <h2 class="headline" id="transient-title">Values that change in&nbsp;time.</h2>
-    <p class="intro">An inlet, an outlet or a wall can follow a table, a sine or a pulse instead of a
-    constant. Run it transient and the results get a time slider. Here the ball in the duct again, with
-    air pulsing in at 0.3&nbsp;±&nbsp;0.15&nbsp;m/s, twice a second.</p>
     <div class="tiles">
       <article class="tile">
         <div class="copy">
-          <h3>A profile, with a plot.</h3>
-          <p>Pick a form and type its values with their units. The plot shows what the run will see.
-          A table can be pasted from a spreadsheet, and units in its header are read. The setup check
-          says when a run is too short or too coarse in time for the profile.</p>
+          <h3>It checks the agent’s work.</h3>
+          <p>In the video the agent first picks face&nbsp;3 as the outlet. After a boolean cut the face numbers no
+          longer follow the box, and face&nbsp;3 is a building’s front. Stokes warns that the face looks back into
+          the body; the agent undoes it, finds the openings by where they are, and sets them again.</p>
         </div>
-        <img class="shot narrow" src="{{ '/images/pulse-inlet-sine.jpg' | relative_url }}" width="560" height="894" alt="The inlet's time profile editor: Sine chosen, mean 0.3 m/s, amplitude 0.15 m/s, frequency 2 Hz, and a plot of two periods from 0.15 to 0.45 m/s over the 1 s run" loading="lazy">
       </article>
       <article class="tile">
         <div class="copy">
-          <h3>How often to save.</h3>
-          <p>The Run card suggests <strong>Save every</strong> from the profile, about 20 frames a period,
-          and says how much time was simulated. This run: 1&nbsp;s in 2,452 adaptive steps, 3&nbsp;min
-          45&nbsp;s on 8 cores, 50 frames saved.</p>
+          <h3>The model is the record.</h3>
+          <p>Every call is a model edit with undo and a journal, the same as a click. The OpenFOAM case is
+          written from the model, so an agent never edits dictionaries by hand, and you can open the project
+          afterwards and carry on.</p>
         </div>
-        <img class="shot narrow" src="{{ '/images/pulse-run-card.jpg' | relative_url }}" width="560" height="905" alt="The Run card set to Transient: end time 1 s, save every 0.02 s, 8 cores, finished with 1 s simulated in 2452 steps, and the residual history over time" loading="lazy">
       </article>
-    </div>
-    <div class="pair">
-      <figure>
-        <img src="{{ '/images/pulse-speed-peak.jpg' | relative_url }}" width="1100" height="584" alt="Speed in the middle plane at 0.62 s, the inlet near its peak: fast yellow jets above and below the ball and a long wake" loading="lazy">
-        <figcaption><strong>t = 0.62&nbsp;s, inlet near its peak.</strong> Up to 0.70&nbsp;m/s round the ball.</figcaption>
-      </figure>
-      <figure>
-        <img src="{{ '/images/pulse-speed-trough.jpg' | relative_url }}" width="1100" height="584" alt="Speed in the same plane at 0.88 s, the inlet near its trough, drawn on the same colour scale: the flow is much slower everywhere" loading="lazy">
-        <figcaption><strong>t = 0.88&nbsp;s, near its trough.</strong> Up to 0.28&nbsp;m/s. Same colour scale: the range spans every saved time, so frames compare.</figcaption>
-      </figure>
     </div>
   </div>
+</section>
+
+<section class="band" id="gpu" aria-labelledby="gpu-title">
+  <div class="wrap">
+    <h2 class="headline" id="gpu-title">Solve on the&nbsp;GPU.</h2>
+    <p class="intro">Pick the engine on the Run card. <strong>gpuSimpleFoam</strong> runs OpenFOAM’s steady
+    SIMPLE iteration entirely on one NVIDIA GPU: momentum, the pressure with AmgX, k-ε and the residuals. It
+    follows OpenFOAM’s discretisation term by term, so the answer is OpenFOAM’s. coupledSimpleFoam has a GPU
+    build too, and any foamRun case can solve its pressure on the GPU.</p>
+  </div>
   <figure class="film">
-    <video controls playsinline loop muted preload="none" width="1600" height="900" poster="{{ '/images/ball-wake-shedding-poster.jpg' | relative_url }}">
-      <source src="{{ '/video/ball-wake-shedding.mp4' | relative_url }}" type="video/mp4">
-      Your browser can’t play this video. <a href="{{ '/video/ball-wake-shedding.mp4' | relative_url }}" data-track="video_download_wake" data-track-label="Download the wake video">Download it</a>.
+    <video controls playsinline preload="none" width="1920" height="1080" poster="{{ '/images/gpu-race-poster.jpg' | relative_url }}">
+      <source src="{{ '/video/city-block-gpu-race.mp4' | relative_url }}" type="video/mp4">
+      Your browser can’t play this video. <a href="{{ '/video/city-block-gpu-race.mp4' | relative_url }}" data-track="video_download_gpu" data-track-label="Download the GPU video">Download it</a>.
     </video>
-    <figcaption>Vortex shedding behind the ball: air at 1&nbsp;m/s past an 8&nbsp;mm ball, Reynolds number about 530,
-    speed in the middle plane over 0.4&nbsp;s, played through the time slider. The wake sheds at about 23&nbsp;Hz
-    (Strouhal number 0.18). 336,723 cells with Fast meshing; 3,703 adaptive steps in 15&nbsp;minutes on 12 cores.</figcaption>
+    <figcaption>The same city block, solved three ways and raced on one wall clock: OpenFOAM on 20 CPU cores,
+    gpuSimpleFoam on one GPU, and the Fast preview.</figcaption>
   </figure>
   <div class="wrap">
-    <div class="tiles">
-      <article class="tile wide">
-        <div class="copy">
-          <h3>Play it back.</h3>
-          <p>The time slider and Play drive the picture, the pressure drop, the Monitors table and the
-          Streams. History leaves out the start-up spike by default. Full mode's Results panel has its
-          own slider.</p>
-        </div>
-        <img src="{{ '/images/pulse-results-time.jpg' | relative_url }}" width="1600" height="1000" alt="The Results card with the time slider at 0.62 s, Play and Loop, the colour range set over all times, and the speed in the middle plane of the duct with its legend and the pressure drop at that time" loading="lazy">
-      </article>
-      <article class="tile wide">
-        <div class="copy">
-          <h3>Fast meshing.</h3>
-          <p>One switch gives snappyHexMesh two cells between refinement levels and shorter snapping and
-          layer loops: about 17&nbsp;% fewer cells and quicker meshing, at a slightly coarser mesh. This
-          one, with three boundary layers: 72,618 cells in 23&nbsp;s on 8 cores, quality checked.</p>
-        </div>
-        <img src="{{ '/images/ball-mesh-fast.jpg' | relative_url }}" width="1600" height="1000" alt="The Mesh card with Fast meshing switched on, 72,618 cells, quality ok, built in 23 s, beside a section through the hex mesh showing the refined cells and boundary layers round the ball" loading="lazy">
-      </article>
-    </div>
+    <dl class="specs">
+      <div><dt>Time to the answer</dt><dd>74&nbsp;s on one RTX&nbsp;4000&nbsp;Ada against 206&nbsp;s on 20 CPU cores, to a street-level field that stops changing. 4.5× faster per iteration over 3,000 iterations.</dd></div>
+      <div><dt>Same answer</dt><dd>The two street-level fields agree to 0.15&nbsp;%. Same mesh (1.69&nbsp;M hex cells), same k-ε model, same boundary conditions.</dd></div>
+      <div><dt>Where it pays</dt><dd>From about a million cells. On small meshes the CPU is as fast or faster, and Stokes says so on the Run card.</dd></div>
+      <div><dt>What it needs</dt><dd>An NVIDIA GPU and the CUDA&nbsp;12 runtime. On Windows, FoamWin v14.0.0-win.14 or later ships gpuSimpleFoam.</dd></div>
+    </dl>
   </div>
 </section>
 
@@ -138,7 +112,8 @@ description: Stokes is a desktop CFD workbench for OpenFOAM Foundation 14. Impor
     <p class="intro">Fast mode is a lattice-Boltzmann preview that runs on your graphics card. It draws
     the flow in a plane while it solves. Change an inlet speed or raise the fidelity and the picture
     follows, live. <strong>It is a quick look, not a sign-off.</strong> For the answer, Stokes runs the
-    same case in OpenFOAM.</p>
+    same case in OpenFOAM, or <strong>Confirm</strong> solves the steady laminar flow on the preview’s own
+    cells to convergence.</p>
   </div>
   <figure class="film">
     <video controls playsinline preload="none" width="1920" height="1080" poster="{{ '/images/ball-walkthrough-poster.jpg' | relative_url }}">
@@ -146,60 +121,40 @@ description: Stokes is a desktop CFD workbench for OpenFOAM Foundation 14. Impor
       Your browser can’t play this video. <a href="{{ '/video/ball-walkthrough.mp4' | relative_url }}" data-track="video_download_ball" data-track-label="Download the ball video">Download it</a>.
     </video>
     <figcaption>Air past a 4&nbsp;mm ball in a duct: modelled in the app, previewed in Fast mode, then meshed
-    and solved with OpenFOAM. Two and a half minutes, no sound; the waits are sped&nbsp;up.</figcaption>
+    and solved with OpenFOAM. No sound; the waits are sped&nbsp;up.</figcaption>
   </figure>
   <div class="wrap">
-    <div class="tiles">
-      <article class="tile wide">
-        <div class="copy">
-          <h3>A plane, a legend and the numbers.</h3>
-          <p>The panel shows the pressure drop and the flow in and out as they settle. Five fidelity
-          levels set how many cells span the passage. It needs a GPU, and for now it works on parts
-          modelled in the app, not on imported CAD.</p>
-        </div>
-        <img src="{{ '/images/ball-fast-mode-panel.jpg' | relative_url }}" width="1122" height="626" alt="The Fast mode panel beside a duct with a ball in it: speed drawn on a plane through the middle, with the fidelity, the plane position, the colour legend and a steady pressure drop of 9.2 mPa" loading="lazy">
-      </article>
-    </div>
-  </div>
-</section>
-
-<section class="band" id="two-solvers" aria-labelledby="compare-title">
-  <div class="wrap">
-    <h2 class="headline" id="compare-title">Same case, two solvers.</h2>
-    <p class="intro">The ball in the duct, air in at 0.05&nbsp;m/s. Speed in the middle plane, with the same
-    view, colour map and range on both sides.</p>
     <div class="pair">
       <figure>
         <img src="{{ '/images/ball-fast-mode-speed.jpg' | relative_url }}" width="630" height="250" alt="Fast mode preview: speed in the middle plane of the duct, slow in the wake behind the ball and fast above and below it" loading="lazy">
-        <figcaption><strong>Fast mode, the preview.</strong> Lattice-Boltzmann on the GPU, 2.6&nbsp;million cells.</figcaption>
+        <figcaption><strong>Fast mode, the preview.</strong> 36&nbsp;s on the GPU. Pressure drop 9.17&nbsp;mPa.</figcaption>
       </figure>
       <figure>
         <img src="{{ '/images/ball-openfoam-speed.jpg' | relative_url }}" width="630" height="250" alt="OpenFOAM result: speed in the same plane with the same colours, showing the same wake behind the ball" loading="lazy">
-        <figcaption><strong>OpenFOAM, the result.</strong> snappyHexMesh with boundary layers, 247,932 cells.</figcaption>
+        <figcaption><strong>OpenFOAM, the result.</strong> 247,932 cells. Pressure drop 9.56&nbsp;mPa, 4&nbsp;% apart.</figcaption>
       </figure>
     </div>
     <dl class="specs">
-      <div><dt>Pressure drop</dt><dd>9.17&nbsp;mPa in Fast mode, 9.56&nbsp;mPa in OpenFOAM solved to a residual of 1e-5. They are 4&nbsp;% apart.</dd></div>
-      <div><dt>Time to a picture</dt><dd>36&nbsp;s on the GPU. 5&nbsp;min 20&nbsp;s on one CPU core for OpenFOAM: 3&nbsp;min 08&nbsp;s to mesh and 2&nbsp;min 12&nbsp;s to solve.</dd></div>
-      <div><dt>Where it stops</dt><dd>This is a simple laminar case, and one measurement on one computer. In passages only a few cells wide the preview reads high: on the gyroid exchanger below, about 2 to 3 times the solved pressure drop and heat. Use it to look, and OpenFOAM to decide.</dd></div>
+      <div><dt>Where it stops</dt><dd>In passages only a few cells wide the preview reads high: about 2 to 3 times the solved pressure drop and heat on a fine gyroid core. At high Reynolds numbers it previews at a lower speed than asked. Use it to look, and a solver to decide.</dd></div>
     </dl>
   </div>
 </section>
 
-<section class="band alt" id="modelling" aria-labelledby="cad-title">
+<section class="band" id="modelling" aria-labelledby="cad-title">
   <div class="wrap">
     <h2 class="headline" id="cad-title">Model it in the&nbsp;app.</h2>
     <p class="intro">No CAD file? Build the part here. Start from a box, a cylinder or a sphere, or sketch
-    a profile and pull it into a shape. Join, subtract and intersect bodies. Fill one with a gyroid,
-    Schwarz&nbsp;P or diamond lattice. Sizes are values with units, so they can be changed later.</p>
+    a profile and pull it into a shape. Join, subtract and intersect bodies, pattern them, offset and shell
+    them, or fill one with a gyroid, Schwarz&nbsp;P or diamond lattice. Sizes are values with units, so they can
+    be changed later. Or import STEP.</p>
     <div class="tiles">
       <article class="tile">
         <div class="copy">
-          <h3>Shapes and booleans.</h3>
-          <p>A ball subtracted from a box leaves a ball-shaped hole. The section view cuts the body so
-          you can see inside it.</p>
+          <h3>A city block in fifteen calls.</h3>
+          <p>Fourteen boxes and a tunnel, one subtraction. The ground here is coloured by the solved wind
+          at street level.</p>
         </div>
-        <img class="shot" src="{{ '/images/ball-cad-subtract-section.jpg' | relative_url }}" width="1280" height="744" alt="A box cut open by the section view, showing the round hole left by subtracting a ball, beside the Subtract settings" loading="lazy">
+        <img class="shot" src="{{ '/images/city-3d.jpg' | relative_url }}" width="900" height="780" alt="A 3D view of the city block: white buildings and a red tower on a ground coloured by wind speed" loading="lazy">
       </article>
       <article class="tile">
         <div class="copy">
@@ -213,49 +168,64 @@ description: Stokes is a desktop CFD workbench for OpenFOAM Foundation 14. Impor
   </div>
 </section>
 
-<section class="band" id="heat-exchangers" aria-labelledby="hx-title">
+<section class="band alt" id="heat-exchangers" aria-labelledby="hx-title">
   <div class="wrap">
-    <h2 class="headline" id="hx-title">Heat exchangers: two streams and a&nbsp;solid.</h2>
-    <p class="intro">An example gyroid plate heat exchanger, set up as conjugate heat transfer: a hot
-    stream, a cold stream and the solid between them, meshed as one case and solved together in
-    OpenFOAM.</p>
+    <h2 class="headline" id="hx-title">Heat, streams and&nbsp;flames.</h2>
+    <p class="intro">Conjugate heat transfer across fluids and solids, meshed as one case. Species transport
+    and combustion with mechanisms such as GRI-Mech, converted for OpenFOAM in the app.</p>
     <div class="tiles">
       <article class="tile wide">
         <div class="copy">
-          <h3>Temperature on a plane through the core.</h3>
-          <p>Hot comes in at 350&nbsp;K on the left, cold at 300&nbsp;K on the right. The two never mix; the
-          heat crosses the gyroid wall.</p>
+          <h3>Two streams and a solid.</h3>
+          <p>An example gyroid plate heat exchanger: hot comes in at 350&nbsp;K on the left, cold at 300&nbsp;K on the
+          right. The two never mix; the heat crosses the gyroid wall.</p>
         </div>
         <img src="{{ '/images/gyroid-exchanger-temperature.jpg' | relative_url }}" width="1118" height="760" alt="Temperature on a plane through the gyroid core, from 300 to 350 K: hot channels in yellow and cold channels in purple, side by side, with the solid between them in green" loading="lazy">
       </article>
       <article class="tile">
         <div class="copy">
           <h3>The Streams table.</h3>
-          <p>The Results card lists each stream’s flow, pressure drop, temperature in and out, and
-          heat. Here the hot side gives up 117.5&nbsp;W and the cold side takes 107.1&nbsp;W. They agree to
-          8.8&nbsp;%, and the card says so. This run stopped at its 500-iteration limit, not converged.</p>
+          <p>Each stream’s flow, pressure drop, temperature in and out, and heat, with how well the two sides
+          agree. A run that stopped short of convergence says&nbsp;so.</p>
         </div>
         <img class="shot narrow" src="{{ '/images/gyroid-exchanger-streams-table.jpg' | relative_url }}" width="548" height="312" alt="Streams table. Hot: 3.813 g/s, 1911 Pa, 350 to 342.63 K, minus 117.5 W. Cold: 3.817 g/s, 2070 Pa, 300 to 306.71 K, plus 107.1 W. Heat exchanged 112.3 W; the streams agree to 8.8 %" loading="lazy">
       </article>
       <article class="tile">
         <div class="copy">
           <h3>Streamlines that follow the walls.</h3>
-          <p>Lines seeded at the inlets slide along a wall they meet and carry on, so they run the
-          whole path through the narrow passages. Coloured by temperature.</p>
+          <p>Lines seeded at the inlets slide along a wall they meet and carry on, so they run the whole
+          path through narrow passages.</p>
         </div>
         <img class="shot" src="{{ '/images/gyroid-exchanger-streamlines.jpg' | relative_url }}" width="1000" height="700" alt="Streamlines from both inlets winding through the gyroid core, the hot stream in yellow and the cold stream in purple" loading="lazy">
       </article>
-      <article class="tile wide">
-        <div class="copy">
-          <h3>Fast mode shows where the heat goes. It does not size the exchanger.</h3>
-          <p>This is the preview of the same model. The picture is useful for checking the set-up.
-          The numbers are not: on a core this fine it reads about 2 to 3 times the solved pressure
-          drop and heat. The figures above are from OpenFOAM.</p>
-        </div>
-        <img class="mid" src="{{ '/images/gyroid-exchanger-fast-preview.jpg' | relative_url }}" width="720" height="680" alt="Fast mode preview of the gyroid exchanger: temperature on a plane through the core, drawn inside the see-through body with its four ports" loading="lazy">
-      </article>
     </div>
   </div>
+</section>
+
+<section class="band" id="transient" aria-labelledby="transient-title">
+  <div class="wrap">
+    <h2 class="headline" id="transient-title">Values that change in&nbsp;time.</h2>
+    <p class="intro">An inlet, an outlet or a wall can follow a table, a sine or a pulse. Run it transient
+    and the results get a time slider. Here air pulses past a ball at 0.3&nbsp;±&nbsp;0.15&nbsp;m/s, twice a second.</p>
+    <div class="pair">
+      <figure>
+        <img src="{{ '/images/pulse-speed-peak.jpg' | relative_url }}" width="1100" height="584" alt="Speed in the middle plane at 0.62 s, the inlet near its peak: fast yellow jets above and below the ball and a long wake" loading="lazy">
+        <figcaption><strong>t = 0.62&nbsp;s, inlet near its peak.</strong> Up to 0.70&nbsp;m/s round the ball.</figcaption>
+      </figure>
+      <figure>
+        <img src="{{ '/images/pulse-speed-trough.jpg' | relative_url }}" width="1100" height="584" alt="Speed in the same plane at 0.88 s, the inlet near its trough, drawn on the same colour scale: the flow is much slower everywhere" loading="lazy">
+        <figcaption><strong>t = 0.88&nbsp;s, near its trough.</strong> Same colour scale, so frames compare.</figcaption>
+      </figure>
+    </div>
+  </div>
+  <figure class="film">
+    <video controls playsinline loop muted preload="none" width="1600" height="900" poster="{{ '/images/ball-wake-shedding-poster.jpg' | relative_url }}">
+      <source src="{{ '/video/ball-wake-shedding.mp4' | relative_url }}" type="video/mp4">
+      Your browser can’t play this video. <a href="{{ '/video/ball-wake-shedding.mp4' | relative_url }}" data-track="video_download_wake" data-track-label="Download the wake video">Download it</a>.
+    </video>
+    <figcaption>Vortex shedding behind a ball at a Reynolds number of about 530, played through the time slider.
+    The wake sheds at about 23&nbsp;Hz (Strouhal number 0.18).</figcaption>
+  </figure>
 </section>
 
 <section class="band alt" aria-labelledby="model-title">
@@ -267,33 +237,23 @@ description: Stokes is a desktop CFD workbench for OpenFOAM Foundation 14. Impor
     <div class="tiles">
       <article class="tile wide">
         <div class="copy">
-          <h3>Mesh with boundary layers.</h3>
-          <p>One switch adds three layers of thin cells along every wall, where the velocity changes
-          fastest. This is a snappyHexMesh hex mesh cut through the ball. The section view shows the
-          cells, and the layers hugging the ball and the duct walls.</p>
+          <h3>Meshes with boundary layers.</h3>
+          <p>snappyHexMesh, cfMesh, blockMesh, or Gmsh for tetrahedra with prism layers, on as many cores as
+          you have. One switch adds layers along every wall, and every mesh gets a quality check.</p>
         </div>
         <img src="{{ '/images/ball-mesh-boundary-layers.jpg' | relative_url }}" width="1600" height="838" alt="A hex mesh cut through the middle of the duct, with three thin layers of cells wrapped around the ball and along the top and bottom walls" loading="lazy">
       </article>
       <article class="tile dark">
         <div class="copy">
-          <h3>Meshes you can check.</h3>
-          <p>snappyHexMesh, cfMesh, blockMesh, or Gmsh for tetrahedra with prism layers. This elbow
-          mesh has 81,749 cells and passed its quality check.</p>
-        </div>
-        <img src="{{ '/images/feat-mesh.jpg' | relative_url }}" width="1200" height="995" alt="The elbow meshed with snappyHexMesh, cell edges drawn" loading="lazy">
-      </article>
-      <article class="tile dark">
-        <div class="copy">
           <h3>Results in the same window.</h3>
-          <p>Streamlines seeded from the inlets, coloured by speed. Slices, iso-surfaces, probes and
-          line plots sit next to them.</p>
+          <p>Slices, clips, iso-surfaces, streamlines, vectors, probes, line plots and reports.</p>
         </div>
         <img src="{{ '/images/feat-streamlines.jpg' | relative_url }}" width="1200" height="995" alt="Streamlines through the elbow coloured by velocity" loading="lazy">
       </article>
-      <article class="tile wide">
+      <article class="tile dark">
         <div class="copy">
           <h3>Six looks.</h3>
-          <p>Three styles, each in light and dark. The video above uses Cupertino light.</p>
+          <p>Three styles, each in light and dark.</p>
         </div>
         <img src="{{ '/images/feat-themes.jpg' | relative_url }}" width="1440" height="1215" alt="The same result in the Stokes, Cupertino and Ubuntu styles, light and dark" loading="lazy">
       </article>
@@ -307,17 +267,17 @@ description: Stokes is a desktop CFD workbench for OpenFOAM Foundation 14. Impor
     <dl class="specs">
       <div><dt>OpenFOAM</dt><dd>Foundation 14, from openfoam.org. The openfoam.com line is not supported yet.</dd></div>
       <div><dt>Windows 10 and 11</dt><dd><span class="yes">Yes</span>, natively, with no WSL. OpenFOAM comes from <a href="https://dhanninacs.github.io/foamWin/" data-track="out_foamwin_specs" data-track-label="FoamWin (specs)">FoamWin</a>. The most tested platform.</dd></div>
-      <div><dt>Linux</dt><dd><span class="yes">Yes</span>, with the official OpenFOAM&nbsp;14 packages. Less tested than Windows so far.</dd></div>
+      <div><dt>Linux</dt><dd><span class="yes">Yes</span>, with the official OpenFOAM&nbsp;14 packages.</dd></div>
       <div><dt>macOS</dt><dd><span class="no">Not supported.</span></dd></div>
-      <div><dt>Geometry</dt><dd>STEP import through Open CASCADE. IGES and BREP from the command line. Or model in the app: primitives, sketches, booleans, patterns, offset and shell, and gyroid, Schwarz&nbsp;P and diamond lattices.</dd></div>
-      <div><dt>Meshing</dt><dd>snappyHexMesh, with a Fast profile for about 17&nbsp;% fewer cells, blockMesh, cfMesh hex-dominant, tetrahedral, polyhedral and poly-hexcore, and Gmsh tetrahedra with prism layers. 2D planar and axisymmetric. A section view through the cells.</dd></div>
-      <div><dt>Physics</dt><dd>Steady or transient. Laminar, k-ε and k-ω SST, with the energy equation. Conjugate heat transfer across fluids and solids. Parallel runs over MPI.</dd></div>
-      <div><dt>Boundaries</dt><dd>Inlets, outlets, walls and symmetry planes. A value can be constant or follow a table, a sine or a pulse in time, written as an OpenFOAM&nbsp;14 time function.</dd></div>
-      <div><dt>Solvers</dt><dd>OpenFOAM’s <code>foamRun</code> and <code>foamMultiRun</code>, and coupledSimpleFoam as an optional coupled engine. Under-relaxation factors can be set for steady runs.</dd></div>
-      <div><dt>Fast mode</dt><dd>A lattice-Boltzmann preview on the GPU, drawn live in a plane, with WALE and Vreman closures, a warm start from a coarser lattice and 16-bit storage for large lattices. A quick look, not a sign-off. Needs a graphics card, and a part modelled in the app.</dd></div>
-      <div><dt>Results</dt><dd>Slices, clips, iso-surfaces and 3-D contours, wall-following streamlines, vectors, probes, line plots, a Streams table for flow, pressure drop and heat, reports and picture export. A time slider and Play for transient runs.</dd></div>
+      <div><dt>Geometry</dt><dd>STEP import through Open CASCADE, or model in the app: primitives, sketches, booleans, patterns, offset and shell, and gyroid, Schwarz&nbsp;P and diamond lattices.</dd></div>
+      <div><dt>Meshing</dt><dd>snappyHexMesh (with a Fast profile), blockMesh, cfMesh hex-dominant, tetrahedral, polyhedral and poly-hexcore, and Gmsh tetrahedra with prism layers. 2D planar and axisymmetric.</dd></div>
+      <div><dt>Physics</dt><dd>Steady or transient. Laminar, k-ε, realizable k-ε, k-ω SST and more, with the energy equation. Conjugate heat transfer across fluids and solids. Species transport and combustion.</dd></div>
+      <div><dt>Solvers</dt><dd><code>foamRun</code> and <code>foamMultiRun</code> over MPI; coupledSimpleFoam on CPU cores or one GPU; gpuSimpleFoam on one GPU; the pressure on the GPU with AmgX or gpuAMG for any foamRun case.</dd></div>
+      <div><dt>Fast mode</dt><dd>A lattice-Boltzmann preview on the GPU, drawn live in a plane, with LES closures, and Confirm for a converged laminar answer on the same cells. Needs a graphics card, and a part modelled in the app.</dd></div>
+      <div><dt>Boundaries</dt><dd>Inlets, outlets, walls and symmetry planes. A value can be constant or follow a table, a sine or a pulse in time.</dd></div>
+      <div><dt>Results</dt><dd>Slices, clips, iso-surfaces, wall-following streamlines, vectors, probes, line plots, a Streams table for flow, pressure drop and heat, reports, picture export, and a time slider for transient runs.</dd></div>
+      <div><dt>Automation</dt><dd>The window, the <code>stokes</code> command, a local server and an MCP server share one API, so scripts and AI agents can set up and run a case. A Claude Code plugin is in the repository.</dd></div>
       <div><dt>Units</dt><dd>Every value carries a unit. Type <code>2 [m/s]</code> or <code>U_in * 1.5</code>.</dd></div>
-      <div><dt>Automation</dt><dd>The window, the <code>stokes</code> command and a local server share one API, so scripts and LLM agents can drive a case.</dd></div>
       <div><dt>Installer</dt><dd><span class="no">Not yet.</span> Stokes runs from source with Python 3.13 or 3.14; on Windows one setup script does it. Version 0.0.1.dev0, pre-alpha.</dd></div>
       <div><dt>Licence</dt><dd>Free for noncommercial use under PolyForm Noncommercial. Source-available, not open source. Commercial licences on request.</dd></div>
     </dl>
@@ -375,12 +335,14 @@ source /opt/openfoam14/etc/bashrc &amp;&amp; .venv/bin/python -m stokes.app</cod
   <div class="wrap">
     <h2 class="headline" id="faq-title">Questions.</h2>
     <div class="faq">
+      <details><summary>Can an AI agent really set up a case?</summary>
+        <p>Yes. Every action in the app is an API command, and the MCP server exposes them as tools. The video at the top is an agent building, meshing and solving a case from an empty project, with Stokes checking its work as it goes. You can open the project afterwards and carry on by hand.</p></details>
+      <details><summary>Do I need an NVIDIA GPU?</summary>
+        <p>Only for the GPU engines. Every case also runs on CPU cores with OpenFOAM’s own solvers. Fast mode needs a graphics card of any make, and can fall back to the CPU slowly.</p></details>
       <details><summary>Does it need WSL on Windows?</summary>
         <p>No. It drives <a href="https://dhanninacs.github.io/foamWin/" data-track="out_foamwin_faq" data-track-label="FoamWin (FAQ)">FoamWin</a>, a native Windows build of OpenFOAM&nbsp;14, directly. There is no WSL, virtual machine or Docker layer.</p></details>
       <details><summary>Can I trust Fast mode’s numbers?</summary>
-        <p>Treat it as a preview. On a ball in a duct its pressure drop was 4&nbsp;% from OpenFOAM’s. On a fine gyroid core, where the passages are only a few cells wide, it read about 2 to 3 times the solved pressure drop and heat. Run the case in OpenFOAM before you rely on a number.</p></details>
-      <details><summary>Can it run transient cases?</summary>
-        <p>Yes. Switch the Run card to transient, and give an inlet, outlet or wall a value that changes in time if the case needs one: a table pasted from a spreadsheet, a sine or a pulse. The results get a time slider and Play.</p></details>
+        <p>Treat it as a preview. On a ball in a duct its pressure drop was 4&nbsp;% from OpenFOAM’s; on a fine gyroid core it read 2 to 3 times the solved values. Run the case in OpenFOAM, on the CPU or the GPU, before you rely on a number.</p></details>
       <details><summary>Does it replace OpenFOAM?</summary>
         <p>No. You install OpenFOAM separately. Stokes writes the case, runs your OpenFOAM tools as separate processes and reads the results back. It never bundles or links OpenFOAM.</p></details>
       <details><summary>Can I use my own OpenFOAM cases?</summary>
