@@ -126,7 +126,18 @@
   border-radius: 3px;
 }
 .colormap-picker {
-  width: 260px;
+  width: 280px;
+}
+/* The list of sixteen maps fits a laptop screen and scrolls past that. */
+.colormap-picker .field-picker-list {
+  max-height: min(440px, 60vh);
+}
+.colormap-cvd {
+  display: inline-flex;
+  color: var(--text-faint);
+}
+.colormap-row[aria-selected="true"] .colormap-cvd {
+  color: var(--accent-ink);
 }
 .colormap-row {
   display: flex;

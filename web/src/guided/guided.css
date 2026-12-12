@@ -254,8 +254,12 @@
   pointer-events: none;
 }
 /* The legend is the viewport's own component; here it is part of the stack instead of a corner overlay. */
-.guided-stack .field-legend {
-  position: static;
+.guided-stack .field-legend,
+.guided-stack .field-legend-chip {
+  /* In the stack's flow, and the frame its hover toolbar is placed in; a moved legend's inline `fixed` wins. */
+  position: relative;
+  top: auto;
+  left: auto;
   align-self: flex-start;
   flex-shrink: 0;
 }
@@ -354,8 +358,36 @@
   flex-direction: column;
   gap: 8px;
 }
+/* The way to the settings beyond the card: quiet, under the card's own controls, its tooltip naming what. */
+.guided-more-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  align-self: flex-start;
+  margin-top: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.guided-more-link:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+/* The step's main action stays in reach: when the card scrolls (Results with its Analyse block, a
+   short window) the footer pins to the card's bottom edge instead of scrolling half out of it
+   (measured 2026-11-25: Results' "Next: Optimise" showed 9 of its 30 px at 1600x960). The negative
+   bottom offset matches the card's bottom padding so the pinned bar sits flush with the edge. */
 .guided-card-foot {
+  position: sticky;
+  bottom: -12px;
+  z-index: 1;
   display: flex;
+  margin: 0 -12px -12px;
+  padding: 8px 12px 12px;
+  background: linear-gradient(to bottom, transparent, var(--panel-solid) 8px);
 }
 .guided-card-foot .btn {
   flex: 1;
@@ -556,48 +588,55 @@
   border-radius: 9px;
   font-size: 12px;
 }
+/* The six looks as one segmented control (the iOS / Figma pattern): a recessed track, the chosen look a raised
+   chip on it, so the choice reads as one of six rather than six separate buttons (2026-11-25). */
 .looks-tiles {
   display: grid;
   grid-template-columns: repeat(6, 1fr);
-  gap: 4px;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--track);
+  box-shadow: inset 0 0 0 1px var(--panel-border);
 }
 .looks-tile {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
+  gap: 3px;
   min-width: 0;
-  min-height: 46px;
+  min-height: 44px;
   padding: 5px 1px 4px;
-  border: 1px solid var(--panel-border);
-  border-radius: var(--radius-sm);
-  background: var(--track);
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
   color: var(--text-muted);
   font-size: 10.5px;
   cursor: pointer;
   transition:
     background 140ms ease,
     color 140ms ease,
-    border-color 140ms ease;
+    box-shadow 140ms ease;
 }
 .looks-tile:hover {
   background: var(--hover);
-  border-color: var(--panel-border-strong);
   color: var(--text);
 }
 .looks-tile[aria-pressed="true"] {
-  border-color: var(--accent);
-  background: var(--accent-soft);
+  background: var(--panel-solid);
   color: var(--accent-ink);
   font-weight: 600;
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.25),
+    inset 0 0 0 1px var(--panel-border-strong);
 }
 .looks-tile:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
 .looks-tile[aria-disabled="true"] {
-  opacity: 0.45;
+  opacity: 0.4;
   cursor: default;
 }
 .looks-controls,
@@ -605,10 +644,6 @@
   display: flex;
   flex-direction: column;
   gap: 5px;
-}
-.looks-legend {
-  padding-top: 7px;
-  border-top: 1px solid var(--panel-border);
 }
 .looks-row {
   display: flex;
@@ -723,6 +758,22 @@
   border-top: 1px solid var(--panel-border);
   list-style: none;
 }
+/* An open time-profile editor (ADR-0022 addendum 2026-11-24) lets the list grow to show it whole. */
+.guided-bnds:has(.guided-bnd-editor) {
+  max-height: none;
+}
+.guided-bnd-editor {
+  padding: 2px 0 6px;
+}
+/* A varying value's summary takes the value's place and ends in an ellipsis; the full line is its title. */
+.guided-bnd .guided-bnd-summary {
+  display: block;
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .guided-bnd {
   display: flex;
   align-items: center;
@@ -799,6 +850,12 @@
   flex: 1 1 100%;
   padding-left: 19px;
 }
+/* With species (ADR-0052) the inlet's composition takes a third line: a mixture text needs the width. */
+.guided-bnd[data-temp] .guided-bnd-composition {
+  order: 2;
+  flex: 1 1 100%;
+  padding-left: 19px;
+}
 .guided-assign-cap {
   flex: 1;
   padding-left: 2px;
@@ -869,4 +926,218 @@
   color: var(--text-muted);
   text-align: left;
   padding-left: 12px;
+}
+
+/* The Run card's steady or transient switch and a transient run's times (ADR-0022 addendum 2026-11-24). */
+.guided-run-time {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+/* The note that a value varies on a steady run: a warning, so it carries the amber 7 px dot. */
+.guided-run-time-warn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.guided-run-time-warn .dot {
+  flex: none;
+}
+.guided-run-time-warn .note-line {
+  margin: 0;
+}
+/* A time the server or the box refused, under its field, in the danger colour (DESIGN.md: errors inline). */
+.guided-run-time-error {
+  margin-top: -2px;
+  color: var(--danger);
+  font-size: 11.5px;
+  line-height: 1.3;
+}
+/* How many frames the run writes, and a finer interval when it writes too few. */
+.guided-run-time-frames {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.guided-run-time-frames .note-line {
+  margin: 0;
+}
+
+/* ------------------------------------------------------------------ the Results card as an inspector */
+/* The field on top, then sections that fold with a one-line summary (Figma's design panel, ParaView's
+   Properties groups), the key numbers as stat tiles, and the tools as one icon row (2026-11-25). */
+.results-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.results-section {
+  border-top: 1px solid var(--panel-border);
+  padding-top: 2px;
+}
+.results-section-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.results-section-toggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.results-section-toggle:hover {
+  color: var(--text);
+}
+.results-section-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.results-section-chevron {
+  flex: none;
+  transition: transform 160ms ease;
+}
+.results-section[data-open="true"] .results-section-chevron {
+  transform: rotate(90deg);
+}
+.results-section-summary {
+  min-width: 0;
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--text-faint);
+  font-size: 11px;
+  font-weight: 450;
+  letter-spacing: 0;
+  text-overflow: ellipsis;
+  text-transform: none;
+  white-space: nowrap;
+}
+.results-section-swatch {
+  flex: none;
+  width: 34px;
+  height: 8px;
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25);
+}
+.results-section-body {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 2px 0 8px;
+}
+.results-section-body[hidden] {
+  display: none;
+}
+/* The section's header names the Analyse block, so the block's own small heading would say it twice. */
+.results-section .analyse-head {
+  display: none;
+}
+.results-mini-title {
+  margin-bottom: 6px;
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.results-mini-title .streams-when {
+  letter-spacing: 0;
+  text-transform: none;
+  font-weight: 450;
+}
+
+/* Key numbers: each figure large with its name small above it, the way a dashboard reads at a glance. */
+.streams--tiles {
+  padding-top: 8px;
+  border-top: 1px solid var(--panel-border);
+}
+.stream-block + .stream-block {
+  margin-top: 8px;
+}
+.stream-name {
+  margin-bottom: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.stat-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+  gap: 6px;
+}
+.stat-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 7px 9px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--track);
+  box-shadow: inset 0 0 0 1px var(--panel-border);
+}
+.stat-label {
+  color: var(--text-muted);
+  font-size: 10.5px;
+}
+.stat-value {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.streams-temps-line {
+  margin: 5px 0 0;
+  font-size: 11px;
+}
+.streams--tiles .streams-balance {
+  margin: 6px 0 0;
+}
+
+/* The tools as one row of icon buttons with a word under each. */
+.results-tools {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--panel-border);
+}
+.results-tools > * {
+  min-width: 0;
+}
+.btn.results-tool {
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  width: 100%;
+  height: auto;
+  min-height: 46px;
+  padding: 6px 0 5px;
+  font-size: 10.5px;
+  font-weight: 500;
+  text-decoration: none;
+}
+.btn.results-tool svg {
+  color: var(--text-muted);
+}
+.btn.results-tool:hover svg,
+.btn.results-tool.active svg {
+  color: var(--accent-ink);
 }

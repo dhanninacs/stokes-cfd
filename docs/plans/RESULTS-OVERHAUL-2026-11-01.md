@@ -1,7 +1,7 @@
 # Results overhaul: publication-level post-processing in the present GUI (2026-11-01)
 
 Owner's ask (2026-11-01): *the results need a massive overhaul; the present one is not up to the
-task; take notes and inspiration from the previous Stokes post-processor (`E:\CFD\TEMP\Chandra\A2A`)
+task; take notes and inspiration from the previous Stokes post-processor (a local copy, not in the repository)
 and apply the post-processing improvements within the present GUI; we should be able to produce
 publication-level post-processor images after this.* House rule for all of it: **a few words on the
 control, the sentence in the tooltip.**

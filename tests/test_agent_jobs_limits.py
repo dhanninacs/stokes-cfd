@@ -251,8 +251,9 @@ def test_a_log_over_the_limit_is_cut_and_ends_with_a_marker(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """**B7.** The step is killed and failed, and the file on disk is cut back to the limit and ends
-    with a marker that says so."""
+    with a marker that says so. Lines too short to name a flood go on to the hard limit."""
     monkeypatch.setattr(jobs, "MAX_LOG_BYTES", 4096)
+    monkeypatch.setattr(jobs, "MAX_HEALTHY_LOG_BYTES", 4096)
     killed: list[bool] = []
     monkeypatch.setattr(JobStore, "_kill_group", lambda self, process: killed.append(True))
     outcome, events, log_path = drive_wait(tmp_path, "aaaaaaaaa\n" * 3000, StubProcess(None))
@@ -265,6 +266,55 @@ def test_a_log_over_the_limit_is_cut_and_ends_with_a_marker(
     assert any(jobs.LOG_TRUNCATED_MARKER in event["lines"] for event in events), (
         "the marker is part of the stream too"
     )
+
+
+def test_a_log_over_the_limit_names_the_line_that_filled_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The failure says which message repeated (its numbers aside), as a reacting run's thermo
+    warning did, so the reason is in the error and not only in a 64 MB file."""
+    monkeypatch.setattr(jobs, "MAX_LOG_BYTES", 8192)
+    monkeypatch.setattr(JobStore, "_kill_group", lambda self, process: None)
+    warning = "".join(
+        f"--> FOAM Warning :\n    attempt to use janafThermo out of temperature range "
+        f"290 -> 3500;  T = {3500 + i * 0.37:.4f}\nTime = {i}e-06s\n"
+        for i in range(400)
+    )
+    outcome, _events, _path = drive_wait(tmp_path, warning, StubProcess(None))
+    error = outcome[2]
+    assert error is not None and error["code"] == "agent.log_limit"
+    assert "janafThermo out of temperature range" in error["repeated"]
+    assert "janafThermo" in error["message"]
+    plain = tmp_path / "plain.log"
+    plain.write_text("".join(f"distinct words {chr(65 + i % 26)}{i // 26}x\n" for i in range(9)))
+    assert jobs.flooding_line(plain) is None  # nothing repeats: no line is named
+
+
+def test_a_healthy_log_past_the_limit_runs_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A solver log that is long but varied (a reacting PIMPLE run's residual lines) passes
+    `MAX_LOG_BYTES` and the step ends `done` with its log whole; a log whose tail is one repeated
+    message is still stopped there. Measured shares: a healthy tail's commonest line 17 %."""
+    monkeypatch.setattr(jobs, "MAX_LOG_BYTES", 8192)
+    killed: list[bool] = []
+    monkeypatch.setattr(JobStore, "_kill_group", lambda self, process: killed.append(True))
+    species = ("H2", "O2", "H2O", "OH", "HO2", "H2O2", "N2")
+    nl = "\n"
+    healthy = "".join(
+        f"Time = {i}e-05s{nl}"
+        + "".join(
+            f"smoothSolver:  Solving for {s}, Initial residual = {i}e-4, No Iterations 3{nl}"
+            for s in species
+        )
+        + f"GAMG:  Solving for p, Initial residual = {i}e-3, No Iterations 4{nl}"
+        + f"ExecutionTime = {i}.5 s  ClockTime = {i} s{nl}"
+        for i in range(300)
+    )
+    outcome, _events, log_path = drive_wait(tmp_path, healthy, StubProcess(0))
+    assert outcome[0] == "done" and not killed
+    assert log_path.stat().st_size > 8192 and jobs.LOG_TRUNCATED_MARKER not in log_path.read_text()
+    assert jobs.flooding_line(log_path) is None
 
 
 def test_a_log_line_longer_than_a_chunk_still_makes_progress(

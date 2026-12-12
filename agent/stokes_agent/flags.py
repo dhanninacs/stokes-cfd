@@ -67,6 +67,20 @@ POSITIONAL: dict[str, str] = {
     "gmshToFoam": r"constant/domain\.msh",
 }
 
+#: Utilities whose whole argument list is fixed: the job gives exactly these, in this order, or is
+#: refused. **`chemkinToFoam` (ADR-0052)** takes five paths and no flags: the case's three CHEMKIN
+#: inputs and the two dictionaries it writes, all inside `constant/`, so it can be pointed at no
+#: other file.
+PINNED_ARGV: dict[str, tuple[str, ...]] = {
+    "chemkinToFoam": (
+        "constant/chemkin/chem.inp",
+        "constant/chemkin/therm.dat",
+        "constant/chemkin/transport",
+        "constant/reactions",
+        "constant/thermo",
+    ),
+}
+
 
 @dataclass(frozen=True)
 class FlagSpec:
@@ -173,10 +187,27 @@ ALLOWED_FLAGS: dict[str, dict[str, FlagSpec]] = {
     # **coupledSimpleFoam takes nothing** (ADR-0044): the case directory is its whole input, and a
     # parallel run (`-parallel`) is a later step with its own reason.
     "coupledSimpleFoam": {},
+    # ADR-0049: the GPU build takes one region at most: a conjugate case is solved on its fluid
+    # region (`-region <fluid>`), whose `COUPLED/solidRegions` names the solids. A plain word, so
+    # it cannot be a path.
+    "coupledSimpleFoamAmgX": {
+        "-region": FlagSpec(
+            1,
+            pattern=r"^[A-Za-z][A-Za-z0-9_]{0,63}$",
+            why="the fluid region of a conjugate case",
+        ),
+    },
+    # ADR-0054: gpuSimpleFoam takes nothing; the case directory is its whole input.
+    "gpuSimpleFoam": {},
     # **Only the final fields**: the coupled run's monitors are the `controlDict` functions,
     # evaluated once on the last time (`-func`/`-funcs` would let a job name any function object).
     "foamPostProcess": {
         "-latestTime": FlagSpec(0, why="evaluate the monitors on the final fields only"),
+        "-region": FlagSpec(
+            1,
+            pattern=r"^[A-Za-z][A-Za-z0-9_]{0,63}$",
+            why="a conjugate case's monitors are on its fluid region (ADR-0049)",
+        ),
     },
     # **The one flag with a value**, and its value is pinned: `foamRun` cannot run without a
     # solver name, and any solver other than the ones Stokes writes a case for would need a
@@ -184,8 +215,9 @@ ALLOWED_FLAGS: dict[str, dict[str, FlagSpec]] = {
     "foamRun": {
         "-solver": FlagSpec(
             1,
-            pattern=r"^(incompressibleFluid|fluid)$",
-            why="the solvers Stokes writes a case for (incompressibleFluid, fluid)",
+            pattern=r"^(incompressibleFluid|fluid|multicomponentFluid)$",
+            why="the solvers Stokes writes a case for (incompressibleFluid, fluid, "
+            "multicomponentFluid)",
         ),
     },
 }

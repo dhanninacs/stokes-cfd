@@ -12,9 +12,10 @@ from pathlib import Path
 import pytest
 
 from stokes_agent.geo_lint import lint_geo
+from stokes_agent.jobs import Step, _gmsh_without_netgen, _StepParser
 from stokes_agent.lint import lint_file
 from stokes_agent.native_env import gmsh_tool
-from stokes_agent.parsers.gmsh import GmshParser
+from stokes_agent.parsers.gmsh import GmshParser, only_missing_netgen
 
 # ------------------------------------------------------------------ the grammar
 
@@ -142,6 +143,60 @@ def test_the_parser_reads_a_clean_run_and_never_raises() -> None:
     report = parser.report()
     assert report["errors"] == [] and report["layers"] == 0
     assert report["nodes"] == 839
+
+
+#: The end of a run on a Gmsh built without Netgen (Ubuntu's 4.12.1): the mesh is made and saved.
+NO_NETGEN_LOG = """\
+Info    : Optimizing mesh (Netgen)...
+Error   : Netgen optimizer is not compiled in this version of Gmsh
+Info    : 3121 nodes 16933 elements
+Error   : ------------------------------
+Error   : Mesh generation error summary
+Error   :     0 warnings
+Error   :     1 error
+Error   : Check the full log for details
+Error   : ------------------------------
+Info    : Writing 'system/../constant/domain.msh'...
+"""
+
+
+def _step(argv: tuple[str, ...], log: str) -> tuple[Step, _StepParser]:
+    parser = GmshParser()
+    parser.feed(log.splitlines())
+    return Step("gmsh", argv), _StepParser("gmsh", parser)
+
+
+def test_a_gmsh_without_netgen_that_saved_its_mesh_is_done(tmp_path: Path) -> None:
+    """Its one error is the missing optimiser, and the mesh it saved is whole (ADR-0043)."""
+    step, parser = _step(("gmsh", "-nopopup", "system/domain.geo", "-"), NO_NETGEN_LOG)
+    assert only_missing_netgen(parser.report())
+    assert not _gmsh_without_netgen(step, tmp_path, parser), "no mesh file, so not done"
+    (tmp_path / "constant").mkdir()
+    (tmp_path / "constant" / "domain.msh").write_text("$MeshFormat\n")
+    assert _gmsh_without_netgen(step, tmp_path, parser)
+
+
+def test_any_other_gmsh_error_or_program_still_fails(tmp_path: Path) -> None:
+    (tmp_path / "constant").mkdir()
+    (tmp_path / "constant" / "domain.msh").write_text("$MeshFormat\n")
+    step, parser = _step(("gmsh", "-nopopup", "system/domain.geo", "-"), LOG)
+    assert not _gmsh_without_netgen(step, tmp_path, parser)
+    both = NO_NETGEN_LOG + "Error   : Invalid boundary mesh on surface 4\n"
+    step, parser = _step(("gmsh", "-nopopup", "system/domain.geo", "-"), both)
+    assert not _gmsh_without_netgen(step, tmp_path, parser)
+    step, parser = _step(("gmshToFoam", "constant/domain.msh"), NO_NETGEN_LOG)
+    assert not _gmsh_without_netgen(step, tmp_path, parser)
+
+
+def test_the_mesh_result_says_netgen_was_skipped() -> None:
+    from stokes.mesh.service import _gmsh_notes
+
+    parser = GmshParser()
+    parser.feed(NO_NETGEN_LOG.splitlines())
+    notes = _gmsh_notes({"reports": {"gmsh": parser.report()}})
+    assert len(notes) == 1 and "Netgen" in notes[0]
+    assert _gmsh_notes({"reports": {"gmsh": {"errors": []}}}) == []
+    assert _gmsh_notes({}) == []
 
 
 # ------------------------------------------------------------------ finding gmsh.exe

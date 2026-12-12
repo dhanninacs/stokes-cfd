@@ -93,7 +93,7 @@ def test_the_mesh_and_solver_host_fields_accept_the_wsl_form() -> None:
 
 @pytest.mark.skipif(os.name != "nt", reason="a /mnt path only exists for a Windows host")
 def test_a_windows_path_becomes_a_mnt_path() -> None:
-    assert _to_wsl_path(Path(r"D:\WSL\OF14_windows\agent")) == "/mnt/d/WSL/OF14_windows/agent"
+    assert _to_wsl_path(Path(r"D:\work\agent")) == "/mnt/d/work/agent"
     # A path with a space is not split, because `env` receives it as one argv.
     assert _to_wsl_path(Path(r"C:\Data\a b\stokes")) == "/mnt/c/Data/a b/stokes"
     with pytest.raises(RunnerUnavailable):
@@ -146,6 +146,20 @@ def test_a_discovered_distribution_appears_in_the_names(monkeypatch: pytest.Monk
     """
     monkeypatch.setattr("stokes_agent.probe.wsl_distros", lambda: ["Ubuntu", "Debian"])
     assert wsl_host_names() == ["wsl:Ubuntu", "wsl:Debian"]
+
+
+def test_docker_and_rancher_distributions_are_not_hosts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Docker Desktop and Rancher Desktop install WSL distributions for their own engines; OpenFOAM
+    never runs there, so Settings does not offer them."""
+    names = [
+        "Ubuntu-24.04",
+        "docker-desktop",
+        "docker-desktop-data",
+        "rancher-desktop",
+        "Docker-Desktop",
+    ]
+    monkeypatch.setattr("stokes_agent.probe.wsl_distros", lambda: names)
+    assert wsl_host_names() == ["wsl:Ubuntu-24.04"]
 
 
 class _FakeWslChild:

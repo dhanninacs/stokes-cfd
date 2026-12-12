@@ -238,7 +238,7 @@ def test_the_closure_is_shear_improved_until_the_cells_are_coarse() -> None:
         "shear_improved"
     )
     with pytest.raises(FastInvalid, match="closure"):
-        lattice.scaling_for(1e-4, 0.5, 1e-6, closure="wale")
+        lattice.scaling_for(1e-4, 0.5, 1e-6, closure="k-epsilon")
 
 
 def test_the_runner_takes_a_closure_and_refuses_an_unknown_one() -> None:
@@ -288,6 +288,49 @@ def test_fast_mode_can_be_switched_off_by_the_environment(monkeypatch: pytest.Mo
     assert caught.value.details["reason"] == "disabled"
 
 
+def test_a_gpu_without_compute_shaders_is_refused_by_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    """WSL's d3d12 OpenGL driver reaches the real GPU but has no compute shaders (every compute
+    limit is 0, measured): Fast mode says so instead of failing at its first pipeline."""
+    import sys
+    import types
+
+    from stokes.fast.device import DISABLE_ENV, open_device
+    from stokes.fast.errors import FastUnavailable
+
+    adapter = types.SimpleNamespace(
+        info={
+            "device": "D3D12 (Intel UHD)",
+            "backend_type": "OpenGL",
+            "adapter_type": "Integrated",
+        },
+        limits={"max-compute-invocations-per-workgroup": 0, "max-storage-buffer-binding-size": 1},
+        features=set(),
+    )
+    fake = types.SimpleNamespace(
+        gpu=types.SimpleNamespace(request_adapter_sync=lambda **_: adapter)
+    )
+    monkeypatch.delenv(DISABLE_ENV, raising=False)
+    monkeypatch.setitem(sys.modules, "wgpu", fake)
+    with pytest.raises(FastUnavailable, match="compute shaders") as caught:
+        open_device()
+    assert caught.value.details["reason"] == "no_compute"
+
+
+def test_a_grid_too_big_for_the_gpus_binding_is_refused_by_name() -> None:
+    """Measured on a 128 MiB adapter: a fidelity-5 grid reached wgpu and failed its bind group."""
+    import types
+
+    from stokes.fast.device import Lattice
+    from stokes.fast.errors import FastInvalid
+    from stokes.fast.grid import grid_for
+
+    grid = grid_for((0.0, 0.0, 0.0), (0.012, 0.006, 0.006), 5)
+    small = types.SimpleNamespace(limits={"max-storage-buffer-binding-size": 1024})
+    with pytest.raises(FastInvalid, match="more than this GPU binds") as caught:
+        Lattice(small, grid)
+    assert caught.value.details["max_binding"] == 1024
+
+
 def test_a_run_is_not_steady_while_its_heat_still_moves() -> None:
     """A heated solid warms long after the flow has settled: the streams' heat is watched too."""
     from stokes.fast.steady import Sample, steady
@@ -324,7 +367,8 @@ def test_the_walls_keep_a_cells_mass_and_the_guard_holds_the_speed_alone() -> No
     """What the interpolated walls return less what was sent to them comes off the rest population
     (they lost a tenth of the flow in channels eight cells wide), and the density is not capped:
     with the incompressible equilibrium it is the pressure alone."""
-    from stokes.fast.wgsl import compile_field, step_shader
+    from stokes.fast.kernel import step_shader
+    from stokes.fast.wgsl import compile_field
 
     step = step_shader([(compile_field("_0 var-x"), False)], 8, 8)
     assert step.count("leak += f") == 18 and "  f0 -= leak;" in step
@@ -486,7 +530,7 @@ def test_a_duct_with_walls_at_one_temperature_gives_its_nusselt_number() -> None
     case = FastCase(text, (0, 0, 0), (length, side, side), ports, nu, zones=(zone,), thermal=True)
     runner = FastRunner(lambda *_a, **_k: None)
     runner.configure(axis=1)
-    runner.start(case, fidelity=2)
+    runner.start(case, fidelity=2, hold=False)  # it waits for a step count, which a hold stalls
     try:
         _steps(runner, 30_000)
         frame = runner.frame()
@@ -533,7 +577,7 @@ def test_two_solid_layers_conduct_as_resistances_in_series() -> None:
     case = FastCase(first, (0, 0, 0), (0.01, side, side), ports, 1e-6, zones=zones, thermal=True)
     runner = FastRunner(lambda *_a, **_k: None)
     runner.configure(axis=2)
-    runner.start(case, fidelity=1)
+    runner.start(case, fidelity=1, hold=False)
     try:
         _steps(runner, 30_000)
         frame = runner.frame()
@@ -562,7 +606,7 @@ def test_a_counter_flow_exchanger_balances_and_meets_effectiveness_ntu() -> None
     the two fluids keep their own flow rates."""
     case = _counterflow()
     runner = FastRunner(lambda *_a, **_k: None)
-    runner.start(case, fidelity=1)
+    runner.start(case, fidelity=1, hold=False)
     try:
         _steps(runner, 25_000)
         frame = runner.frame()

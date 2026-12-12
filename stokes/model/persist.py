@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -220,6 +221,15 @@ def save_recovery(project: Project, path: str | Path) -> Path:
         raise PersistenceError(f"no project at {folder} to keep a recovery copy for")
     target = folder / RECOVERY_FILE
     _write_atomic(target, project)
+    # **Stamped newer than the project file, explicitly.** Linux stamps a file from a coarse kernel
+    # clock (about 4 ms a tick), so a save and an autosave in one tick had equal mtimes and the
+    # copy was not offered (`recovery_time` wants it newer); measured on ext4 in WSL.
+    try:
+        saved = (folder / PROJECT_FILE).stat().st_mtime_ns
+        stamp = max(time.time_ns(), saved + 1)
+        os.utime(target, ns=(stamp, stamp))
+    except OSError as exc:
+        raise PersistenceError(f"cannot stamp {target}: {exc}") from exc
     return target
 
 
@@ -231,11 +241,11 @@ def recovery_time(path: str | Path) -> float | None:
     """
     folder = project_dir(path)
     try:
-        written = (folder / RECOVERY_FILE).stat().st_mtime
-        saved = (folder / PROJECT_FILE).stat().st_mtime
+        written = (folder / RECOVERY_FILE).stat().st_mtime_ns
+        saved = (folder / PROJECT_FILE).stat().st_mtime_ns
     except OSError:
         return None
-    return written if written > saved else None
+    return written / 1e9 if written > saved else None
 
 
 def load_recovery(path: str | Path, node_registry: NodeTypeRegistry | None = None) -> Project:

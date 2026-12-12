@@ -300,12 +300,13 @@ def snapshot_for(session: Session, settings: Node, *, project: Project | None = 
     # stand-in keeps working on the inline path.
     extra: dict[str, Any] = {} if project is None else {"project": project}
     if mesher == "snappy":
-        from stokes.mesh.conjugate import build_conjugate_snapshot, is_conjugate
+        from stokes.mesh.conjugate import build_conjugate_snapshot, meshes_regions
 
         tree = project if project is not None else session.require_project()
         # **More than one region with a body is a multi-region mesh** (ADR-0042). The other
-        # meshers still mesh the domain part alone.
-        if str(_params(settings, registry)["domain"]) == "part" and is_conjugate(tree):
+        # meshers still mesh the domain part alone. The rule is `meshes_regions`, which the
+        # set-up check and the time profiles ask too.
+        if meshes_regions(mesher, str(_params(settings, registry)["domain"]), tree):
             return build_conjugate_snapshot(session, settings, **extra)
         return build_snappy_snapshot(session, settings, **extra)
     if mesher in CFMESH_MESHERS:
@@ -405,7 +406,14 @@ def build_snappy_snapshot(  # noqa: PLR0915 - one read, in order
     """
     from stokes.geometry.inside import inside_point_or_coarse
     from stokes.geometry.store import GeometryStore
-    from stokes.mesh.drivers.snappy import SNAP_CONTROLS, Feature, SnappySnapshot
+    from stokes.mesh.drivers.snappy import (
+        CELLS_BETWEEN_LEVELS,
+        FAST_CELLS_BETWEEN_LEVELS,
+        FAST_SNAP_CONTROLS,
+        SNAP_CONTROLS,
+        Feature,
+        SnappySnapshot,
+    )
     from stokes.model import registry
 
     project = project if project is not None else session.require_project()
@@ -414,6 +422,10 @@ def build_snappy_snapshot(  # noqa: PLR0915 - one read, in order
     margin = float(own["margin"])
     domain = str(own["domain"])
     max_cells = int(own["max_cells"])
+    speed = str(own.get("speed", "balanced"))
+    fast = speed == "fast"
+    snap_controls = FAST_SNAP_CONTROLS if fast else SNAP_CONTROLS
+    cells_between = FAST_CELLS_BETWEEN_LEVELS if fast else CELLS_BETWEEN_LEVELS
     two = from_settings(own)
     if two is not None:
         _refuse_snappy_two_d(two, domain)
@@ -450,7 +462,9 @@ def build_snappy_snapshot(  # noqa: PLR0915 - one read, in order
             settings_id=str(settings.id),
             domain_part=None,
             domain="box",
-            snap_controls=SNAP_CONTROLS,
+            speed=speed,
+            snap_controls=snap_controls,
+            cells_between_levels=cells_between,
         )
 
     part_node = _part(project, own["domain_part"])
@@ -595,7 +609,9 @@ def build_snappy_snapshot(  # noqa: PLR0915 - one read, in order
         domain_bbox=part_bbox,
         surface_areas=surface_areas,
         surface_targets=surface_targets,
-        snap_controls=SNAP_CONTROLS,
+        speed=speed,
+        snap_controls=snap_controls,
+        cells_between_levels=cells_between,
         surface_triangles=surface_triangles,
         surface_faces=surface_faces,
         two_d=two_d,

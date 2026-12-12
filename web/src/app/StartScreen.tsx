@@ -128,7 +128,17 @@ export default function StartScreen() {
 
   // One card per project, however its path was spelled; a location long enough to tell same-named projects apart.
   const unique = useMemo(() => dedupeRecent(recent), [recent]);
-  const cards = recentCards(unique);
+  // **A project whose folder has gone is not a card.** Test runs and deleted folders left seven grey
+  // "duct · Not found" cards above the one real project (2026-11-25); they are one quiet line now,
+  // with a button that takes them off the list.
+  const present = useMemo(() => unique.filter((r) => r.exists), [unique]);
+  const missing = useMemo(() => unique.filter((r) => !r.exists), [unique]);
+  const cards = recentCards(present);
+  const forgetMissing = () => {
+    void Promise.all(missing.map((row) => execute("project.recent.remove", { path: row.path })))
+      .then(refresh)
+      .catch(() => setProblem("Those entries could not be removed."));
+  };
   const locations = useMemo(() => recentLocations(unique), [unique]);
   const now = Date.now();
   const startNew = () => {
@@ -181,7 +191,7 @@ export default function StartScreen() {
         <section className="start-section" aria-labelledby="start-recent-title">
           <header className="start-section-head">
             <h2 id="start-recent-title">Recent</h2>
-            {unique.length > 0 && <span className="start-count">{unique.length}</span>}
+            {present.length > 0 && <span className="start-count">{present.length}</span>}
             <button type="button" className="link no-drag" disabled={!connected} onClick={() => setDialog("open")}>Show all</button>
           </header>
           {cards.length === 0 ? (
@@ -213,6 +223,16 @@ export default function StartScreen() {
                 );
               })}
             </ul>
+          )}
+          {missing.length > 0 && (
+            <p className="start-missing" data-ws="start-missing">
+              <span title={missing.map((row) => row.path).join("\n")}>
+                {missing.length === 1 ? "1 recent project was moved or deleted" : `${missing.length} recent projects were moved or deleted`}
+              </span>
+              <button type="button" className="link no-drag" disabled={!connected} onClick={forgetMissing}>
+                Clear
+              </button>
+            </p>
           )}
         </section>
 

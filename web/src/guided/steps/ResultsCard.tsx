@@ -22,7 +22,7 @@
  * Geometry card remembers its guesses, so a user's own choice is never overruled by a later run.
  */
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { Box, Layers, Mountain, MoveUpRight, Scissors, Wind, type LucideIcon } from "lucide-react";
+import { Bookmark, Box, Crosshair, FileText, ImageDown, Layers, Mountain, MoveUpRight, Scissors, SlidersHorizontal, Spline, Wind, type LucideIcon } from "lucide-react";
 import { Button } from "../../components/ui";
 import { Tooltip } from "../../components/Tooltip";
 import { NO_FIELD, SMOOTH, chooseField, effectiveRange, parseRangeInput, setBandCount, setView } from "../../panels/fieldsModel";
@@ -32,7 +32,6 @@ import { LOOKS, DEFAULT_PREFS, activationActions, activeLook, controlActions, co
 import { createDebounce } from "../../panels/sliceModel";
 import { openExportDialog } from "../../panels/ExportImageDialog";
 import { openPanel } from "../../panels/panelOpen";
-import { openPanelById } from "../../panels/paletteItems";
 import { probeRows } from "../../panels/probeModel";
 import { showResults, useFieldOptions, useHasFinishedRun } from "../../panels/resultsControl";
 import { runAction } from "../../app/actions";
@@ -45,6 +44,7 @@ import StreamsSummary from "../../panels/StreamsSummary";
 import FieldPicker from "../../panels/FieldPicker";
 import ColormapPicker from "../../panels/ColormapPicker";
 import TimeBlock from "../TimeBlock";
+import TimeScopeChoice from "../../panels/TimeScopeChoice";
 import ShownSurfaces from "../ShownSurfaces";
 import { fitRange } from "../fitRange";
 import { contourLinesOn, linesFor, withContourLines } from "../analyseModel";
@@ -53,6 +53,9 @@ import { reportBlocker, resultChoices, type GuidedStep } from "../guidedModel";
 import { lookContext, lookStateOf, runLooks, type Report } from "../looksControl";
 import { chooseMode } from "../modeStore";
 import { arrangeFor } from "../treeToggle";
+import ResultsSection from "../ResultsSection";
+import { colourSummary, readFolds, writeFolds, type SectionId } from "../resultsSections";
+import { COLORMAPS, gradientCssFor } from "../../state/colormap";
 
 function update(change: (live: ReturnType<typeof useStore.getState>["results"]) => ReturnType<typeof useStore.getState>["results"]): void {
   useStore.setState((s) => {
@@ -205,6 +208,13 @@ export default function ResultsCard({ step }: { step: GuidedStep }) {
   const finished = useHasFinishedRun();
 
   const [prefs, setPrefs] = useState<LookPrefs>(DEFAULT_PREFS);
+  const [folds, setFolds] = useState(readFolds);
+  const toggle = (id: SectionId) =>
+    setFolds((f) => {
+      const next = { ...f, [id]: !f[id] };
+      writeFolds(next);
+      return next;
+    });
   const [note, setNote] = useState<{ text: string; busy: boolean; tip?: string }>({ text: "", busy: false });
   /** The look whose ask is still going: its tile lights and its controls show while the server answers. */
   const [pending, setPending] = useState<LookId | null>(null);
@@ -341,124 +351,172 @@ export default function ResultsCard({ step }: { step: GuidedStep }) {
         </>
       ) : (
         <>
-          <div className="looks-fields">
+          <div className="results-field" data-ws="guided-results-field">
             <Chips<string> label="What colours the model" value={view.field} choices={choices} onChange={chooseOrLoad} wide />
-          </div>
-          <div className="looks-row">
-            <span className="looks-label">Field</span>
             <FieldPicker ws="guided-field-picker" onError={(text) => report(text, false)} />
           </div>
 
-          <div className="looks-tiles" role="group" aria-label="Look" data-ws="guided-looks">
-            {LOOKS.map((look) => {
-              const Icon = ICONS[look.id];
-              const why = availability[look.id];
-              return (
-                <Tooltip key={look.id} label={why ?? look.tip} side="top">
-                  <button
-                    type="button"
-                    className="looks-tile no-drag"
-                    aria-pressed={look.id === shown}
-                    aria-disabled={why !== null ? true : undefined}
-                    data-look={look.id}
-                    data-ws={`guided-look-${look.id}`}
-                    onClick={() => press(look.id)}
-                  >
-                    <Icon size={15} aria-hidden="true" />
-                    <span>{look.label}</span>
-                  </button>
-                </Tooltip>
-              );
-            })}
-          </div>
-
-          <ShownSurfaces />
-          <TimeBlock />
-          <LookControls shown={shown} controls={controls} onChoose={(id, value) => act(shown, id, value)} onSlide={(id, value) => act(shown, id, String(value))} onPress={(id) => act(shown, id, "")} />
+          <ResultsSection title="Display" open={folds.display} onToggle={() => toggle("display")} summary={LOOKS.find((l) => l.id === shown)?.label ?? ""} ws="guided-section-display">
+            <div className="looks-tiles" role="group" aria-label="Look" data-ws="guided-looks">
+              {LOOKS.map((look) => {
+                const Icon = ICONS[look.id];
+                const why = availability[look.id];
+                return (
+                  <Tooltip key={look.id} label={why ?? look.tip} side="top">
+                    <button
+                      type="button"
+                      className="looks-tile no-drag"
+                      aria-pressed={look.id === shown}
+                      aria-disabled={why !== null ? true : undefined}
+                      data-look={look.id}
+                      data-ws={`guided-look-${look.id}`}
+                      onClick={() => press(look.id)}
+                    >
+                      <Icon size={16} aria-hidden="true" />
+                      <span>{look.label}</span>
+                    </button>
+                  </Tooltip>
+                );
+              })}
+            </div>
+            <ShownSurfaces />
+            <TimeBlock />
+            <LookControls shown={shown} controls={controls} onChoose={(id, value) => act(shown, id, value)} onSlide={(id, value) => act(shown, id, String(value))} onPress={(id) => act(shown, id, "")} />
+          </ResultsSection>
           {note.text !== "" && <Note tip={note.tip}>{note.text}</Note>}
 
-          <div className="looks-legend" data-ws="guided-legend">
-            <Tooltip label="Auto follows the run, Fit spreads the colours over what is on screen, Locked freezes the range as it is, Manual lets you type its ends" side="top" describe={false}>
+          <ResultsSection
+            title="Colour scale"
+            open={folds.colour}
+            onToggle={() => toggle("colour")}
+            summary={colourSummary(RANGE_MODE_WORDS[rangeMode], COLORMAPS[legend.map].label, legend.reverse, legend.bands, linesOn === true)}
+            trailing={<span className="results-section-swatch" style={{ background: gradientCssFor(legend.map, legend.reverse, "to right") }} aria-hidden="true" />}
+            ws="guided-section-colour"
+          >
+            <div className="looks-legend" data-ws="guided-legend">
+              <Tooltip label="Auto follows the run, Fit spreads the colours over what is on screen, Locked freezes the range as it is, Manual lets you type its ends" side="top" describe={false}>
+                <div className="looks-row">
+                  <span className="looks-label">Range</span>
+                  <Chips<RangeMode | "fit">
+                    label="Range"
+                    value={rangeMode}
+                    choices={(["auto", "fit", "locked", "manual"] as const).map((m) => ({ value: m, label: m === "fit" ? "Fit" : RANGE_MODE_WORDS[m], ...(colouring ? {} : { disabled: "Pick a field first" }) }))}
+                    onChange={(mode) => {
+                      if (mode === "fit") {
+                        defaulted.add(projectKey);
+                        report("Fitting the range…", true);
+                        fitRange()
+                          .then((why) => report(why ?? "", false))
+                          .catch((e: unknown) => report(e instanceof Error ? e.message : "The range could not be fitted", false));
+                        return;
+                      }
+                      update((live) => setView(live, setRangeMode(live.view, live.data, mode)));
+                    }}
+                    wide
+                  />
+                </div>
+              </Tooltip>
+              <TimeScopeChoice />
+              {rangeMode === "manual" && (
+                <div className="looks-row">
+                  <span className="looks-label" />
+                  <EndInput label="Min" value={range === null ? null : range.min} onCommit={(v) => update((live) => setView(live, setManualEnd(live.view, live.data, "min", v)))} />
+                  <EndInput label="Max" value={range === null ? null : range.max} onCommit={(v) => update((live) => setView(live, setManualEnd(live.view, live.data, "max", v)))} />
+                </div>
+              )}
               <div className="looks-row">
-                <span className="looks-label">Range</span>
-                <Chips<RangeMode | "fit">
-                  label="Range"
-                  value={rangeMode}
-                  choices={(["auto", "fit", "locked", "manual"] as const).map((m) => ({ value: m, label: m === "fit" ? "Fit" : RANGE_MODE_WORDS[m], ...(colouring ? {} : { disabled: "Pick a field first" }) }))}
-                  onChange={(mode) => {
-                    if (mode === "fit") {
-                      defaulted.add(projectKey);
-                      report("Fitting the range…", true);
-                      fitRange()
-                        .then((why) => report(why ?? "", false))
-                        .catch((e: unknown) => report(e instanceof Error ? e.message : "The range could not be fitted", false));
-                      return;
-                    }
-                    update((live) => setView(live, setRangeMode(live.view, live.data, mode)));
-                  }}
-                  wide
+                <span className="looks-label">Map</span>
+                <ColormapPicker
+                  map={legend.map}
+                  reverse={legend.reverse}
+                  onMap={(id) => update((live) => setView(live, setMap(live.view, id)))}
+                  onReverse={(on) => update((live) => setView(live, setReverse(live.view, on)))}
+                  ws="guided-map"
                 />
               </div>
-            </Tooltip>
-            {rangeMode === "manual" && (
-              <div className="looks-row">
-                <span className="looks-label" />
-                <EndInput label="Min" value={range === null ? null : range.min} onCommit={(v) => update((live) => setView(live, setManualEnd(live.view, live.data, "min", v)))} />
-                <EndInput label="Max" value={range === null ? null : range.max} onCommit={(v) => update((live) => setView(live, setManualEnd(live.view, live.data, "max", v)))} />
-              </div>
-            )}
-            <div className="looks-row">
-              <span className="looks-label">Map</span>
-              <ColormapPicker
-                map={legend.map}
-                reverse={legend.reverse}
-                onMap={(id) => update((live) => setView(live, setMap(live.view, id)))}
-                onReverse={(on) => update((live) => setView(live, setReverse(live.view, on)))}
-                ws="guided-map"
-              />
+              <Tooltip label="Flat colour steps instead of the smooth map" side="top" describe={false}>
+                <div className="looks-row">
+                  <span className="looks-label">Bands</span>
+                  <Chips<string>
+                    label="Bands"
+                    value={String(legend.bands)}
+                    choices={BAND_CHOICES}
+                    onChange={(n) => {
+                      update((live) => setView(live, setBandCount(live.view, Number(n))));
+                      // Lines already on follow the new bands, so they stay on the band edges.
+                      if (contourLinesOn(useStore.getState().slices) === true) useStore.setState((s) => ({ slices: withContourLines(s.slices, true, Number(n)) }));
+                    }}
+                    wide
+                  />
+                </div>
+              </Tooltip>
+              <Tooltip label={linesOn === null ? "Show a slice to draw contour lines on it" : "Contour lines on the slice, at the band edges, coloured by level"} side="top" describe={false}>
+                <div className="looks-row">
+                  <span className="looks-label">Lines</span>
+                  <Chips<string>
+                    label="Contour lines"
+                    value={linesOn === true ? "on" : "off"}
+                    choices={[
+                      { value: "off", label: "Off", ...(linesOn === null ? { disabled: "Show a slice first" } : {}) },
+                      { value: "on", label: "On", ...(linesOn === null ? { disabled: "Show a slice first" } : {}) },
+                    ]}
+                    onChange={(v) => setLines(v === "on")}
+                    wide
+                  />
+                </div>
+              </Tooltip>
             </div>
-            <Tooltip label="Flat colour steps instead of the smooth map" side="top" describe={false}>
-              <div className="looks-row">
-                <span className="looks-label">Bands</span>
-                <Chips<string>
-                  label="Bands"
-                  value={String(legend.bands)}
-                  choices={BAND_CHOICES}
-                  onChange={(n) => {
-                    update((live) => setView(live, setBandCount(live.view, Number(n))));
-                    // Lines already on follow the new bands, so they stay on the band edges.
-                    if (contourLinesOn(useStore.getState().slices) === true) useStore.setState((s) => ({ slices: withContourLines(s.slices, true, Number(n)) }));
-                  }}
-                  wide
-                />
-              </div>
-            </Tooltip>
-            <Tooltip label={linesOn === null ? "Show a slice to draw contour lines on it" : "Contour lines on the slice, at the band edges, coloured by level"} side="top" describe={false}>
-              <div className="looks-row">
-                <span className="looks-label">Lines</span>
-                <Chips<string>
-                  label="Contour lines"
-                  value={linesOn === true ? "on" : "off"}
-                  choices={[
-                    { value: "off", label: "Off", ...(linesOn === null ? { disabled: "Show a slice first" } : {}) },
-                    { value: "on", label: "On", ...(linesOn === null ? { disabled: "Show a slice first" } : {}) },
-                  ]}
-                  onChange={(v) => setLines(v === "on")}
-                  wide
-                />
-              </div>
-            </Tooltip>
-          </div>
+          </ResultsSection>
 
-          <div className="guided-actions looks-actions">
+          <StreamsSummary run={run} variant="tiles" />
+
+          <div className="results-tools" role="toolbar" aria-label="Results tools" data-ws="guided-tools">
             <Tooltip label="Click the model to read the field at that point" side="top">
-              <Button active={probing} aria-pressed={probing} onClick={() => runAction("view.probe")} data-ws="guided-probe">
-                Probe
+              <Button className="results-tool" active={probing} aria-pressed={probing} onClick={() => runAction("view.probe")} data-ws="guided-probe">
+                <Crosshair size={15} aria-hidden="true" />
+                <span>Probe</span>
               </Button>
             </Tooltip>
-            <LineButton />
+            <LineButton className="results-tool">
+              <Spline size={15} aria-hidden="true" />
+              <span>Line</span>
+            </LineButton>
+            <ViewsMenu
+              className="results-tool"
+              label={
+                <>
+                  <Bookmark size={15} aria-hidden="true" />
+                  <span>Views</span>
+                </>
+              }
+              stream={{ seeds: prefs.streamSeeds, count: prefs.streamCount }}
+              onStream={(s) => setPrefs((p) => ({ ...p, streamSeeds: s.seeds, streamCount: s.count }))}
+              onTouch={() => defaulted.add(projectKey)}
+            />
+            <Tooltip label="A PNG at print resolution with the legend, and its settings file" side="top">
+              <Button className="results-tool" onClick={openExportDialog} data-ws="guided-export">
+                <ImageDown size={15} aria-hidden="true" />
+                <span>Export</span>
+              </Button>
+            </Tooltip>
+            {reportHref !== null ? (
+              <Tooltip label="An HTML report of this run, to keep or share" side="top">
+                <a className="btn no-drag results-tool" href={reportHref} download={`${run}-report.html`} data-ws="guided-report">
+                  <FileText size={15} aria-hidden="true" />
+                  <span>Report</span>
+                </a>
+              </Tooltip>
+            ) : (
+              <Tooltip label={reportBlocker(true, false) ?? ""} side="top" disabled={reportBlocker(true, false) === null}>
+                <Button className="results-tool" aria-disabled data-ws="guided-report">
+                  <FileText size={15} aria-hidden="true" />
+                  <span>Report</span>
+                </Button>
+              </Tooltip>
+            )}
             <Tooltip label="The rest of the Results panel, in Full mode" side="top">
               <Button
+                className="results-tool"
                 onClick={() => {
                   chooseMode("full");
                   arrangeFor("full");
@@ -467,39 +525,16 @@ export default function ResultsCard({ step }: { step: GuidedStep }) {
                 }}
                 data-ws="guided-more"
               >
-                More…
+                <SlidersHorizontal size={15} aria-hidden="true" />
+                <span>More</span>
               </Button>
             </Tooltip>
-            <Tooltip label="A PNG at print resolution with the legend, and its settings file" side="top">
-              <Button onClick={openExportDialog} data-ws="guided-export">
-                Export…
-              </Button>
-            </Tooltip>
-            <Tooltip label="Change a parameter of the shape to lower the pressure loss, with gradients from the adjoint" side="top">
-              <Button onClick={() => openPanelById("optimise")} data-ws="guided-optimise">
-                Optimise…
-              </Button>
-            </Tooltip>
-            <ViewsMenu
-              stream={{ seeds: prefs.streamSeeds, count: prefs.streamCount }}
-              onStream={(s) => setPrefs((p) => ({ ...p, streamSeeds: s.seeds, streamCount: s.count }))}
-              onTouch={() => defaulted.add(projectKey)}
-            />
-            {reportHref !== null ? (
-              <a className="btn no-drag guided-link" href={reportHref} download={`${run}-report.html`} data-ws="guided-report">
-                Report…
-              </a>
-            ) : (
-              <Tooltip label={reportBlocker(true, false) ?? ""} side="top" disabled={reportBlocker(true, false) === null}>
-                <Button aria-disabled data-ws="guided-report">
-                  Report…
-                </Button>
-              </Tooltip>
-            )}
           </div>
-          <StreamsSummary run={run} />
           <LinePlot />
-          <AnalyseBlock />
+
+          <ResultsSection title="Analyse" open={folds.analyse} onToggle={() => toggle("analyse")} summary="Report · plots · history" ws="guided-section-analyse">
+            <AnalyseBlock />
+          </ResultsSection>
           {probing && probe.phase === "idle" && <Note tip="Click the model to read the field there">Click the model</Note>}
           {probe.phase === "preparing" && <Note tip="The surface the probe reads is being prepared">Preparing…</Note>}
           {(probe.phase === "outside" || probe.phase === "failed") && <Note tip={probe.message}>{probe.phase === "outside" ? "Outside the model" : "No reading"}</Note>}

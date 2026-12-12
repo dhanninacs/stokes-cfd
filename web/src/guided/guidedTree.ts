@@ -293,6 +293,8 @@ export interface BoundaryRow {
   value: number | null;
   /** An inlet's temperature in kelvin (the energy equation's boundary value), or null for any other kind. */
   temperature: number | null;
+  /** An inlet's composition text (species engine, ADR-0052; "" takes the initial mixture), or null for any other kind. */
+  composition: string | null;
 }
 
 /** A material's reference temperature in kelvin, or null when it states none that is positive. */
@@ -338,6 +340,7 @@ export function readBoundaries(tree: NodeSummary | null): BoundaryRow[] {
       valueText: editable === null ? "" : node.displays?.[editable.param] ?? (value === null ? "" : `${value} ${editable.unit}`),
       value,
       temperature: INLET_KINDS.has(kind) ? quantityValue(node.params.temperature) : null,
+      composition: INLET_KINDS.has(kind) ? (typeof node.params.composition === "string" ? node.params.composition : "") : null,
     });
   });
   // **Two of a kind are told apart by name.** Two inlets both read "Inlet" in the same colour, so a

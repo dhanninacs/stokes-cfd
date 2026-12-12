@@ -50,7 +50,7 @@ def a_host() -> SshHost:
     return SshHost(
         name="localhost-test",
         host="127.0.0.1",
-        user="chandra",
+        user=Path.home().name,  # this machine's own account, as the engine fixture logs in
         port=22,
         key=str(Path.home() / ".stokes-test-ssh" / "id_test"),
         python="python3",
@@ -262,7 +262,7 @@ def test_ExitOnForwardFailure_is_on_the_REAL_command_line() -> None:
         name="nowhere",
         # **`.invalid` is reserved by RFC 2606 and never resolves**, so this needs no network.
         host="stokes-does-not-exist.invalid",
-        user="chandra",
+        user="tester",
         port=22,
         key=str(TEST_DIR / "id_test"),
         python="python3",
@@ -307,7 +307,7 @@ def test_a_tunnel_that_cannot_open_REPORTS_the_hosts_own_words() -> None:
     host = SshHost(
         name="nowhere",
         host="stokes-does-not-exist.invalid",
-        user="chandra",
+        user="tester",
         port=22,
         key=str(TEST_DIR / "id_test"),
         python="python3",

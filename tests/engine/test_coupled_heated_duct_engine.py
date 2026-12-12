@@ -12,6 +12,8 @@ solver's README reproduces it. The Nusselt number is measured with the repositor
 `tools/heated_duct_nusselt.py` (standard library only) on the job folder, so the check is the
 solver's and the case is Stokes'.
 
+`STOKES_COUPLED_ENGINE=coupled.gpu` runs the same case on the GPU build (ADR-0049).
+
 Needs either a WSL host (`wsl:<distro>`) whose OpenFOAM 14 has coupledSimpleFoam on its PATH and
 whose Python has msgpack, or `local` on Windows with a FoamWin install that has
 `coupledSimpleFoam.exe` (FoamWin's `scripts/build-coupled.sh`). Skips without
@@ -34,6 +36,9 @@ import pytest
 pytestmark = [pytest.mark.engine, pytest.mark.slow]
 
 HOST = os.environ.get("STOKES_COUPLED_HOST", "")
+#: The engine under test: the coupled solver, or its GPU build (`coupled.gpu`, ADR-0049), which
+#: needs the AmgX build of coupledSimpleFoam on the host.
+ENGINE = os.environ.get("STOKES_COUPLED_ENGINE", "coupled.simple")
 #: The exact fully developed value, and how close the four downstream stations must be.
 NU_EXACT = 7.5407
 NU_TOLERANCE = 0.01
@@ -200,7 +205,7 @@ def test_the_heated_duct_reproduces_nu_7_54(
 
     session.execute(
         "solve.configure",
-        engine="coupled.simple",
+        engine=ENGINE,
         values={"energy": True, "iterations": 200, "residual_target": 1e-7, "host": HOST},
     )
     started = session.execute("run.start", wait=True)

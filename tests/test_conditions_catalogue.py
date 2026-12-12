@@ -66,11 +66,17 @@ def test_the_parameters_each_kind_uses() -> None:
             "velocity_z",
             "direction_vector",
             "temperature",
+            "composition",  # ADR-0052
             *TURBULENCE,
         ),
-        "mass_flow_inlet": ("mass_flow", "temperature", *TURBULENCE),
-        "pressure_inlet": ("total_pressure", "temperature", *TURBULENCE),
-        "pressure_outlet": ("pressure", "backflow_temperature", *TURBULENCE),
+        "mass_flow_inlet": ("mass_flow", "temperature", "composition", *TURBULENCE),
+        "pressure_inlet": ("total_pressure", "temperature", "composition", *TURBULENCE),
+        "pressure_outlet": (
+            "pressure",
+            "backflow_temperature",
+            "backflow_composition",
+            *TURBULENCE,
+        ),
         "wall": (
             "shear",
             "thermal",
@@ -94,8 +100,10 @@ def test_every_parameter_a_kind_uses_exists_on_boundary() -> None:
     every = {name for spec in KINDS for name in spec.param_names}
     # `layers` and `mesh_size` are overrides no condition kind uses (briefs M-504 and M-503):
     # neither is part of any kind's parameter list, so both are exempt here like the type's own
-    # keys are.
-    assert every == set(params) - {"kind", "tag", "layers", "mesh_size"}  # no unused parameter
+    # keys are. `profiles` holds the time profiles of the values (ADR-0022 addendum 2026-11-24),
+    # which `PROFILED` names per kind rather than a `ParamUse`.
+    unused = {"kind", "tag", "layers", "mesh_size", "profiles"}
+    assert every == set(params) - unused  # no unused parameter
 
 
 def test_every_when_names_an_enum_parameter_and_valid_choices() -> None:
@@ -145,9 +153,17 @@ def test_uses_follows_the_switches() -> None:
 def test_needs_name_the_physics_and_fields_name_what_a_kind_fixes() -> None:
     for kind_id in ("velocity_inlet", "mass_flow_inlet", "pressure_inlet"):
         spec = catalogue.kind(kind_id)
-        assert dict(spec.needs) == {"energy": ("temperature",), "turbulence": TURBULENCE}
+        assert dict(spec.needs) == {
+            "energy": ("temperature",),
+            "turbulence": TURBULENCE,
+            "species": ("composition",),  # ADR-0052
+        }
     outlet = catalogue.kind("pressure_outlet")
-    assert dict(outlet.needs) == {"energy": ("backflow_temperature",), "turbulence": TURBULENCE}
+    assert dict(outlet.needs) == {
+        "energy": ("backflow_temperature",),
+        "turbulence": TURBULENCE,
+        "species": ("backflow_composition",),
+    }
     wall = catalogue.kind("wall")
     assert set(wall.needs) == {"energy"}
     # "thermal is not adiabatic: energy" (decision 2.3): an adiabatic wall uses nothing that
@@ -183,7 +199,8 @@ def test_required_marks_the_parameters_whose_default_makes_no_condition() -> Non
                 assert use.required and param.default is None, spec.id
             elif use.name in ("velocity_x", "velocity_y", "velocity_z"):
                 assert use.required and param.default == 0.0  # all three zero: no velocity
-            elif param.kind == "enum":
+            elif param.kind in ("enum", "string"):
+                # ADR-0052: an empty composition is the species engine's to refuse, not a rule's
                 assert not use.required, (spec.id, use.name)
             else:
                 broken = check_rule(use, param.default) is not None
@@ -358,7 +375,11 @@ def test_boundary_kinds_lists_the_catalogue_without_a_project(tmp_path: Path) ->
         "arrow_in",
     )
     assert inlet["fields"] == ["U", "T", "turbulence"]
-    assert inlet["needs"] == {"energy": ["temperature"], "turbulence": list(TURBULENCE)}
+    assert inlet["needs"] == {
+        "energy": ["temperature"],
+        "turbulence": list(TURBULENCE),
+        "species": ["composition"],
+    }
     assert inlet["available"] is True and inlet["arrives"] is None
     assert "not all three" in inlet["note"]
     params = {p["name"]: p for p in inlet["params"]}

@@ -223,6 +223,32 @@ def test_internal_takes_the_picked_caps_and_walls_the_rest(box: tuple[Session, s
     assert "setup.overlap" not in [f["code"] for f in checked["findings"]]
 
 
+def test_an_opening_that_faces_back_into_the_body_is_a_warning(tmp_path: Path) -> None:
+    """A fluid box around a solid obstacle (a body cut by a boolean, as a wind tunnel less its
+    buildings): picking the obstacle's front face as the outlet is legal but almost surely a wrong
+    face number (2026-12-09), so the result says so; the box's own exit face draws no warning."""
+    import numpy as np
+
+    from tests.selection_support import corners_of, mesh_from_corners
+
+    outer = cube(0.03, name="tunnel")
+    hole = cube(0.01, (0.01, 0.01, 0.01), name="hole", inward=True)
+    corners = np.concatenate([corners_of(outer), corners_of(hole)])
+    ids = np.concatenate([outer.face_ids, hole.face_ids + 6])
+    session = new_session(tmp_path)
+    a = add_part(session, "a", part(mesh_from_corners(corners, ids, name="a")))
+    wrong = session.execute(
+        "setup.defaults", target=a, template="internal", inlet=pick(a, 0), outlet=pick(a, 6)
+    )
+    assert len(wrong["warnings"]) == 1
+    assert wrong["warnings"][0].startswith("the outlet (face 6 of /geometry/parts/a) faces back")
+    session.execute("history.undo")
+    right = session.execute(
+        "setup.defaults", target=a, template="internal", inlet=pick(a, 0), outlet=pick(a, 1)
+    )
+    assert right["warnings"] == []
+
+
 def test_internal_leaves_a_caps_tag_a_boundary_already_uses(box: tuple[Session, str]) -> None:
     """A caps tag the user already gave a boundary is not an opening to name: the helper leaves
     it alone, and the faces it holds stay covered."""

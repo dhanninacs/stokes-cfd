@@ -10,11 +10,13 @@
 import { StokesApiError } from "../api/client";
 import type { ConditionKind, NodeSummary } from "../api/types";
 import { assignCommand, assignTarget } from "../panels/assignTarget";
+import { droppedOf, toastChange } from "../panels/droppedProfiles";
 import { useStore } from "../state/store";
 import type { Role } from "../panels/meshTaskPages/bodiesModel";
 import { configureSolve } from "../panels/runControl";
 import { findSolverSettings } from "../panels/runPanelModel";
 import { meshSettings } from "./guidedTree";
+import { viscosityText } from "./words";
 
 /** The sentence of a failure: the server's message for an API error. */
 export function messageOf(err: unknown): string {
@@ -92,7 +94,7 @@ export async function materialReadout(materialId: string, refTemperature: number
   const density = answer.properties?.density?.method?.[0];
   const viscosity = answer.properties?.viscosity?.method?.[0];
   if (typeof density === "number" && Number.isFinite(density)) parts.push(`density ${Number(density.toPrecision(4))} kg/m³`);
-  if (typeof viscosity === "number" && Number.isFinite(viscosity)) parts.push(`viscosity ${Number(viscosity.toPrecision(3))} Pa·s`);
+  if (typeof viscosity === "number" && Number.isFinite(viscosity)) parts.push(`viscosity ${viscosityText(viscosity)}`);
   return parts.join(" · ");
 }
 
@@ -118,11 +120,13 @@ export async function assignPickedFaces(kind: ConditionKind, values: Record<stri
   const answer = (await call(call_.method, call_.params)) as AssignAnswer;
   await refreshed(null);
   useStore.getState().clearPick();
+  // Faces of a boundary that varies, given a kind that does not use the value, drop its profile: say so.
+  if (droppedOf(answer).length > 0) await toastChange(answer, `${answer.boundary?.name ?? kind.label} assigned`);
   return answer.boundary?.name ?? kind.label;
 }
 
 /** Change one value of a boundary (the inlet speed, the outlet pressure): `boundary.set`. */
-export async function setBoundaryValue(boundaryId: string, param: string, value: number): Promise<void> {
+export async function setBoundaryValue(boundaryId: string, param: string, value: number | string): Promise<void> {
   await refreshed(await call("boundary.set", { boundary: boundaryId, values: { [param]: value } }));
 }
 
@@ -219,7 +223,7 @@ export async function setFlowModel(model: string): Promise<void> {
 }
 
 /** The engines that solve a temperature (`stokes/engines/catalogue.py` `ENERGY_ENGINES`): the thermal one, and coupledSimpleFoam's passive scalar (ADR-0044). */
-export const ENERGY_ENGINES: readonly string[] = ["of14.fluid", "coupled.simple"];
+export const ENERGY_ENGINES: readonly string[] = ["of14.fluid", "coupled.simple", "coupled.gpu"];
 
 /**
  * Heat transfer on or off. Turning it on keeps an engine that already solves a temperature

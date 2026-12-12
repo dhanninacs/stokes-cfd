@@ -345,7 +345,67 @@ and an explicit spec; T0 time is the scarce resource.
   reads twice the pressure drop and three times the duty (1.2 mm throats, 5.5 cells, cell Reynolds
   number about 200 there); a coarse gyroid core without a throat reads +16 %. Backflow through an
   outlet is not fixed.
-  Next slices: buoyancy, forces, imported bodies, planes at any angle, a run record for the Results stage.
+  **Fourth addendum (2026-11-23, round 4; clean-room from the papers, no other project's code
+  read):** the research for high resolution and for more of the OpenFOAM 14 options, with what was
+  read and what was not; `turbulence` takes `wale` and `vreman` (no eddy viscosity in a laminar
+  shear; `auto` unchanged, the addendum says why); a fine lattice starts from a coarser one's
+  solution (`warm_start`, on by default; `Lattice.prolong`); the populations are one buffer read
+  and written in place (`stokes/fast/inplace.py` has the layout and its proof, `stokes/fast/kernel.py`
+  the step), optionally in 16 bits (`storage: "f16"`: for the memory and for grids of half a million
+  cells and up; slower than f32 on small ones), and the cell cap is what one buffer of the
+  adapter holds (28 M cells in f32, 56 M in f16 at 2 GiB). Corrected the same day after an
+  independent check (the addendum's last section): a reset clears on the GPU, a 16-bit store draws
+  anew every step, the speed table is steady-state, and nothing is claimed for the warm start on
+  the plate exchanger. Lowering the lattice speed keeps the flow, rescaled to the new units (2026-12-09). Deferred, in the addendum's order: a
+  cumulant collision, preconditioning, mass-conserving curved walls, a wall function, a RANS
+  scalar, buoyancy, porous drag, moving walls, refinement, fluid-only storage.
+  Next slices: buoyancy, forces, planes at any angle, a run record for the Results stage.
+  **Eleventh addendum (2026-12-06):** imported bodies run (`stokes/fast/sdf.py`: a signed distance sampled on the
+  GPU from the display mesh, read from the end of the masks' buffer); an opening in several planes is one port per
+  plane (`name#k`); a species case previews its flame as equilibrium chemistry by mixture fraction
+  (`stokes/fast/reacting.py`, the table from Cantera in the materials worker's `flamelet` request; the flame's
+  expansion and viscosity act on the lattice through `P.react`). Not yet compared with a solved flame.
+  **Ninth addendum (2026-11-26):** the hardware is the user's choice (`fast.start`'s `device`): the GPU by
+  default, another GPU by id, or the CPU, which runs the same shaders through the system's software adapter
+  (WARP on Windows, Mesa's lavapipe on Linux) at about a hundredth of a discrete GPU's speed; a computer with
+  no usable GPU is offered the CPU instead of hiding Fast mode.
+  **Confirm (2026-12-05; ADR-0050, proposed):** `fast.confirm` solves the steady laminar conjugate flow on the
+  preview's own cells by finite volumes to convergence (`stokes/fast/confirm.py`; the solver,
+  `stokes/fast/confirm_solver.py`, runs as its own process) and sets its Streams figures beside the preview's.
+  The GPU solve (CuPy, nvmath-python, cuDSS) is the user's own Python named by `STOKES_CONFIRM_GPU_PYTHON`, never
+  a dependency; without it SciPy solves on the CPU up to 150,000 unknowns. Ported from the owner's own earlier
+  unit-cell solver with the owner's confirmation.
+- **GPU solver engine (2026-11-27; ADR-0049, proposed):** `coupled.gpu` runs coupledSimpleFoam's AmgX build
+  (branch `feat/amgx-backend` of coupledSimpleFoam, its `doc/GPU-AMGX.md`) on one NVIDIA GPU: the coupled system
+  and the temperature on the GPU, one rank; FoamWin's `bin/amgx` (with the CUDA toolkit's folder on the run's
+  PATH) or `coupledSimpleFoamAmgX` on Linux. 3.4-3.6x the coupled engine on 10 cores and ~20x SIMPLE on a 2.1M
+  duct; the heated-duct engine test reproduces Nu 7.54 with it on both hosts. A multi-region mesh with
+  `coupled.gpu` is written by `stokes/compile/coupled/conjugate.py` (one fluid and its solids, one temperature
+  system on the GPU; matches foamMultiRun). Native Windows needs FoamWin v14.0.0-win.8 or later (Terminal-Server-
+  aware executables for Remote Desktop, CPU conjugate builds, cyclic coupling); coupledSimpleFoam's `main` has it.
+  **ADR-0051 (proposed, 2026-12-05):** foamRun engines take `pressure_solver: gpu` (AmgX for the pressure, one
+  process, no cyclic patches); the case names only `solver AmgX;` and the agent adds `-libs` for FoamWin's
+  `bin/amgx/libamgxSolvers.dll` (win.9+) itself, the lint still refusing `libs` in case files. `coupled.gpu`
+  writes `relTolReduction 0.1` (win.12). On small meshes the CPU is faster. **Addendum (2026-12-11):** with
+  FoamWin win.17 `pressure_solver` also takes `gpu_amg` (`libgpuAMGSolvers.dll`), both GPU solvers run on several
+  cores and cyclic patches (the agent refuses that on an install without libgpuAMGSolvers, and passes `-libs`
+  unquoted over MPI), and pay from about 1M cells.
+- **gpuSimpleFoam engine (2026-12-11; ADR-0054, proposed):** `gpu.simple` runs gpuSimpleFoam (FoamWin win.13+
+  `bin/amgx`, or Linux PATH): steady incompressible SIMPLE on one GPU, one core, laminar/kEpsilon/realizableKE;
+  `stokes/compile/of14/gpu_simple.py` holds its differences and refusals; `gpu_amg` writes `gpuAMG yes;`.
+- **Species and combustion (2026-12-05; ADR-0052, proposed):** the `of14.multicomponentFluid` engine. Mechanisms
+  (GRI-Mech, h2o2 or a Cantera YAML file) are converted in the materials worker (`stokes/physics/materials/
+  mechanism_convert.py`, cached by `stokes/physics/species/mechanism.py`) and `chemkinToFoam` runs as the job's first
+  step (pinned argv in `agent/stokes_agent/flags.py`); the writer is `stokes/compile/of14/species.py` beside
+  `fluid.py`; compositions are `stokes/physics/species/composition.py`; commands `species.*`. The parser folds species
+  into one `Yi` residual; extract discovers species fields; Results lists them under Species. GUI: the settings
+  section, inlet composition boxes (Guided and Details). Verified by `tests/engine/test_species_counterflow_engine.py`
+  (H2/air flame on native FoamWin) and through the app.
+  **ADR-0053 (proposed, 2026-12-06):** `chemistry_solver: gpu` writes `type gpu;` in chemistryProperties; the agent
+  adds `libgpuChemistry.dll` (coupledSimpleFoam `src/gpuChemistry`, FoamWin `bin/amgx`) to `-libs`, one process. 6x
+  end to end on the counter-flow ignition, **but experimental**: to steady state the flame is wrong. The integrator is
+  now Rodas34 (15x more accurate than ode23s at the same cost; it holds `seulex`'s steady flame), but from a cold start
+  it still reaches the other flame, so the cause is not integration accuracy and is open (the ADR has the runs). An orthogonal mesh now gets no non-orthogonal corrector.
 - **GUI pass and modeller additions (2026-11-19):** `implicit_lattice` (gyroid, Schwarz P, diamond; sheet or
   network; Create > Modify > Lattice; contract in `docs/engineering/implicit-schema.md`) and the sketcher's Fillet
   (`web/src/sketch/model.ts`, `filletCorners`). The mesh snapshot's inside-point search is vectorised

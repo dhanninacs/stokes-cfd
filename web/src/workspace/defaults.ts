@@ -231,7 +231,7 @@ export function defaultDocument(): WorkspaceDocument {
       import: { units: "mm" },
       // **Empty means Auto** (the Settings spec §2): pick the best host that answers and
       // its newest supported install, so a user who never opens Compute still meshes.
-      compute: { host: "", install: "", auto: true },
+      compute: { host: "", install: "", auto: true, confirm_gpu_python: "" },
       // The guided-meshing stepper (ASK Q2): shown by default, collapsible to one line.
       mesh: { stepper: "shown" },
     },
@@ -415,6 +415,7 @@ export function readDocument(raw: unknown): WorkspaceDocument {
         host: typeof compute.host === "string" ? compute.host : "",
         install: typeof compute.install === "string" ? compute.install : "",
         auto: compute.auto !== false,
+        confirm_gpu_python: typeof compute.confirm_gpu_python === "string" ? compute.confirm_gpu_python : "",
       },
       mesh: {
         stepper: mesh.stepper === "hidden" ? "hidden" : "shown",
