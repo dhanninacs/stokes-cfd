@@ -823,6 +823,26 @@ def _gpu_chemistry_refusal(
     return None
 
 
+#: The library with OpenFOAM 14's wall heat-flux and convection condition (`externalTemperature`).
+COUPLED_THERMO_LIBRARY = "libcoupledThermophysicalTransportModels.dll"
+#: A temperature patch written as `externalTemperature` (a wall with a heat flux or convection).
+_EXTERNAL_TEMPERATURE = re.compile(r"\btype\s+externalTemperature\s*;")
+
+
+def wants_coupled_thermo(utility: str, job_dir: Path) -> bool:
+    """Whether a single-region foamRun's `0/T` has an `externalTemperature` patch.
+
+    **Measured on FoamWin win.19 (2026-12-13):** a fluid case with a heat-flux wall stopped at
+    "Unknown patchField type externalTemperature for patch ... for field T": the condition lives
+    in libcoupledThermophysicalTransportModels, which `foamMultiRun` loads for its interfaces and
+    the single-region `fluid` solver does not. The case names only the condition; the agent loads
+    the library, as it does AmgX's (`-libs` stays refused from every client).
+    """
+    if utility != "foamRun":
+        return False
+    return bool(_EXTERNAL_TEMPERATURE.search(_read_case_file(job_dir / "0" / "T")))
+
+
 def _launch_libs(utility: str, job_dir: Path) -> list[str]:
     """The `-libs` the agent adds itself at launch: `_split_libs`, for the serial utilities only,
     and FoamWin's AmgX library for a serial foamRun whose case names `solver AmgX;` (ADR-0051).
@@ -832,13 +852,16 @@ def _launch_libs(utility: str, job_dir: Path) -> list[str]:
     solver stopped at "wrong token type - expected string". It was not needed either: the
     `fluid` solver read the energy case's `limitTemperature` constraint without it. AmgX is serial
     in any case: the launch refuses a parallel AmgX step before it gets here. So is the GPU
-    chemistry library (ADR-0053), which a case asks for with `type gpu;`; both go in one list.
+    chemistry library (ADR-0053), which a case asks for with `type gpu;`; both go in one list, as
+    does the wall heat-flux library of a case with an `externalTemperature` patch, which runs on
+    any number of ranks (its names go unquoted over MPI, `_mpi_libs`).
     """
     if os.name == "nt":
         names = [
             *(("libamgxSolvers.dll",) if wants_amgx(utility, job_dir) else ()),
             *(("libgpuAMGSolvers.dll",) if wants_gpu_amg(utility, job_dir) else ()),
             *((GPU_CHEMISTRY_LIBRARY,) if wants_gpu_chemistry(utility, job_dir) else ()),
+            *((COUPLED_THERMO_LIBRARY,) if wants_coupled_thermo(utility, job_dir) else ()),
         ]
         if names:
             return ["-libs", "(" + " ".join(f'"{name}"' for name in names) + ")"]

@@ -47,3 +47,26 @@ def test_nothing_is_added_off_windows(monkeypatch: pytest.MonkeyPatch, tmp_path:
     (tmp_path / "system" / "fvConstraints").write_text("limitT {}\n", encoding="utf-8")
     for utility in ("decomposePar", "reconstructPar", "foamRun"):
         assert jobs._launch_libs(utility, tmp_path) == []
+
+
+def test_a_heat_flux_wall_loads_its_library(windows: None, tmp_path: Path) -> None:
+    """`externalTemperature` (a wall heat flux) lives in libcoupledThermophysicalTransportModels,
+    which the single-region fluid solver does not load: measured on FoamWin win.19, foamRun
+    stopped at "Unknown patchField type externalTemperature"."""
+    (tmp_path / "0").mkdir()
+    (tmp_path / "0" / "T").write_text(
+        "boundaryField { inlet { type fixedValue; } racks { type externalTemperature; q 1; } }\n",
+        encoding="utf-8",
+    )
+    libs = jobs._launch_libs("foamRun", tmp_path)
+    assert libs == ["-libs", f'("{jobs.COUPLED_THERMO_LIBRARY}")']
+    # Over MPI the name goes unquoted, which survives mpiexec's parsing.
+    assert jobs._mpi_libs(libs) == ["-libs", f"({jobs.COUPLED_THERMO_LIBRARY})"]
+    # Only the solver: the splitters keep the generic fields alone.
+    assert jobs._launch_libs("decomposePar", tmp_path) == ["-libs", jobs.GENERIC_FIELDS_LIBS]
+
+
+def test_a_case_without_one_gets_none(windows: None, tmp_path: Path) -> None:
+    (tmp_path / "0").mkdir()
+    (tmp_path / "0" / "T").write_text("walls { type zeroGradient; }\n", encoding="utf-8")
+    assert jobs._launch_libs("foamRun", tmp_path) == []

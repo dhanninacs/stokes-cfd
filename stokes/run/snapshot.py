@@ -170,9 +170,10 @@ def build_region_snapshot(
     return SolveSnapshot(
         **energy_fields,
         # The mixture is an ideal gas whose molar mass is the starting mixture's (ADR-0052).
-        density_model="ideal_gas"
-        if species is not None
-        else str(params.get("density_model") or "constant"),
+        density_model="ideal_gas" if species is not None else density_law(params),
+        thermal_expansion=_thermal_expansion(session, project, part_id, energy_fields)
+        if energy and species is None and density_law(params) == "boussinesq"
+        else 0.0,
         molar_mass=_species_molar_mass(species)
         if species is not None
         else _number(params.get("molar_mass"))
@@ -275,6 +276,67 @@ def _energy_fields(
         "gravity": gravity_of(params.get("gravity")),
         "p_ref": _number(params.get("operating_pressure")) or 101325.0,
     }
+
+
+#: The settings' density model (its enum, as the app shows it) to the snapshot's law name.
+DENSITY_LAWS: dict[str, str] = {
+    "constant": "constant",
+    "perfectGas": "ideal_gas",
+    "Boussinesq": "boussinesq",
+}
+
+
+def density_law(params: Any) -> str:  # Any: node params
+    """The snapshot's density law for the settings' `density_model`.
+
+    **Mapped, not passed through.** The settings enum says `perfectGas` (OpenFOAM's word, what
+    the app shows) while the writer's law is `ideal_gas`; passing the enum through made every
+    perfect-gas case set from the app fail to compile with "has no Foundation 14 fluid writer".
+    A value the map does not know is passed through, so the writer refuses it by name.
+    """
+    named = str(params.get("density_model") or "constant")
+    return DENSITY_LAWS.get(named, named)
+
+
+def _thermal_expansion(
+    session: Session, project: Any, part_id: str, energy_fields: dict[str, Any]
+) -> float:
+    """Boussinesq beta, 1/K: `-(d rho / d T) / rho` of the material's own density law at `T_ref`.
+
+    **From the material, not a second number in the settings**, so the buoyancy follows the
+    material the user chose: its Boussinesq method's beta, or 1/T for an ideal gas. A
+    central difference over +-1 K is exact for both (linear in T, and 1/T to 1e-5). A density
+    that does not change with temperature is refused: a Boussinesq case with beta = 0 would run
+    with no buoyancy and say nothing.
+    """
+    region = _material_of(project, part_id)
+    material = str(region.params.get("material")) if region is not None else ""
+    t_ref = float(energy_fields.get("T_ref", 300.0))
+    try:
+        found = session.execute(
+            "material.evaluate",
+            material=material,
+            properties=["density"],
+            T=[t_ref - 1.0, t_ref, t_ref + 1.0],
+        )
+        entry = (found.get("properties") or {}).get("density") or {}
+        low, mid, high = (float(v) for v in (entry.get("method") or entry.get("library") or []))
+    except Exception as exc:
+        raise SolveInvalid(
+            f"the density of material {material!r} could not be evaluated for the Boussinesq "
+            f"model: {exc}",
+            code="solve.no_thermal_material",
+            details={"material": material},
+        ) from exc
+    beta = -(high - low) / (2.0 * mid) if mid else 0.0
+    if not beta > 0.0:
+        raise SolveInvalid(
+            f"material {material!r} has a density that does not fall with temperature, so the "
+            "Boussinesq model would have no buoyancy; give it a Boussinesq or ideal-gas density",
+            code="solve.no_thermal_material",
+            details={"material": material, "thermal_expansion": beta},
+        )
+    return beta
 
 
 def _thermal_properties(session: Session, project: Any, part_id: str) -> tuple[str, float, float]:
