@@ -2,6 +2,10 @@
 
 **Status:** proposed · 2026-11-27 · (ADR-0011, ADR-0044, ADR-0042, B5)
 
+> **Superseded in part by ADR-0055 (2026-12-13):** `coupled.gpu` now runs gpuSimpleFoam's coupled mode instead of
+> coupledSimpleFoamAmgX, and multi-region cases on either coupled engine are written by
+> `stokes/compile/coupled/regions.py`; `conjugate.py` is gone.
+
 ## Context
 
 `docs/05` reserved `coupled.gpu` for "the CUDA build via the `-gpu` layer": coupledSimpleFoam linked

@@ -24,6 +24,14 @@ def test_splitters_load_the_generic_patch_fields(windows: None, tmp_path: Path) 
         assert jobs._launch_libs(utility, tmp_path) == ["-libs", jobs.GENERIC_FIELDS_LIBS]
 
 
+def test_post_processing_a_multi_region_case_loads_them(windows: None, tmp_path: Path) -> None:
+    """A coupled multi-region case's monitors read `coupledTemperature` interfaces (ADR-0055)."""
+    (tmp_path / "system").mkdir()
+    assert jobs._launch_libs("foamPostProcess", tmp_path) == []
+    (tmp_path / "system" / "controlDict").write_text("regionSolvers { a fluid; }\n", "utf-8")
+    assert jobs._launch_libs("foamPostProcess", tmp_path) == ["-libs", jobs.GENERIC_FIELDS_LIBS]
+
+
 def test_a_solver_gets_no_libs(windows: None, tmp_path: Path) -> None:
     """A quoted `-libs` value does not survive mpiexec's parsing on Windows; the solver loads
     the constraints itself."""

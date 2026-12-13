@@ -18,6 +18,7 @@ from stokes.compile.snapshot import (
     RegionCase,
     SolveSnapshot,
 )
+from stokes.cores import core_count
 from stokes.run.errors import SolveInvalid
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -29,8 +30,8 @@ INLET_KINDS = ("velocity_inlet", "mass_flow_inlet")
 
 #: The writer every fluid region's case goes through.
 _FLUID_ENGINE = "of14.fluid"
-#: The engine whose multi-region case is the coupled solver's conjugate one (ADR-0049).
-GPU_CONJUGATE_ENGINE = "coupled.gpu"
+#: The engines whose multi-region case the coupled solvers run (ADR-0055): the chosen id is kept.
+COUPLED_ENGINES: tuple[str, ...] = ("coupled.simple", "coupled.gpu")
 
 
 def interface_patch(region: str, neighbour: str) -> str:
@@ -130,17 +131,18 @@ def build_multi_region(
         )
     lead = fluids[0]
     monitors = tuple(name for fluid in fluids for name in fluid.monitor_patches)
-    # **The GPU engine keeps its id** (ADR-0049): its conjugate writer solves one fluid and its
-    # solids as one temperature system; every other engine choice is foamMultiRun's case.
+    # **The coupled engines keep their id** (ADR-0055): coupledSimpleFoam and gpuSimpleFoam run
+    # the foamMultiRun case themselves; every other engine choice is foamMultiRun's case.
     chosen = str(params.get("engine") or "")
     return replace(
         lead,
-        engine=GPU_CONJUGATE_ENGINE if chosen == GPU_CONJUGATE_ENGINE else MULTI_REGION_ENGINE,
+        engine=chosen if chosen in COUPLED_ENGINES else MULTI_REGION_ENGINE,
         regions=tuple(cases),
         region_order=tuple(str(name) for name in mesh_status.get("region_order") or ()),
         monitor_patches=monitors,
-        # One process for now: decomposing every region is a later step (ADR-0042).
-        cores=1,
+        # coupledSimpleFoam decomposes every region and runs over MPI (`decomposePar
+        # -allRegions`); foamMultiRun's case and the GPU solver run in one process.
+        cores=core_count(params.get("cores", 1)) if chosen == "coupled.simple" else 1,
     )
 
 

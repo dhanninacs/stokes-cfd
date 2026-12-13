@@ -21,7 +21,7 @@ _BOTH = (_INCOMP, _FLUID)
 _COUPLED = "coupled.simple"
 #: The same solver on one NVIDIA GPU (AmgX, ADR-0049): the same momentum models.
 _COUPLED_GPU = "coupled.gpu"
-#: gpuSimpleFoam (ADR-0054): the three models it implements on the GPU.
+#: gpuSimpleFoam (ADR-0054): the models it implements on the GPU (kOmegaSST from win.18).
 _GPU_SIMPLE = "gpu.simple"
 
 
@@ -82,7 +82,8 @@ MODELS: tuple[TurbulenceSpec, ...] = (
     ),
     _ras("kOmega", ("k", "omega")),
     _ras("kOmega2006", ("k", "omega")),
-    _ras("kOmegaSST", ("k", "omega"), engines=(*_BOTH, _COUPLED, _COUPLED_GPU)),
+    # gpuSimpleFoam's kOmegaSST arrived with FoamWin win.18 (ADR-0055).
+    _ras("kOmegaSST", ("k", "omega"), engines=(*_BOTH, _COUPLED, _COUPLED_GPU, _GPU_SIMPLE)),
     _ras("kOmegaSSTLM", ("k", "omega", "gammaInt", "ReThetat")),
     _ras("kOmegaSSTSAS", ("k", "omega"), transient=True),
     _ras("SpalartAllmaras", ("nuTilda",)),

@@ -187,9 +187,10 @@ def solver_specs() -> tuple[NodeSpec, ...]:
                     label="Energy equation",
                     default=False,
                     doc="Solve the energy equation (temperature). Needs the of14.fluid engine "
-                    "(any of its flow models, steady or transient), or coupled.simple, whose "
-                    "temperature is a passive scalar (no buoyancy). Inlets then take a "
-                    "temperature.",
+                    "(any of its flow models, steady or transient), or coupled.simple or "
+                    "coupled.gpu, whose temperature is a passive scalar (no buoyancy; with "
+                    "several regions, constant-density fluids and their solids). Inlets then "
+                    "take a temperature.",
                 ),
                 ParamSpec(
                     "density_model",
