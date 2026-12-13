@@ -238,6 +238,9 @@ class SolveSnapshot:
     density_model: str = "constant"
     #: Molecular mass in kg/mol (OF14 molWeight is converted at the writer boundary).
     molar_mass: float = 0.02897
+    #: Boussinesq only: the expansion coefficient beta, 1/K, at `T_ref` (from the material's
+    #: density law). `rho = rho (1 - beta (T - T_ref))` in the buoyancy term.
+    thermal_expansion: float = 0.0
     transient: bool = False
     delta_t: float = 0.001
     end_time: float = 1.0

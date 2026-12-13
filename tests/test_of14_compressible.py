@@ -89,7 +89,7 @@ def test_explicit_constant_density_is_not_reclassified_by_value() -> None:
     assert "0/p_rgh" in files
 
 
-@pytest.mark.parametrize("density_model", ["peng_robinson", "boussinesq", "unknown"])
+@pytest.mark.parametrize("density_model", ["peng_robinson", "unknown"])
 def test_an_unimplemented_density_law_is_never_frozen(density_model: str) -> None:
     with pytest.raises(CompileUnsupported, match="density model"):
         fluid.write(replace(gas_duct(), density_model=density_model))

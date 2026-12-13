@@ -40,16 +40,20 @@ from stokes.compile.snapshot import SolveSnapshot
 from stokes.engines.turbulence import names_for
 
 ENGINE = "coupled.simple"
-#: The same writer for the GPU engine (ADR-0049): `linearSolver AmgX`, the temperature on the GPU,
-#: one rank, and the AmgX build of the solver.
+#: The same writer for the GPU engine: one rank, the whole outer iteration on the GPU.
 GPU_ENGINE = "coupled.gpu"
 ENGINES: tuple[str, ...] = (ENGINE, GPU_ENGINE)
-#: The AmgX build's program name: `bin/amgx/coupledSimpleFoam.exe` in FoamWin (the agent maps it),
-#: an executable of this name on a Linux host's PATH.
-GPU_APPLICATION = "coupledSimpleFoamAmgX"
+#: The GPU engine's program (ADR-0055): gpuSimpleFoam, which switches to the coupled method when
+#: `fvSolution` has `COUPLED` (FoamWin v14.0.0-win.18, `bin/amgx`; a Linux build on the PATH).
+#: Assembly, block solve (its own block AMG, gpuAMG), turbulence and energy all stay on the GPU:
+#: 2-4x coupledSimpleFoam's AmgX build (ADR-0049), which only solved the system there.
+GPU_APPLICATION = "gpuSimpleFoam"
+#: What a refusal of the GPU engine suggests instead.
+GPU_ALTERNATIVE = "choose the coupled.simple engine (CPU) for this case"
 #: Enters the run basis: a change to the case this writes marks earlier coupled runs stale.
-#: `coupled/2`: MPI runs on the PETSc backend, and a looser `T` inner tolerance.
-WRITER_VERSION = "coupled/2"
+#: `coupled/2`: MPI runs on the PETSc backend, and a looser `T` inner tolerance. `coupled/3`: the
+#: GPU engine runs gpuSimpleFoam's coupled mode.
+WRITER_VERSION = "coupled/3"
 APPLICATION = "coupledSimpleFoam"
 #: The momentum models coupledSimpleFoam has been exercised with (its README): laminar, k-epsilon
 #: and k-omega SST. The catalogue offers exactly these.
@@ -204,6 +208,11 @@ def validate(snap: SolveSnapshot) -> None:
                 "limit": DIRECT_MAX_CELLS_3D,
             },
         )
+    if is_gpu(snap):
+        from stokes.compile.of14.gpu_simple import validate_patches
+
+        # The GPU engine is gpuSimpleFoam's coupled mode (ADR-0055): its boundary support.
+        validate_patches(snap.patches, GPU_ALTERNATIVE, GPU_ENGINE, coupled=True)
     if snap.turbulence not in TURBULENCE:
         raise CompileUnsupported(
             f"coupledSimpleFoam has been exercised with {', '.join(TURBULENCE)} only; "
@@ -251,30 +260,10 @@ def coupled_dict(snap: SolveSnapshot) -> Dict:
     if snap.energy:
         residuals.append(Entry("T", snap.residual_target))
     entries: list[Entry] = [Entry("nOuterIterations", int(snap.iterations))]
-    if is_gpu(snap):
-        # The parallel backend's outer-loop settings with the GPU backend (ADR-0049): block AMG on
-        # the whole coupled system, its hierarchy rebuilt every 8 outer iterations and refreshed in
-        # between (`amgxReuse resetup`; without it AmgX solves a stale operator).
-        entries += [
-            Entry("linearSolver", Word("AmgX")),
-            Entry("amgxReuse", Word("resetup")),
-            Entry("pseudoTransient", Word("yes")),
-            Entry("pseudoCo", 50),
-            Entry("adaptiveTolerance", Word("yes")),
-            Entry("relTolMax", 1e-2),
-            Entry("relTolMin", 1e-8),
-            Entry("adaptiveGamma", 0.9),
-            Entry("adaptiveAlpha", 1.5),
-            Entry("pcReuseInterval", 8),
-            Entry("maxLinearIter", 500),
-            # FoamWin v14.0.0-win.12 (coupledSimpleFoam d1a8810): each AmgX solve cuts its own
-            # initial residual by this factor, `relTol` a floor against |b|. Measured on a 83 k-cell
-            # laminar duct (2026-12-05): 19.9 s to 17.0 s, the same 20 outer iterations; FoamWin
-            # measured nearly half the time per outer iteration on a 185 k-cell RANS case. Older
-            # builds ignore the key (win.10 ran the same case unchanged).
-            Entry("relTolReduction", 0.1),
-        ]
-    elif snap.cores > 1:
+    # The GPU engine writes no backend: gpuSimpleFoam's coupled mode (ADR-0055) chooses its own
+    # solve (gpuAMG on the 4x4 block system, falling back to block AmgX by itself) with pseudo-time
+    # damping on, so its defaults apply as they improve.
+    if not is_gpu(snap) and snap.cores > 1:
         entries += [
             Entry("linearSolver", Word("PETSc")),
             Entry("pseudoTransient", Word("yes")),
@@ -288,7 +277,7 @@ def coupled_dict(snap: SolveSnapshot) -> Dict:
             Entry("maxLinearIter", 500),
             Entry("petscOptions", Quoted(PETSC_OPTIONS)),
         ]
-    else:
+    elif not is_gpu(snap):
         entries.append(Entry("linearSolver", Word("SparseLU")))
     entries += [Entry("pRefCell", 0), Entry("pRefValue", 0)]
     if snap.energy:

@@ -130,21 +130,25 @@ ENGINES: tuple[EngineSpec, ...] = (
         why="Solves velocity and pressure as one coupled system: steady only, laminar, "
         "k-epsilon or k-omega SST, with an optional passive temperature (no buoyancy). "
         "Several times faster than SIMPLE on long or large 3D through-flow cases, run on "
-        "2 or more cores. Parallel runs need its PETSc build: a Linux or WSL host, or a FoamWin "
-        "with the PETSc build of coupledSimpleFoam and Microsoft MPI installed; otherwise "
-        "FoamWin runs it on one core (serial, Eigen backend).",
+        "2 or more cores. With FoamWin v14.0.0-win.18 it also solves conjugate heat transfer "
+        "on a multi-region mesh, any number of fluid streams and solids, on several cores "
+        "(4-15x foamMultiRun on OpenFOAM's heatedDuct). Parallel runs need its PETSc build: a "
+        "Linux or WSL host, or a FoamWin with the PETSc build of coupledSimpleFoam and "
+        "Microsoft MPI installed; otherwise FoamWin runs it on one core (serial, Eigen backend).",
     ),
     EngineSpec(
         GPU_ENGINE,
-        "coupledSimpleFoam · GPU (NVIDIA)",
+        "Coupled · GPU (NVIDIA, gpuSimpleFoam)",
         True,
         names_for(GPU_ENGINE),
-        why="The coupled solver with its linear algebra on one NVIDIA GPU (NVIDIA AmgX): the "
-        "velocity-pressure system and the temperature are solved on the GPU, on one core. Same "
-        "models and limits as the coupled engine. Measured on a 2.1M-cell duct: 3-4x faster "
-        "than the coupled engine on 10 cores and about 20x faster than SIMPLE. Needs the AmgX "
-        "build of coupledSimpleFoam (bin/amgx in FoamWin, coupledSimpleFoamAmgX on Linux) and "
-        "the CUDA toolkit.",
+        why="The coupled method with every part of the outer iteration on one NVIDIA GPU "
+        "(gpuSimpleFoam's coupled mode): assembly, the block solve, turbulence and the "
+        "temperature, on one core. Same models and limits as the coupled engine, conjugate heat "
+        "transfer on multi-region meshes included (any number of fluids and solids). 2-4x "
+        "coupledSimpleFoam's earlier AmgX build; OpenFOAM's shell-and-tube exchanger (1.1M "
+        "cells) converged in 713 s against 1110 s on 8 CPU cores. Needs FoamWin "
+        "v14.0.0-win.18 or later (bin/amgx/gpuSimpleFoam.exe) or gpuSimpleFoam on Linux, and "
+        "the CUDA 12 runtime.",
     ),
     EngineSpec(
         GPU_SIMPLE_ENGINE,
@@ -153,8 +157,9 @@ ENGINES: tuple[EngineSpec, ...] = (
         names_for(GPU_SIMPLE_ENGINE),
         why=(
             "OpenFOAM's steady SIMPLE iteration for incompressible flow with all of it on one "
-            "NVIDIA GPU: momentum, pressure, turbulence and the corrections. Laminar, k-epsilon "
-            "or realizable k-epsilon; velocity inlets, pressure outlets, walls and symmetry; "
+            "NVIDIA GPU: momentum, pressure, turbulence and the corrections. Laminar, k-epsilon, "
+            "realizable k-epsilon or k-omega SST (win.18); velocity inlets, pressure outlets, "
+            "walls and symmetry; "
             "steady, one core, no energy. Gives foamRun's answer: Stokes' 40k-cell duct converged"
             " to the same fields (0.07 % in U) 5x faster than serial foamRun; FoamWin measured "
             "12-23x foamRun on 10 cores at 0.6-1M cells. Needs FoamWin v14.0.0-win.13 or later "

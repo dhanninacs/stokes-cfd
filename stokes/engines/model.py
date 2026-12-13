@@ -187,18 +187,22 @@ def solver_specs() -> tuple[NodeSpec, ...]:
                     label="Energy equation",
                     default=False,
                     doc="Solve the energy equation (temperature). Needs the of14.fluid engine "
-                    "(any of its flow models, steady or transient), or coupled.simple, whose "
-                    "temperature is a passive scalar (no buoyancy). Inlets then take a "
-                    "temperature.",
+                    "(any of its flow models, steady or transient), or coupled.simple or "
+                    "coupled.gpu, whose temperature is a passive scalar (no buoyancy; with "
+                    "several regions, constant-density fluids and their solids). Inlets then "
+                    "take a temperature.",
                 ),
                 ParamSpec(
                     "density_model",
                     "enum",
                     label="Density model",
                     default="constant",
-                    choices=("constant", "perfectGas"),
-                    doc="Constant density or compressible perfect gas. "
-                    "Perfect gas needs the fluid engine and energy.",
+                    choices=("constant", "perfectGas", "Boussinesq"),
+                    doc="Constant density, compressible perfect gas, or Boussinesq: constant "
+                    "density with buoyancy from temperature, rho (1 - beta (T - T_ref)), beta "
+                    "from the material's density law (1/T for an ideal gas). Perfect gas and "
+                    "Boussinesq need the fluid engine and energy; Boussinesq needs gravity to "
+                    "have an effect.",
                 ),
                 ParamSpec(
                     "molar_mass",

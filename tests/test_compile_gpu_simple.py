@@ -49,10 +49,12 @@ def test_it_runs_gpu_simple_foam_with_foam_runs_parser() -> None:
     assert "ranks" not in solve
 
 
-@pytest.mark.parametrize("model", ["kEpsilon", "realizableKE"])
+@pytest.mark.parametrize("model", ["kEpsilon", "realizableKE", "kOmegaSST"])
 def test_its_turbulence_models_write(model: str) -> None:
     tree = write(_turbulent(engine="gpu.simple", turbulence=model))
     assert "kqRWallFunction" in tree["0/k"] and "nutkWallFunction" in tree["0/nut"]
+    if model == "kOmegaSST":  # win.18 (ADR-0055): the agent holds it to that release
+        assert "omegaWallFunction" in tree["0/omega"]
 
 
 @pytest.mark.parametrize(
@@ -69,8 +71,8 @@ def test_what_it_does_not_implement_is_refused(change: dict[str, object], words:
 
 
 def test_other_models_and_inlets_are_refused() -> None:
-    with pytest.raises(CompileUnsupported, match="kOmegaSST"):
-        write(_turbulent(engine="gpu.simple"))
+    with pytest.raises(CompileUnsupported, match="SpalartAllmaras"):
+        write(_turbulent(engine="gpu.simple", turbulence="SpalartAllmaras"))
     snap = _gpu()
     mass = (
         PatchCondition("inlet", "patch", "mass_flow_inlet", mass_flow=0.01),
@@ -85,5 +87,5 @@ def test_other_models_and_inlets_are_refused() -> None:
 
 def test_the_catalogue_offers_what_the_writer_takes() -> None:
     spec = engine("gpu.simple")
-    assert spec.built and spec.turbulence == ("laminar", "kEpsilon", "realizableKE")
+    assert spec.built and spec.turbulence == ("laminar", "kEpsilon", "realizableKE", "kOmegaSST")
     assert "mass_flow_inlet" not in spec.kinds and "empty" not in spec.kinds

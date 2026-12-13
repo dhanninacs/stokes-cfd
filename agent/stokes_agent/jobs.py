@@ -688,6 +688,99 @@ def _amgx_refusal(
     return None
 
 
+#: The programs that run a coupled case only from FoamWin v14.0.0-win.18 (ADR-0055).
+COUPLED_RELEASE_PROGRAMS = frozenset({"coupledSimpleFoam", "gpuSimpleFoam"})
+#: A line both solvers print only from win.18, when they read a foamMultiRun case ("COUPLED: n
+#: fluid region(s) ..."). An install has no version to read (`_amgx_refusal`), so the program's
+#: own text stands for it.
+WIN18_MARKER = b"fluid region(s)"
+#: The line coupledSimpleFoam prints from win.19 on, before a multi-fluid solve: win.18's build
+#: with PETSc stopped in the second fluid on one rank ("Attempting to use an MPI routine after
+#: finalizing MPI", measured on the shell-and-tube exchanger), so its regions need win.19.
+WIN19_MARKER = b"held for every fluid region"
+#: A case that runs gpuSimpleFoam's coupled mode: a `COUPLED` dictionary in `system/fvSolution`.
+_COUPLED_DICT = re.compile(r"^\s*COUPLED\b", re.MULTILINE)
+#: The answers already found, by executable path, its modification time and the marker.
+_RELEASE_CACHE: dict[tuple[str, int, bytes], bool] = {}
+_RELEASE_LOCK = threading.Lock()
+
+
+def _read_case_file(path: Path) -> str:
+    """A case dictionary's text, "" when it is missing or unreadable."""
+    try:
+        return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+    except OSError:
+        return ""
+
+
+def required_release(utility: str, job_dir: Path) -> tuple[bytes, str] | None:
+    """The marker a step's program must carry and the FoamWin release that has it, or None:
+    a foamMultiRun case (`regionSolvers`) needs win.19's coupledSimpleFoam or win.18's
+    gpuSimpleFoam; gpuSimpleFoam's coupled mode or kOmegaSST on one region needs win.18."""
+    if utility not in COUPLED_RELEASE_PROGRAMS:
+        return None
+    if "regionSolvers" in _read_case_file(job_dir / "system" / "controlDict"):
+        if utility == "coupledSimpleFoam":
+            return WIN19_MARKER, "v14.0.0-win.19"
+        return WIN18_MARKER, "v14.0.0-win.18"
+    if utility == "gpuSimpleFoam" and (
+        bool(_COUPLED_DICT.search(_read_case_file(job_dir / "system" / "fvSolution")))
+        or "kOmegaSST" in _read_case_file(job_dir / "constant" / "momentumTransport")
+    ):
+        return WIN18_MARKER, "v14.0.0-win.18"
+    return None
+
+
+def needs_coupled_release(utility: str, job_dir: Path) -> bool:
+    """Whether a step needs a newer coupled solver than win.17's (`required_release`)."""
+    return required_release(utility, job_dir) is not None
+
+
+def has_coupled_release(executable: str, marker: bytes = WIN18_MARKER) -> bool:
+    """Whether an executable carries a release's marker, read from its own bytes."""
+    try:
+        stat = Path(executable).stat()
+    except OSError:
+        return False
+    key = (executable, stat.st_mtime_ns, marker)
+    with _RELEASE_LOCK:
+        if key in _RELEASE_CACHE:
+            return _RELEASE_CACHE[key]
+    found = False
+    try:
+        with Path(executable).open("rb") as handle:
+            tail = b""
+            for chunk in iter(lambda: handle.read(1 << 20), b""):
+                if marker in tail + chunk:
+                    found = True
+                    break
+                tail = chunk[-len(marker) :]
+    except OSError:
+        found = False
+    with _RELEASE_LOCK:
+        _RELEASE_CACHE[key] = found
+    return found
+
+
+def _coupled_release_refusal(utility: str, resolved: str, job_dir: Path) -> dict[str, str] | None:
+    """Why a coupled step cannot run on this install, or None (ADR-0055)."""
+    required = required_release(utility, job_dir)
+    if required is None or has_coupled_release(resolved, required[0]):
+        return None
+    if "regionSolvers" in _read_case_file(job_dir / "system" / "controlDict"):
+        what = "several regions (a foamMultiRun case)"
+    elif _COUPLED_DICT.search(_read_case_file(job_dir / "system" / "fvSolution")):
+        what = "the coupled method on the GPU"
+    else:
+        what = "k-omega SST"
+    return {
+        "code": "agent.engine_too_old",
+        "message": f"this {utility} cannot run {what}: it needs FoamWin {required[1]} or later "
+        "(Settings > Compute downloads the latest), or a coupledSimpleFoam and gpuSimpleFoam "
+        "built from their current main on Linux",
+    }
+
+
 #: The GPU chemistry library as `-libs` names it (coupledSimpleFoam's, in FoamWin's bin/amgx;
 #: ADR-0053).
 GPU_CHEMISTRY_LIBRARY = "libgpuChemistry.dll"
@@ -730,6 +823,26 @@ def _gpu_chemistry_refusal(
     return None
 
 
+#: The library with OpenFOAM 14's wall heat-flux and convection condition (`externalTemperature`).
+COUPLED_THERMO_LIBRARY = "libcoupledThermophysicalTransportModels.dll"
+#: A temperature patch written as `externalTemperature` (a wall with a heat flux or convection).
+_EXTERNAL_TEMPERATURE = re.compile(r"\btype\s+externalTemperature\s*;")
+
+
+def wants_coupled_thermo(utility: str, job_dir: Path) -> bool:
+    """Whether a single-region foamRun's `0/T` has an `externalTemperature` patch.
+
+    **Measured on FoamWin win.19 (2026-12-13):** a fluid case with a heat-flux wall stopped at
+    "Unknown patchField type externalTemperature for patch ... for field T": the condition lives
+    in libcoupledThermophysicalTransportModels, which `foamMultiRun` loads for its interfaces and
+    the single-region `fluid` solver does not. The case names only the condition; the agent loads
+    the library, as it does AmgX's (`-libs` stays refused from every client).
+    """
+    if utility != "foamRun":
+        return False
+    return bool(_EXTERNAL_TEMPERATURE.search(_read_case_file(job_dir / "0" / "T")))
+
+
 def _launch_libs(utility: str, job_dir: Path) -> list[str]:
     """The `-libs` the agent adds itself at launch: `_split_libs`, for the serial utilities only,
     and FoamWin's AmgX library for a serial foamRun whose case names `solver AmgX;` (ADR-0051).
@@ -739,17 +852,20 @@ def _launch_libs(utility: str, job_dir: Path) -> list[str]:
     solver stopped at "wrong token type - expected string". It was not needed either: the
     `fluid` solver read the energy case's `limitTemperature` constraint without it. AmgX is serial
     in any case: the launch refuses a parallel AmgX step before it gets here. So is the GPU
-    chemistry library (ADR-0053), which a case asks for with `type gpu;`; both go in one list.
+    chemistry library (ADR-0053), which a case asks for with `type gpu;`; both go in one list, as
+    does the wall heat-flux library of a case with an `externalTemperature` patch, which runs on
+    any number of ranks (its names go unquoted over MPI, `_mpi_libs`).
     """
     if os.name == "nt":
         names = [
             *(("libamgxSolvers.dll",) if wants_amgx(utility, job_dir) else ()),
             *(("libgpuAMGSolvers.dll",) if wants_gpu_amg(utility, job_dir) else ()),
             *((GPU_CHEMISTRY_LIBRARY,) if wants_gpu_chemistry(utility, job_dir) else ()),
+            *((COUPLED_THERMO_LIBRARY,) if wants_coupled_thermo(utility, job_dir) else ()),
         ]
         if names:
             return ["-libs", "(" + " ".join(f'"{name}"' for name in names) + ")"]
-    return _split_libs(utility)
+    return _split_libs(utility, job_dir)
 
 
 def _mpi_libs(libs: list[str]) -> list[str]:
@@ -765,7 +881,7 @@ def _mpi_libs(libs: list[str]) -> list[str]:
     return ["-libs", libs[1].replace('"', "")]
 
 
-def _split_libs(utility: str) -> list[str]:
+def _split_libs(utility: str, job_dir: Path | None = None) -> list[str]:
     """`-libs` for decomposePar and reconstructPar on native Windows; nothing anywhere else.
 
     **Measured on FoamWin (2026-11-08):** a parallel energy run of the mixing elbow failed at
@@ -775,8 +891,20 @@ def _split_libs(utility: str) -> list[str]:
     **The agent adds the flag itself, with this fixed name**, as it adds `-parallel` and `-case`:
     `-libs` stays refused from every client (`flags.FORBIDDEN_FLAGS`), so no caller can choose a
     library. The library only changes how an unknown patch type is read; a known one is unchanged.
+
+    **foamPostProcess on a multi-region case too (ADR-0055):** a coupled solver's fluid region
+    keeps `coupledTemperature` on its interfaces, which the post-processor does not know on its
+    own; its monitors stopped at "Unknown patchField type coupledTemperature" (measured, win.18)
+    and read the same values with the generic fields loaded.
     """
-    if os.name != "nt" or utility not in SPLITTERS:
+    if os.name != "nt":
+        return []
+    region_post = (
+        utility == "foamPostProcess"
+        and job_dir is not None
+        and "regionSolvers" in _read_case_file(job_dir / "system" / "controlDict")
+    )
+    if utility not in SPLITTERS and not region_post:
         return []
     return ["-libs", GENERIC_FIELDS_LIBS]
 
@@ -1955,6 +2083,7 @@ class JobStore:
             if resolved is None
             else _amgx_refusal(engine, step.argv[0], step.ranks, job_dir)
             or _gpu_chemistry_refusal(engine, step.argv[0], step.ranks, job_dir)
+            or _coupled_release_refusal(step.argv[0], resolved, job_dir)
         )
         if refusal is not None or resolved is None:
             return "failed", None, refusal

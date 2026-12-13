@@ -550,10 +550,11 @@ def case_for(snap: SolveSnapshot) -> tuple[dict[str, str], list[dict[str, Any]]]
     writer, which refuses an engine it does not know. The catalogue still marks `of14.fluid`
     unbuilt, so no run reaches the first branch until ADR-0027 step 5.
     """
-    if snap.regions and snap.engine == coupled_writer.GPU_ENGINE:
-        from stokes.compile.coupled import conjugate
+    if snap.regions and snap.engine in coupled_writer.ENGINES:
+        # FoamWin win.18 (ADR-0055): both coupled solvers run the foamMultiRun case.
+        from stokes.compile.coupled import regions as coupled_regions
 
-        return conjugate.write(snap), conjugate.steps(snap, snap.region_order)
+        return coupled_regions.write(snap), coupled_regions.steps(snap, snap.region_order)
     if snap.regions:
         from stokes.compile.of14 import multi_region
 
