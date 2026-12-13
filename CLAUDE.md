@@ -390,6 +390,15 @@ and an explicit spec; T0 time is the scarce resource.
   FoamWin win.17 `pressure_solver` also takes `gpu_amg` (`libgpuAMGSolvers.dll`), both GPU solvers run on several
   cores and cyclic patches (the agent refuses that on an install without libgpuAMGSolvers, and passes `-libs`
   unquoted over MPI), and pay from about 1M cells.
+- **Coupled multi-region (2026-12-13; ADR-0055, proposed):** a multi-region solve on `coupled.simple` or
+  `coupled.gpu` writes the `foamMultiRun` case plus a `COUPLED` dict per fluid (`stokes/compile/coupled/regions.py`;
+  `conjugate.py` is gone); monitors run afterwards per fluid (`foamPostProcess -region <f> -dict
+  system/<f>/monitors`). `coupled.gpu` is gpuSimpleFoam's coupled mode (no longer coupledSimpleFoamAmgX);
+  `gpu.simple` takes kOmegaSST. The agent gates by the program's text: coupledSimpleFoam regions need FoamWin
+  win.19, gpuSimpleFoam's coupled mode, regions and SST win.18 (`jobs.required_release`).
+- **Boussinesq buoyancy (2026-12-13; ADR-0027 addendum):** the density model takes `Boussinesq` (OpenFOAM 14's
+  `Boussinesq` law on the `p_rgh` path, beta from the material's density law at `T_ref`, 1/T for air;
+  `stokes/run/snapshot.py` `density_law`/`_thermal_expansion`); settings' `perfectGas` is now mapped to `ideal_gas`.
 - **gpuSimpleFoam engine (2026-12-11; ADR-0054, proposed):** `gpu.simple` runs gpuSimpleFoam (FoamWin win.13+
   `bin/amgx`, or Linux PATH): steady incompressible SIMPLE on one GPU, one core, laminar/kEpsilon/realizableKE;
   `stokes/compile/of14/gpu_simple.py` holds its differences and refusals; `gpu_amg` writes `gpuAMG yes;`.

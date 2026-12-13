@@ -107,10 +107,14 @@ class FlagSpec:
 ALLOWED_FLAGS: dict[str, dict[str, FlagSpec]] = {
     "decomposePar": {
         "-noFields": FlagSpec(0, why="decompose background mesh before snappy"),
+        "-allRegions": FlagSpec(
+            0, why="decompose every region of a multi-region case for the coupled solver"
+        ),
     },
     "reconstructPar": {
         "-constant": FlagSpec(0, why="reconstruct snappy's constant mesh"),
         "-noFields": FlagSpec(0, why="reconstruct geometry without solution fields"),
+        "-allRegions": FlagSpec(0, why="reconstruct every region of a multi-region case"),
     },
     # `blockMesh` needs no arguments: it reads `system/blockMeshDict` from the working directory.
     "blockMesh": {},
@@ -197,7 +201,8 @@ ALLOWED_FLAGS: dict[str, dict[str, FlagSpec]] = {
             why="the fluid region of a conjugate case",
         ),
     },
-    # ADR-0054: gpuSimpleFoam takes nothing; the case directory is its whole input.
+    # ADR-0054: gpuSimpleFoam takes nothing; the case directory is its whole input, its coupled
+    # mode (`COUPLED` in fvSolution) and a foamMultiRun case included (ADR-0055).
     "gpuSimpleFoam": {},
     # **Only the final fields**: the coupled run's monitors are the `controlDict` functions,
     # evaluated once on the last time (`-func`/`-funcs` would let a job name any function object).
@@ -207,6 +212,13 @@ ALLOWED_FLAGS: dict[str, dict[str, FlagSpec]] = {
             1,
             pattern=r"^[A-Za-z][A-Za-z0-9_]{0,63}$",
             why="a conjugate case's monitors are on its fluid region (ADR-0049)",
+        ),
+        # ADR-0055: a coupled multi-region case keeps each fluid's monitors in its own file,
+        # evaluated after the solve. Only that one file name, in a region's system folder.
+        "-dict": FlagSpec(
+            1,
+            pattern=r"^system/[A-Za-z][A-Za-z0-9_]{0,63}/monitors$",
+            why="a fluid region's monitors in a coupled multi-region case (ADR-0055)",
         ),
     },
     # **The one flag with a value**, and its value is pinned: `foamRun` cannot run without a

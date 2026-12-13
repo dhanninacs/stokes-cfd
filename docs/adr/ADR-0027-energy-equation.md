@@ -200,3 +200,28 @@ Conditions have no temperature kinds yet.
   to patch BCs.
 - Until steps (a) to (e) are done, `energy` can be stored and shown, and every run that needs it is
   refused with the reason. The GUI must say that, not offer a run that will fail.
+
+## Addendum (2026-12-13): Boussinesq buoyancy
+
+**Gap.** A constant-density fluid wrote `rhoConst`, so gravity only set the hydrostatic pressure and
+a heated air flow had no buoyancy; an ideal gas was refused with gravity. A data hall, a room or any
+natural-convection case could not be solved with buoyancy.
+
+**Decision.** The settings' density model gains `Boussinesq`. The writer
+(`stokes/compile/of14/fluid_thermo.py`) writes OpenFOAM 14's `Boussinesq` equation of state,
+`rho = rho0 (1 - beta (T - T0))`, on the same `heRhoThermo`, `eConst`, internal-energy and `p_rgh`
+formulation as constant density: `rho0` is the material's density at its `T_ref`, `T0` is `T_ref`.
+
+- **beta comes from the material's own density law**, evaluated by `material.evaluate` at
+  `T_ref +- 1 K` (`stokes/run/snapshot.py`, `_thermal_expansion`): the material's Boussinesq beta, or
+  1/T for an ideal gas such as the `gas` template's air. No second number in the settings that could
+  disagree with the material.
+- **A material whose density does not fall with temperature is refused** (`solve.no_thermal_material`):
+  a Boussinesq case with beta = 0 would run with no buoyancy and say nothing.
+- Like perfect gas, it needs the `of14.fluid` engine and the energy equation (`solve.check`). The
+  coupled and GPU engines still refuse gravity with energy.
+
+**Fixed with it.** The settings' `perfectGas` was passed to the writer unchanged, which knows the law
+as `ideal_gas` and refused it by name; the snapshot now maps the settings' names to the writer's laws
+(`density_law`). Tests: `tests/test_boussinesq.py`.
+
