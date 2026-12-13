@@ -46,6 +46,7 @@ Stokes is for noncommercial use only. Explaining it, installing it and helping s
 ## Optional
 
 - [Agent video (1 min 41 s): an AI agent sets up, meshes and solves a city-block wind study in Stokes, with gpuSimpleFoam](https://dhanninacs.github.io/stokes-cfd/video/stokes-agent-city-block.mp4)
+- [Data hall video (3 min 25 s): an AI agent checks one fan wall failing in a 1 MW data hall (racks as devices, live residuals, plots, streamlines through the volume)](https://dhanninacs.github.io/stokes-cfd/video/stokes-agent-data-hall.mp4)
 - [GPU comparison video: the same city block on 20 CPU cores, gpuSimpleFoam on one GPU, and the Fast preview](https://dhanninacs.github.io/stokes-cfd/video/city-block-gpu-race.mp4)
 - [Walkthrough video (90 s)](https://github.com/dhanninacs/stokes-cfd/releases/download/windows-2026-11-09/elbow-walkthrough.webm)
 - [Ball walkthrough video (2 min 27 s): implicit CAD, Fast mode, OpenFOAM](https://dhanninacs.github.io/stokes-cfd/video/ball-walkthrough.mp4)
