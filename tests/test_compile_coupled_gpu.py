@@ -37,22 +37,23 @@ def test_the_engine_is_listed_with_the_coupled_engines_models() -> None:
     assert GPU_ENGINE in COUPLED_ENGINES and GPU_ENGINE in [s.id for s in ENGINES]
 
 
-def test_the_case_runs_the_coupled_system_and_the_temperature_on_amgx() -> None:
+def test_the_case_runs_the_coupled_system_and_the_temperature_on_the_gpu() -> None:
     files = coupled.write(gpu())
     fv = " ".join(files["system/fvSolution"].split())  # the renderer aligns values in columns
-    assert "linearSolver AmgX;" in fv and "amgxReuse resetup;" in fv
-    assert "pcReuseInterval 8;" in fv and "petscOptions" not in fv
-    assert "relTolReduction 0.1;" in fv  # FoamWin win.12; older builds ignore it
+    # gpuSimpleFoam's coupled mode (ADR-0055) picks gpuAMG itself, with AmgX as its fallback: the
+    # case names no backend. The old build's AmgX keys are not written (win.18 ignores them).
+    for key in ("linearSolver", "amgxReuse", "relTolReduction", "pcReuseInterval", "petscOptions"):
+        assert key not in fv, key
     assert "T { solver AmgX;" in fv  # the temperature on the GPU too
     assert "solveEnergy yes;" in fv
     # Nothing decomposes: one process drives the one GPU, whatever the cores.
     assert not any(path.endswith("decomposeParDict") for path in coupled.write(gpu(cores=6)))
 
 
-def test_the_steps_run_the_gpu_build_on_one_rank() -> None:
+def test_the_steps_run_gpusimplefoam_on_one_rank() -> None:
     steps = coupled.steps(gpu(cores=6))
     assert [s["name"] for s in steps] == ["solve", "monitors"]
-    assert steps[0]["argv"] == ["coupledSimpleFoamAmgX"] and "ranks" not in steps[0]
+    assert steps[0]["argv"] == ["gpuSimpleFoam"] and "ranks" not in steps[0]
     assert steps[1]["argv"] == ["foamPostProcess", "-latestTime"]
 
 

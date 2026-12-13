@@ -1016,10 +1016,10 @@ def solve_basis(snap: SolveSnapshot, mesh_basis: str, mesh_job: str, engine_stri
     }.get(snap.engine, WRITER_VERSION)
     if snap.regions:
         writer = f"{multi_region.WRITER_VERSION}+{fluid_writer.WRITER_VERSION}"
-        if snap.engine == coupled_writer.GPU_ENGINE:
-            from stokes.compile.coupled import conjugate
+        if snap.engine in coupled_writer.ENGINES:
+            from stokes.compile.coupled import regions as coupled_regions
 
-            writer = f"{conjugate.WRITER_VERSION}+{coupled_writer.WRITER_VERSION}"
+            writer = f"{coupled_regions.WRITER_VERSION}+{fluid_writer.WRITER_VERSION}"
 
     physical_snapshot = asdict(snap)
     if not snap.regions:
