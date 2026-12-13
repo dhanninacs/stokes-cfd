@@ -78,6 +78,22 @@ description: Stokes is a desktop CFD workbench for OpenFOAM Foundation 14. Model
       </article>
     </div>
   </div>
+  <div class="wrap" id="data-hall">
+    <h3 class="headline">Example: one fan wall fails in a 1&nbsp;MW data&nbsp;hall.</h3>
+    <p class="intro">Do the racks stay below 27&nbsp;°C? The agent builds the hall and ten 100&nbsp;kW racks, fails
+    one of five fan walls, shows the mesh, solves air and heat with the residuals live, then plots the rack
+    inlets, slices the temperature and velocity, and traces streamlines through the whole room.</p>
+  </div>
+  <figure class="film">
+    <video controls playsinline preload="none" width="1600" height="900" poster="{{ '/images/data-hall-poster.jpg' | relative_url }}">
+      <source src="{{ '/video/stokes-agent-data-hall.mp4' | relative_url }}" type="video/mp4">
+      Your browser can’t play this video. <a href="{{ '/video/stokes-agent-data-hall.mp4' | relative_url }}" data-track="video_download_hall" data-track-label="Download the data hall video">Download it</a>.
+    </video>
+    <figcaption>The racks are devices: each draws cold-aisle air in at the front and blows it out of the back,
+    12&nbsp;K warmer. With fan wall&nbsp;3 out, four of the ten racks draw air above 27&nbsp;°C, and the returns
+    carry the 1&nbsp;MW out. A simplified layout (open aisles, no containment, no buoyancy): an illustration of
+    the workflow, not a design answer. With music; the waits are fast-forwarded.</figcaption>
+  </figure>
 </section>
 
 <section class="band" id="gpu" aria-labelledby="gpu-title">
