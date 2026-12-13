@@ -197,9 +197,12 @@ def solver_specs() -> tuple[NodeSpec, ...]:
                     "enum",
                     label="Density model",
                     default="constant",
-                    choices=("constant", "perfectGas"),
-                    doc="Constant density or compressible perfect gas. "
-                    "Perfect gas needs the fluid engine and energy.",
+                    choices=("constant", "perfectGas", "Boussinesq"),
+                    doc="Constant density, compressible perfect gas, or Boussinesq: constant "
+                    "density with buoyancy from temperature, rho (1 - beta (T - T_ref)), beta "
+                    "from the material's density law (1/T for an ideal gas). Perfect gas and "
+                    "Boussinesq need the fluid engine and energy; Boussinesq needs gravity to "
+                    "have an effect.",
                 ),
                 ParamSpec(
                     "molar_mass",

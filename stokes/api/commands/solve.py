@@ -493,6 +493,10 @@ def _model_findings(settings: Any) -> list[dict[str, Any]]:  # Any: model node
             spec.id != ENERGY_ENGINE or not params.get("energy")
         ):
             message = "Perfect-gas compressible flow requires the fluid engine and energy equation"
+        elif params.get("density_model", "constant") == "Boussinesq" and (
+            spec.id != ENERGY_ENGINE or not params.get("energy")
+        ):
+            message = "Boussinesq buoyancy requires the fluid engine and energy equation"
         elif spec.id == ENERGY_ENGINE and not params.get("energy"):
             message = "The fluid engine requires the energy equation"
         elif spec.id == SPECIES_ENGINE and _species_message(params, turbulence.family):
