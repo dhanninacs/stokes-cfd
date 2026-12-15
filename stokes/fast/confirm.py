@@ -35,6 +35,7 @@ from stokes.fast.grid import Grid
 from stokes.fast.ports import INLET, OUTLET, WALL_FLUX, WALL_TEMPERATURE
 from stokes.fast.wgsl import SOLID_BIT, THERMAL_PLANE_TOLERANCE, VOID
 from stokes.fast.zones import reference_temperature
+from stokes.programs import install_folder, module_command
 
 #: The Python with CuPy and nvmath-python (cuDSS) that runs the GPU solve; unset: the CPU.
 GPU_PYTHON_ENV = "STOKES_CONFIRM_GPU_PYTHON"
@@ -348,7 +349,11 @@ def run(
     with tempfile.TemporaryDirectory(prefix="stokes-confirm-") as folder:
         source, target = Path(folder) / "in.npz", Path(folder) / "out.npz"
         np.savez(source, **problem.arrays)  # type: ignore[arg-type]  # numpy's stub reads a key as allow_pickle
-        argv = [python, str(SOLVER), str(source), str(target), backend]
+        # A compiled build has no Python of its own for the CPU solve, so it runs the solver itself;
+        # the GPU Python is the user's and always takes the script.
+        own = backend != "gpu" and install_folder() is not None
+        solver = module_command("stokes.fast.confirm_solver") if own else [python, str(SOLVER)]
+        argv = [*solver, str(source), str(target), backend]
         env = {key: os.environ[key] for key in _ENVIRONMENT if key in os.environ}
         process = subprocess.Popen(  # noqa: S603 - argv list, our own script, no shell
             argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=folder, env=env

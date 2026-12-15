@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING
 from stokes import workspace_root
 from stokes.errors import StokesError
 from stokes.log import fields, get_logger
+from stokes.programs import run_if_asked
 
 if TYPE_CHECKING:
     from stokes.api import Session
@@ -131,6 +132,11 @@ def _ensure_streams() -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # A compiled build starts its helper programs through this one (stokes.programs). Before the
+    # streams: a helper's output is a pipe its parent reads.
+    asked = run_if_asked(sys.argv[1:] if argv is None else argv)
+    if asked is not None:
+        return asked
     _ensure_streams()
     parser = argparse.ArgumentParser(prog="stokes-app")
     parser.add_argument("--project")

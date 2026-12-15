@@ -50,6 +50,7 @@ from typing import IO, Any
 
 from stokes import workspace_root
 from stokes.log import fields, get_logger
+from stokes.programs import module_command
 
 log = get_logger(__name__)
 
@@ -193,8 +194,8 @@ class HelperPool:
         pool = cls()
         for index in range(count):
             try:
-                process = subprocess.Popen(
-                    [sys.executable, "-m", "stokes.geometry.helpers"],
+                process = subprocess.Popen(  # noqa: S603 - our own program, no shell
+                    module_command("stokes.geometry.helpers"),
                     stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL,

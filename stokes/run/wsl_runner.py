@@ -51,6 +51,7 @@ from pathlib import Path
 from typing import Any
 
 from stokes.log import fields, get_logger
+from stokes.programs import REMOTE_AGENT, install_folder
 from stokes.run.errors import RunnerUnavailable
 from stokes.run.hosts import WSL_PREFIX
 
@@ -118,6 +119,11 @@ def _agent_roots() -> list[Path]:
     `site-packages` is **not** usable by a Linux interpreter - its compiled modules are the wrong
     format - so it is left out and the distro is expected to have the agent installed.
     """
+    folder = install_folder()
+    if folder is not None:
+        # A compiled build has no modules on disk; the agent's sources ship beside it for this.
+        return [folder / REMOTE_AGENT]
+
     import stokes
     import stokes_agent
 

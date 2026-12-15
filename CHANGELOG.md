@@ -6,6 +6,7 @@ Changelog; versions follow semantic versioning.
 ## Unreleased
 
 ### Added
+- **A recipe for the Windows installer** (ADR-0009, `installer/`): Nuitka and Inno Setup, for the current user, with no administrator rights. A compiled Stokes starts its own helper programs (`stokes.programs`). It has not produced an installer yet, and signing needs the owner's certificate.
 - **Design points that run the case:** a study meshes and solves each point, one after the other, with progress, Cancel and resume, and reuses what has not changed. Guided has "Try several values" (one input, a plot and a table); Full has the design table with Run all, Paste and Show result.
 - **A run queue:** queue a set-up and it waits its turn; reorder or cancel the waiting ones. They are lost when the project closes (`run.queue`).
 - **Set-up templates** for conjugate cooling, room ventilation, pipes and natural convection, each shown and editable before it is applied as one undo step; save your own (`template.*`). Room ventilation has not been solved yet.
