@@ -9,6 +9,7 @@
  */
 
 import type { ConditionKind, ConditionParam } from "../api/types";
+import { TWO_FLUID_PARAMS } from "./freeSurfaceModel";
 
 /** The value a switch parameter has for these values: what they hold, else its default. */
 function switchValue(kind: ConditionKind, name: string, values: Record<string, unknown>): unknown {
@@ -38,15 +39,17 @@ export function switchesFor(params: readonly ConditionParam[]): Set<string> {
 /**
  * The parameters each kind's form leads with: the ones a person gives a value for. The rest of the kind's
  * parameters (the backflow temperature of an outlet, a velocity inlet's turbulence settings) keep their
- * defaults and sit under "More..." in the cards and the Details page. A wall, a symmetry plane and a cyclic
- * pair lead with nothing: a wall is no-slip until its options are opened.
+ * defaults and sit under "More..." in the cards and the Details page. A still wall, a symmetry plane and a
+ * cyclic pair lead with nothing; a wall set to move or turn leads with its velocity or its speed.
  */
 const HEADLINE: Readonly<Record<string, readonly string[]>> = {
   velocity_inlet: ["direction", "velocity", "velocity_x", "velocity_y", "velocity_z", "direction_vector"],
   mass_flow_inlet: ["mass_flow"],
+  volume_flow_inlet: ["volume_flow"],
   pressure_inlet: ["total_pressure"],
   pressure_outlet: ["pressure"],
-  wall: [],
+  mass_flow_outlet: ["outlet_flow", "mass_flow", "flow_fraction"],
+  wall: ["velocity_x", "velocity_y", "velocity_z", "rotation_speed", "rotation_axis", "rotation_origin"],
   symmetry: [],
 };
 
@@ -67,6 +70,16 @@ export function formFields(kind: ConditionKind, values: Record<string, unknown>)
   return inUse.filter((param) => param.required || switches.has(param.name));
 }
 
+/** Values that mean "none" at zero (a smooth wall, no swirl): a row leads with one only when it is given. */
+const OFF_AT_ZERO: ReadonlySet<string> = new Set(["roughness_height", "swirl_speed", "radiation_temperature"]);
+
+/** False for a value that says nothing on a row: one of `OFF_AT_ZERO` left at zero. */
+export function saysSomething(name: string, value: unknown): boolean {
+  if (!OFF_AT_ZERO.has(name)) return true;
+  const n = typeof value === "object" && value !== null && "value" in value ? (value as { value: unknown }).value : value;
+  return typeof n === "number" && n !== 0;
+}
+
 /** The kind's other parameters in use with these values, for a collapsed "More..." section. */
 export function moreFields(kind: ConditionKind, values: Record<string, unknown>): ConditionParam[] {
   const shown = new Set(formFields(kind, values).map((param) => param.name));
@@ -81,10 +94,17 @@ export interface PhysicsContext {
   turbulence: string;
   /** The species engine runs (ADR-0052): inflows carry a composition. */
   species?: boolean;
+  /** Thermal radiation is solved (ADR-0058): surfaces have an emissivity. */
+  radiation?: boolean;
+  /** Two fluids with a free surface: an opening says which fluid comes in, a wall its contact angle. */
+  twoFluids?: boolean;
 }
 
 /** The boundary parameters that only mean something when species are solved (ADR-0052). */
 export const SPECIES_PARAMS: ReadonlySet<string> = new Set(["composition", "backflow_composition"]);
+
+/** The boundary and region parameters that only mean something when radiation is solved (ADR-0058). */
+export const RADIATION_PARAMS: ReadonlySet<string> = new Set(["emissivity", "radiation_temperature", "absorption_coefficient", "radiates"]);
 
 /** The boundary parameters that only mean something when the energy equation is solved. */
 export const TEMPERATURE_PARAMS: ReadonlySet<string> = new Set([
@@ -97,7 +117,7 @@ export const TEMPERATURE_PARAMS: ReadonlySet<string> = new Set([
 ]);
 
 /** The boundary parameters that only mean something when a turbulence model runs. */
-export const TURBULENCE_PARAMS: ReadonlySet<string> = new Set(["turbulence", "intensity", "viscosity_ratio", "length_scale"]);
+export const TURBULENCE_PARAMS: ReadonlySet<string> = new Set(["turbulence", "intensity", "viscosity_ratio", "length_scale", "roughness_height", "roughness_constant"]);
 
 /** True when the run's physics makes this parameter meaningless: temperature with energy off, turbulence for laminar, a composition without the species engine. */
 export function hiddenByPhysics(name: string, physics: PhysicsContext | undefined): boolean {
@@ -105,6 +125,8 @@ export function hiddenByPhysics(name: string, physics: PhysicsContext | undefine
   if (!physics.energy && TEMPERATURE_PARAMS.has(name)) return true;
   if (physics.turbulence === "laminar" && TURBULENCE_PARAMS.has(name)) return true;
   if (physics.species !== true && SPECIES_PARAMS.has(name)) return true;
+  if (physics.radiation !== true && RADIATION_PARAMS.has(name)) return true;
+  if (physics.twoFluids !== true && TWO_FLUID_PARAMS.has(name)) return true;
   return false;
 }
 

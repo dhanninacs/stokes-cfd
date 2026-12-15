@@ -20,6 +20,7 @@ import { estimateLine } from "./sizingModel";
 import { layersNotice } from "./layersModel";
 import { useMeshContext } from "./meshRun";
 import { Note } from "../components/Note";
+import MeshPicker from "./MeshPicker";
 import TwoDControls from "./TwoDControls";
 
 interface Estimate {
@@ -55,7 +56,11 @@ export default function MeshBasic({ node, locked }: { node: NodeSummary; locked:
     let live = true;
     const timer = setTimeout(() => {
       void execute("mesh.estimate", {}, { silent: true })
-        .then((answer) => live && setEstimate(answer as Estimate))
+        .then((answer) => {
+          // With no size to work from the server answers `ok: false` and no numbers.
+          const read = answer as Estimate & { ok?: boolean };
+          if (live) setEstimate(read.ok === true ? read : null);
+        })
         .catch(() => undefined);
     }, 150);
     return () => {
@@ -69,6 +74,7 @@ export default function MeshBasic({ node, locked }: { node: NodeSummary; locked:
 
   return (
     <div className="flex flex-col gap-2" data-ws="mesh-basic">
+      <MeshPicker disabled={busy} action={action} />
       <div className="segmented" role="radiogroup" aria-label="How fine the mesh is" data-ws="mesh-fineness">
         {choices.map((c, index) => {
           const unknown = c.size === null;

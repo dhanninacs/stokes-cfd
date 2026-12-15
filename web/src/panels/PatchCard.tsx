@@ -3,6 +3,7 @@ import { Boxes, ChevronDown, Eye, EyeOff, Focus } from "lucide-react";
 import { useShortcut } from "../workspace/keymap";
 import { findByPath, useStore } from "../state/store";
 import type { PatchMeta } from "../viewport/geometry";
+import { isPatchHidden } from "../viewport/hiddenNodes";
 import { Button, IconButton } from "../components/ui";
 import { Tooltip } from "../components/Tooltip";
 import { assignBoundary, boundaryPath } from "./assignBoundary";
@@ -17,8 +18,8 @@ import { useAssignMenu } from "./AssignMenu";
  */
 export default function PatchCard({ patch, divider }: { patch: PatchMeta; /** A node card sits above: draw the separating line. */ divider: boolean }) {
   const tree = useStore((s) => s.tree);
-  const hidden = useStore((s) => s.hiddenPatches.includes(patch.name));
-  const isolated = useStore((s) => s.isolatedPatch === patch.name);
+  const hidden = useStore((s) => isPatchHidden(patch.name, s));
+  const isolated = useStore((s) => s.isolatedPatches.includes(patch.name));
   const toggleHidden = useStore((s) => s.toggleHidden);
   const isolate = useStore((s) => s.isolate);
   const [busy, setBusy] = useState(false);
@@ -113,7 +114,7 @@ export default function PatchCard({ patch, divider }: { patch: PatchMeta; /** A 
           keys={isolateHint.keys}
           className="!h-8 !w-8 shrink-0"
           aria-pressed={isolated}
-          onClick={() => isolate(isolated ? null : patch.name)}
+          onClick={() => isolate(isolated ? null : [patch.name])}
         >
           <Focus size={14} />
         </IconButton>

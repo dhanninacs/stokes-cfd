@@ -830,3 +830,170 @@ inlet, 0.4 s at 1 ms). What the results showed was the steady run's view of a ti
   time. Before, a Full mode user saw only the time last picked in Guided.
 - **The residuals** of a transient run are drawn against its time, with no convergence line: the
   residual target is the steady run's stopping rule.
+
+## Addendum (2026-12-13): device boundaries
+
+**Gap.** A server rack, a fan coil or an in-row cooler moves air through itself and heats or cools
+it. Stokes could only model one as a solid block with a heat-flux wall, which is wrong for the air
+around it: measured on a 1 MW data hall (1.5 M cells), 3.8 kW/m2 rack backs pushed the air beside
+them to the temperature limit (450 K) and below the supply (176 K), with constant density and with
+Boussinesq alike, because still air can only carry that flux away at a temperature hundreds of
+kelvin above its own.
+
+**Decision.** Two kinds that are always used together, partners of each other:
+
+| Kind | Family | Parameters | Written as (OpenFOAM 14) |
+|---|---|---|---|
+| `device_intake` | outlet | `partner` | `U`: `flowRateOutletVelocity` with the exhaust's `volumetricFlowRate`; `T`: `zeroGradient` |
+| `device_exhaust` | inlet | `volume_flow`, `heat`, `partner` | `U`: `flowRateInletVelocity`; `T`: `outletMappedUniformInlet` from the intake; `heat` as an `fvModels` `heatSource` (`Q`) over the `patchCells` of the exhaust |
+
+- **The exhaust holds the numbers** (airflow, heat); the intake reads the airflow through its
+  partner, so the two halves cannot disagree. `setup.partner_missing` also reports a device half
+  paired with anything but the other half.
+- **Why a source for the heat.** OpenFOAM 14's `outletMappedUniformInlet` takes the intake's mean
+  value and has no offset, so the exhaust air arrives at the intake temperature and the device's
+  heat is added in the first cells beside the exhaust: an inline `patchCells` zone, no `topoSet`
+  step. The energy balance stays exact: what the intake takes in comes back plus `Q`.
+- Turbulence on both halves is `zeroGradient`: the exhaust carries the turbulence of the air the
+  intake drew in.
+- Both halves mesh as `patch` (only `wall` and `symmetry` change the patch type). Every OpenFOAM
+  keyword was read from the condition's own header in the FoamWin win.19 source.
+- **A partner is reciprocal** (all paired kinds): setting one side's `partner` sets the other side's in the same undo step, and a displaced partner is let go (`boundary._link_partner`).
+- The `of14` writers express them; the coupled and GPU engines do not list them (greyed, "Not in
+  this solver yet").
+
+## Addendum (2026-12-15): volumetric-flow inlets, and walls a solid shares
+
+From a user's requests on the public repository.
+
+1. **`volume_flow_inlet`** takes `volume_flow`, normal to the faces, the total through the tag. The
+   solve snapshot turns it into the velocity inlet of the same mean speed (flow over the tag's area),
+   so turbulence, the GPU and coupled engines, Fast mode and the streams table need nothing new. The
+   OpenFOAM writers also get the flow itself (`flowRateInletVelocity`), because the meshed opening's
+   area differs slightly from the CAD face's. It does not vary in time yet; a mass flow does.
+2. **`boundary.uncovered` leaves out the walls another simulated body shares** and lists them under
+   `shared`, per neighbour. A conjugate case couples them by itself (ADR-0042), and calling them
+   "unassigned, wall by default" read as an incomplete set-up. The answer uses the mesher's own
+   classifier (`stokes/mesh/shared_walls.py`), so the list and the mesh agree; above 200,000 display
+   triangles it is not asked. `setup.check` still counts the faces no tag holds, shared ones included.
+
+## Addendum (2026-12-15): acting on several bodies, inverting a pick, finding faces by place
+
+1. **Isolate takes a selection.** The store holds `isolatedPatches`, a list, and the scene draws exactly
+   those, in both drawing paths (a part's own mesh and a batch ask one rule, `drawnInView`). Isolate
+   and Hide act on every body of the pick, on the owners of picked faces, and on the rows chosen in the
+   tree: bodies, mesh patches, a folder's bodies, a boundary's or region's bodies. Hiding one of several
+   isolated bodies takes it out of the isolation; Show all clears hidden and isolated alike.
+2. **Hide is one state.** A body hidden in the viewport is hidden by its node, so the tree's eye closes,
+   and the multi-selection page hides in the view instead of writing `visible` to the model. Rows are
+   joined to what is drawn by node id, not by name: two bodies of one name are drawn under two. The eyes of
+   folders, boundaries and mesh patches, which changed nothing in 3D, now act.
+3. **`selection.invert`** (`Shift+I`) picks every other face of the bodies the pick is on. It is a change
+   of the pick, which is view state, so it has no command; `tag.invert` is the same for a tag.
+4. **Related finds by place, area and name too**: "At an end" and "Area range" are `geometry.faces` with
+   `where.at` (the rule of the answer's own `at`) and areas given as quantities; "By name" is
+   `tag.by_name`. Same colour was there (`tag.related`), but a body that matched whole was dropped from its
+   answer, so it found nothing on other bodies.
+5. The pick overlay tinted whole bodies when faces of two or more bodies were picked; it tints the faces.
+
+## Addendum (2026-12-15): moving and rough walls, developed and pressure inlets, given outflows, and starting fields
+
+Asked for as parity with what other CFD packages let a user set. Formulas are marked "to be checked by a
+person" where they are ours; keywords were read from the conditions' own headers in OpenFOAM 14.
+
+1. **Walls.** `shear` gains `moving` (`velocity_x/y/z`, `translatingWallVelocity`) and `rotating`
+   (`rotation_speed`, `rotation_axis`, `rotation_origin`, `rotatingWallVelocity`); both conditions drop the
+   part of the velocity normal to each face. `roughness_height` and `roughness_constant` write
+   `nutkRoughWallFunction` for the models whose walls use `nutkWallFunction`; a laminar flow does not read
+   them and every other model is refused by name. `thermal: convection` is written (`externalTemperature`
+   with `h` and `Ta`). That condition takes no wall layers in OpenFOAM 14, so the model has none: the
+   coefficient's help says to give the overall one, `1 / (1/h + t/k)`.
+2. **A region driven by a moving wall needs no openings.** `setup.check` then asks for no inlet and no
+   outlet, and the writers pin the pressure at one cell (`pRefCell`), without which the solver stops.
+3. **Inlets.** `inlet_profile: developed` keeps the mean flow and shapes it with `flowRateInletVelocity`'s
+   `profile`: `laminarBL` for a laminar flow, `turbulentBL` with a turbulence model. **Not a recycled
+   (mapped) inlet:** that needs a plane inside the domain where the flow is already developed, which a user
+   would have to know. The profile is in the distance to the nearest wall, so it is exact for a round pipe and
+   between plates and only close for a rectangle. `swirl_speed` writes `swirlFlowRateInletVelocity` on the
+   flow-rate inlets. A volumetric flow may vary in time. A mass-flow inlet takes a turbulence model: its mean
+   speed is `m / (rho A)`, the density at the inlet's temperature for an ideal gas.
+4. **`pressure_inlet` is written** (it was offered and refused): `totalPressure` for p, or for p_rgh with the
+   outlet's own hydrostatic shift, and the isentropic form with `psi` and gamma for an ideal gas. **It must
+   not start from rest.** Measured on a 20-cell duct at 60 Pa: from rest the first correction threw the speed
+   from 0 to 3500 m/s and the run ended in NaN or reversed. Two things fixed it: the opening's velocity
+   starts at half the loss-free speed `sqrt(2 (P0 - p_out) / rho)`, and the fluid writer takes SIMPLEC
+   (`consistent yes`, pressure 1, equations 0.9), since with SIMPLE's factors every start tried diverged.
+5. **`mass_flow_outlet`**, a new kind: a mass flow, or a fraction of the region's inflow worked out before
+   the run (`flowRateOutletVelocity`). Refused without another opening that fixes the pressure, and a
+   fraction is refused when the inflow is a result (a pressure inlet) or varies in time.
+6. **Starting fields.** `solver_settings.initial_fields`: `rest` (the default, so no existing case or run
+   basis moves), `inlets` (the inlets' flow-weighted mean velocity and mean temperature, the outlets' mean
+   pressure), `values`, and `potential` (`potentialFoam` as the job's first step; the incompressible engine
+   only, because it writes a volume flux the fluid solver would read as a mass flux). A region's
+   `start_temperature` goes before all of them.
+7. **`run.start` takes `start_from`**: a new case with the model's present conditions, models and schemes,
+   started from a finished run's cell values. A resume cannot do this, since the old time folder carries the
+   old conditions. The agent replaces only the `internalField` of the new `0/` files (`start_fields.py`):
+   cell by cell on the same mesh, after comparing the `owner` files, or through `mapFieldsPar` on another,
+   from a copy staged inside the job. A field in other units, or one that run did not solve, keeps the new
+   case's start. The run basis does not change, and such a run always runs; a transient one is never handed
+   back as the answer to the same case started afresh.
+8. **Engines.** Only OpenFOAM's own solvers read these. The coupled, GPU and adjoint writers refuse each by
+   name, with the boundary (`stokes/compile/of14/features.py`), and `setup.check` says so before the run.
+9. **Several boundaries at once.** `boundary.set_many` and `boundary.copy` are one undo step each and refuse
+   whole. The faces, the partner and the mesh overrides are never copied.
+10. **The Guided card keeps one row per kind.** The unit beside the number picks the kind (m/s, m³/h, kg/s,
+    Pa total; Pa, kg/s, % inflow); "More" under a row has the rest, and chosen rows take one edit.
+
+**Measured on FoamWin 14** (`tests/engine/test_flow_conditions_engine.py`, `test_start_from_engine.py`):
+
+| Case | Result |
+|---|---|
+| Sliding plate (Couette), 20 cells across | linear to the printed digits |
+| Turning inner cylinder, closed housing, 24 cells across | within 0.57 % of the surface speed of `A r + B / r` |
+| Developed inlet between plates, 40 cells across | peak/mean 1.481 at the inlet (1.5 exact), at most 1.9 % of the mean off along the duct, dp/dx 1.0022 of `12 mu U / H^2` |
+| Pressure inlet, frictionless duct, 60 Pa | 10.0000 m/s (Bernoulli 10.0000), incompressible and constant-density fluid |
+| Pressure inlet, ideal gas, 10 kPa | 128.170 m/s (isentropic 128.170) |
+| Outlet asked for 30 % | 30.000 % |
+| Convection behind a still layer | cold face 311.504 K (311.504 K) |
+| Channel friction, smooth, k-omega SST | 0.0170 (log law 0.0180) |
+| Channel friction, 3 mm grains, k-epsilon / realizable / RNG | 0.0533 / 0.0509 / 0.0506 (log law 0.0589) |
+| The same, k-omega / 2006 / SST | 0.0365 / 0.0357 / 0.0311 (log law 0.0589) |
+
+**The last row is a limit, not a pass**: with the k-omega models OpenFOAM's rough wall function gives a fully
+rough wall about 40 % too little friction, so `setup.check` warns (`setup.roughness_model`).
+
+A closer start does not always take fewer iterations. A 50 x 20-cell laminar duct converged to 1e-6 in 235
+iterations from rest, 276 from the inlets and 436 from potential flow, with the same answer; in the app a
+3,125-cell duct took 47 from the inlets and 13 when run again from its own result. And in a straight laminar duct the cross-stream velocities
+tend to zero and hold their own normalised residual up (970 iterations to 1e-5 against 74 from rest, for the
+same pressure drop).
+
+Left out: a fan or pressure jump (it needs a cyclic pair the writer does not have), a swirl with a developed
+profile, starting a case of several regions from another mesh, and a per-region starting velocity.
+
+## Addendum (2026-12-15): set-up templates
+
+**Gap.** `setup.defaults` knows external and internal flow, and sets boundaries only.
+
+**Decision.** Four whole set-ups (`SETUPS` in `stokes/physics/conditions/templates.py`): pipe or manifold
+flow, conjugate cooling, room ventilation, natural convection.
+
+1. **A plan, then a step.** `template.preview` answers everything a template would do with the reason for
+   each: models, boundaries with the faces found and why those, cell size and what it was counted
+   across, monitors. The user edits it and `template.apply` makes it one undo step
+   (`UndoStack.grouped`), through the commands the panels use; a refusal anywhere leaves nothing behind.
+2. **No value is made up.** What only the user knows (a speed, a temperature, a heat) is null, named in
+   `missing`, and required. With energy on this includes an outlet's backflow temperature.
+3. **Faces by position** (`stokes/geometry/placement.py`): flat ends, openings set in a larger wall, sides
+   across gravity, the flat underside. A rule that finds nothing leaves the choice to the user.
+4. **The user's own** (`template.save`): settings changed from their defaults, boundaries with values and
+   relative positions, cell size as a share of the body, surface and volume monitors. Files in
+   `$STOKES_HOME/templates`; not the geometry or the materials.
+5. `setup.check` accepts a closed fluid with no opening when energy, gravity and a density that follows
+   the temperature are on: warmth drives it, as a moving wall does.
+
+**Checked by solving** (`tests/engine/test_setup_templates_engine.py`): natural convection against de Vahl
+Davis (ADR-0027 addendum) and conjugate cooling by its heat balance (ADR-0042 addendum). Pipe flow is
+solved by the GUI walk. **Room ventilation has not been solved.** The rules of thumb in the reasons (a
+Reynolds number of 2300, a Rayleigh number of 1e8, cells across) are to be checked by a person.

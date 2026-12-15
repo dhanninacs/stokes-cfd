@@ -380,8 +380,23 @@ def test_the_commands_do_not_include_the_ones_the_briefs_exclude(session: Sessio
         "mesh.quality",
         # Which kept mesh is in use (ADR-0034): one result per mesher, the user picks.
         "mesh.use",
+        # The mesh as a file the user keeps: writes outside the project, changes no node.
+        "mesh.export",
         # The volume mesh at the section plane, by region (2026-11-20): read-only, cut by the host.
         "mesh.section",
+        # Refinement volumes and near-face refinement: each edit is one undo step.
+        "mesh.refine_add",
+        "mesh.refine_set",
+        "mesh.refine_remove",
+        "mesh.refine_list",
+        # The mesh independence study (ADR-0034 addendum): three sizes on private copies.
+        "mesh.study_create",
+        "mesh.study_status",
+        "mesh.study_list",
+        "mesh.study_cancel",
+        "mesh.study_resume",
+        "mesh.study_remove",
+        "mesh.study_result",
     }
     for absent in ("mesh.set", "mesh.delete", "mesh.add_refinement", "mesh.add_layers"):
         assert absent not in names

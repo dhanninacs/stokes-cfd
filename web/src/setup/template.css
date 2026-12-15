@@ -1,0 +1,73 @@
+/* The set-up template dialog: beside the view, so faces can be picked while it is open. */
+.template-dialog {
+  position: fixed;
+  top: 64px;
+  right: 16px;
+  bottom: 40px;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(400px, calc(100vw - 32px));
+  max-height: none;
+  margin: 0;
+}
+.template-head,
+.template-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.template-foot span {
+  min-width: 0;
+  font-size: 12px;
+}
+.template-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  overflow-y: auto;
+}
+.template-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--panel-border);
+}
+.template-group h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.template-group .guided-field {
+  flex-wrap: wrap;
+}
+.template-group .guided-field > .xf-unit,
+.template-group .guided-field > .select-wrap {
+  width: 190px;
+}
+.template-group .guided-field .field {
+  width: 100%;
+  max-width: none;
+}
+.template-group .guided-field small {
+  flex-basis: 100%;
+  font-size: 11px;
+}
+.template-faces {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+}
+.template-check {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12px;
+}

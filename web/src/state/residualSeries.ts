@@ -149,6 +149,8 @@ export function residualLabel(name: string): string {
   if (name === "e" || name === "h") return `Energy (${name})`;
   // The species engine folds every species into one line: the largest initial residual (ADR-0052).
   if (name === "Yi") return "Species (max)";
+  if (name === "G") return "Radiation (G)";
+  if (name === "ILambda") return "Radiation (max)";
   return name;
 }
 

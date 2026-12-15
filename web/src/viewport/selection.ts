@@ -22,6 +22,11 @@ export interface FacePick {
   faces: ReadonlySet<number> | null;
 }
 
+/** Whether a pick is its whole source: no face filter, or one that leaves no triangle out. */
+function coversAll(pick: FacePick): boolean {
+  return pick.faces === null || pick.source.faceIds.every((id) => pick.faces!.has(id));
+}
+
 /** Opacity of the accent tint, as `FaceHighlight` uses. */
 const OPACITY = 0.5;
 
@@ -33,7 +38,7 @@ export class SelectionHighlight {
   private readonly material: THREE.MeshBasicMaterial;
   private readonly point = new THREE.Vector3();
   /**
-   * The instanced overlays, one per group of picks that share a geometry and a face filter. A body
+   * The instanced overlays, one per group of whole bodies that share a geometry. A body
    * pick draws one, whatever the model's size: the same geometry with one matrix per body.
    *
    * This is the fix for the box-select budget. Copying the picked triangles into one world-space
@@ -141,54 +146,39 @@ export class SelectionHighlight {
   show(picks: readonly FacePick[]): boolean {
     const active = picks.filter((pick) => pick.faces === null || pick.faces.size > 0);
     if (active.length === 0) return this.clear();
-    // Many picks: draw them instanced, grouped by what they actually share. A body pick over a
-    // batched model is one group, so this is one geometry and one matrix per body.
-    if (active.length > 1) {
-      const groups = this.group(active);
-      if (groups !== null) {
-        this.drawInstanced(groups);
-        return true;
-      }
-    }
+    // Many picks: the bodies picked whole are drawn instanced, each with its own geometry and matrix, so a
+    // body pick over a big model copies no triangle. **Only whole ones**: an instance draws its whole
+    // geometry, and a pick of one face on each of two bodies used to tint both bodies entirely.
+    const whole = active.length > 1 ? active.filter(coversAll) : [];
+    const drawnWhole = new Set(whole);
+    const some = active.filter((pick) => !drawnWhole.has(pick));
     let geometry: THREE.BufferGeometry | null = null;
-    if (active.length === 1) {
-      geometry = this.borrow(active[0]);
-      if (geometry) this.mesh.matrix.copy(active[0].source.mesh.matrixWorld);
-    } else {
-      geometry = this.copy(active);
+    if (some.length === 1) {
+      geometry = this.borrow(some[0]);
+      if (geometry) this.mesh.matrix.copy(some[0].source.mesh.matrixWorld);
+    } else if (some.length > 1) {
+      geometry = this.copy(some);
       if (geometry) this.mesh.matrix.identity();
     }
-    if (!geometry) return this.clear();
-    this.clearInstanced();
-    this.swap(geometry);
-    this.mesh.visible = true;
-    this.measure(geometry, this.mesh.matrix);
+    if (geometry === null && whole.length === 0) return this.clear();
+    this.bounds.makeEmpty();
+    if (whole.length > 0) this.drawInstanced(this.group(whole));
+    else this.clearInstanced();
+    this.swap(geometry ?? new THREE.BufferGeometry());
+    this.mesh.visible = geometry !== null;
+    if (geometry !== null) this.measure(geometry, this.mesh.matrix);
     return true;
   }
 
-  /**
-   * The picks grouped by the geometry they draw and the faces they keep, in the order they arrived.
-   * `null` when a group would need more instances than the driver can be trusted with, so the
-   * caller falls back to the copying path.
-   */
-  private group(picks: readonly FacePick[]): { geometry: THREE.BufferGeometry; faces: ReadonlySet<number> | null; picks: FacePick[] }[] | null {
-    const byGeometry = new Map<THREE.BufferGeometry, Map<ReadonlySet<number> | null, FacePick[]>>();
+  /** Whole picks grouped by the geometry they draw, in the order they arrived. */
+  private group(picks: readonly FacePick[]): { geometry: THREE.BufferGeometry; picks: FacePick[] }[] {
+    const byGeometry = new Map<THREE.BufferGeometry, FacePick[]>();
     for (const pick of picks) {
-      const geometry = pick.source.mesh.geometry;
-      let byFaces = byGeometry.get(geometry);
-      if (byFaces === undefined) {
-        byFaces = new Map();
-        byGeometry.set(geometry, byFaces);
-      }
-      const bucket = byFaces.get(pick.faces);
-      if (bucket === undefined) byFaces.set(pick.faces, [pick]);
+      const bucket = byGeometry.get(pick.source.mesh.geometry);
+      if (bucket === undefined) byGeometry.set(pick.source.mesh.geometry, [pick]);
       else bucket.push(pick);
     }
-    const groups: { geometry: THREE.BufferGeometry; faces: ReadonlySet<number> | null; picks: FacePick[] }[] = [];
-    for (const [geometry, byFaces] of byGeometry) {
-      for (const [faces, bucket] of byFaces) groups.push({ geometry, faces, picks: bucket });
-    }
-    return groups.length > 0 ? groups : null;
+    return [...byGeometry].map(([geometry, bucket]) => ({ geometry, picks: bucket }));
   }
 
   /**
@@ -196,10 +186,8 @@ export class SelectionHighlight {
    * The meshes are made once per group and then only re-pointed and re-matrixed, so dragging a
    * second box does not allocate a geometry again.
    */
-  private drawInstanced(groups: { geometry: THREE.BufferGeometry; faces: ReadonlySet<number> | null; picks: FacePick[] }[]): void {
+  private drawInstanced(groups: { geometry: THREE.BufferGeometry; picks: FacePick[] }[]): void {
     this.clearInstanced(groups.length);
-    this.mesh.visible = false;
-    this.bounds.makeEmpty();
     groups.forEach((entry, at) => {
       let mesh = this.instanced[at];
       if (mesh === undefined || mesh.geometry !== entry.geometry) {
@@ -336,14 +324,12 @@ export class SelectionHighlight {
     return geometry;
   }
 
-  /** The world-space bounds of the drawn triangles, for the context toolbar's anchor. */
+  /** Grows the world-space bounds by the drawn triangles, for the context toolbar's anchor. */
   private measure(geometry: THREE.BufferGeometry, matrix: THREE.Matrix4): void {
     const positions = geometry.getAttribute("position");
     const index = geometry.getIndex();
-    this.bounds.makeEmpty();
     if (!positions || !index) return;
-    for (let i = 0; i < index.count; i++) this.bounds.expandByPoint(this.point.fromBufferAttribute(positions, index.getX(i)));
-    this.bounds.applyMatrix4(matrix);
+    for (let i = 0; i < index.count; i++) this.bounds.expandByPoint(this.point.fromBufferAttribute(positions, index.getX(i)).applyMatrix4(matrix));
   }
 
   /** Puts a new geometry in and frees the old one's index, but not the buffers it borrowed. */

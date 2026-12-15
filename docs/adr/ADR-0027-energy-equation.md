@@ -221,7 +221,49 @@ formulation as constant density: `rho0` is the material's density at its `T_ref`
 - Like perfect gas, it needs the `of14.fluid` engine and the energy equation (`solve.check`). The
   coupled and GPU engines still refuse gravity with energy.
 
+**The temperature bound (measured).** The density is negative above `T0 + 1/beta` (600 K for air).
+On a 1 MW data hall (1.06 M cells, k-epsilon, 20 cores, FoamWin win.19) the still air beside 3.8
+kW/m2 heat-flux walls overshot past that in the first iterations, the pressure equation's `rho/A`
+coefficients turned negative and its first solve went to NaN, with GAMG and with PCG; the same case
+with constant density converged. A Boussinesq case therefore writes `limitTemperature` with
+`max = T0 + 0.5/beta` (`temperature_limits`, `BOUSSINESQ_HEADROOM`), which kept the density
+positive and the case converging. A converged answer near the bound is outside the approximation
+anyway, which the material's `materials.boussinesq_range` warning already says.
+
+**Experimental: the energy balance does not close (measured, open).** On a 4 x 2 x 2 m room
+(16k cells, k-epsilon, one 10 kW device, written by Stokes' own writer, FoamWin win.19) the outlet carried
+99.4 % of the heat with constant density but 16 % with Boussinesq, 31 % with `pRef 0`; the enthalpy
+form (`hConst`, `sensibleEnthalpy`) stopped at its first energy solve. The cause is in the
+internal-energy equation with this equation of state and is not found yet, so the setting's text
+calls Boussinesq experimental and the 2026-12-13 data-hall demo runs without buoyancy.
+
+**The heat-flux library.** The same run first stopped at "Unknown patchField type
+externalTemperature": a heat-flux or convection wall's condition lives in
+libcoupledThermophysicalTransportModels, which the single-region `fluid` solver does not load. The
+agent now adds it with `-libs` when a foamRun case's `0/T` names it (`jobs.wants_coupled_thermo`).
+
 **Fixed with it.** The settings' `perfectGas` was passed to the writer unchanged, which knows the law
 as `ideal_gas` and refused it by name; the snapshot now maps the settings' names to the writer's laws
 (`density_law`). Tests: `tests/test_boussinesq.py`.
 
+## Addendum (2026-12-15): the specific heat of a Boussinesq fluid
+
+**Gap.** The Boussinesq case wrote `Cv = Cp`. Its internal-energy equation carries the pressure work
+of an absolute pressure, so the fluid behaved as if its specific heat were
+`Cp + p beta / rho0`, 1.29 times air's.
+
+**Decision.** `Cv = Cp - p_ref beta / rho0` (`fluid_thermo.stored_heat`), from `h = e + p/rho` with
+`rho = rho0 (1 - beta (T - T0))`; `Pr` follows it, so the conductivity stays the material's. A
+material for which that is not positive is refused. Boussinesq runs made before are stale.
+
+**Measured** (FoamWin win.19, laminar, 2026-12-15):
+
+| Case | Before | After | Reference |
+|---|---|---|---|
+| Square cavity, Ra = 1e4, 40 x 40: largest speed, in a/L | 18.02 (17.97 at 80 x 80) | 19.81 | 19.617 on the mid-plane (de Vahl Davis 1983) |
+| Duct with 0.2 W through its floor: heat in the outflow | 0.154 W | 0.197 W | 0.200 W |
+
+**Still open.** The heated room of the 2026-12-13 addendum (16 % of the heat at the outlet) has not
+been run again; this accounts for about a quarter of the heat, not for all of that. The duct run
+ended at its iteration limit. The setting stays marked experimental. The formula is to be checked by
+a person.

@@ -27,6 +27,7 @@ export const FORMS: readonly { id: ProfileForm; label: string; tip: string }[] =
 export const VALUE_UNITS: Readonly<Record<string, string>> = {
   velocity: "m/s",
   mass_flow: "kg/s",
+  volume_flow: "m³/s",
   pressure: "Pa",
   temperature: "K",
 };
@@ -35,6 +36,7 @@ export const VALUE_UNITS: Readonly<Record<string, string>> = {
 export const VALUE_WORDS: Readonly<Record<string, string>> = {
   velocity: "Speed",
   mass_flow: "Mass flow",
+  volume_flow: "Volumetric flow",
   pressure: "Pressure",
   temperature: "Temperature",
 };
@@ -88,13 +90,13 @@ export interface ProfileDraft {
 }
 
 /** A size of swing that reads as a swing for each value when the constant gives none (a 0 Pa outlet). */
-const SWING: Readonly<Record<string, number>> = { velocity: 0.5, mass_flow: 0.001, pressure: 1000, temperature: 10 };
+const SWING: Readonly<Record<string, number>> = { velocity: 0.5, mass_flow: 0.001, volume_flow: 0.001, pressure: 1000, temperature: 10 };
 
 /** Values whose swing is a fixed difference, never a share of the constant: a temperature is in kelvin. */
 const ABSOLUTE_SCALE: ReadonlySet<string> = new Set(["temperature"]);
 
 /** Inflows: a default that crosses zero would reverse the flow, so a constant of 0 opens above zero. */
-const ONE_WAY: ReadonlySet<string> = new Set(["velocity", "mass_flow"]);
+const ONE_WAY: ReadonlySet<string> = new Set(["velocity", "mass_flow", "volume_flow"]);
 
 /** The mean a new profile is built around when the constant gives none worth using. */
 const START: Readonly<Record<string, number>> = { temperature: 293.15 };
@@ -611,7 +613,7 @@ export function varyingInTree(tree: { type: string; name: string; params: Record
 }
 
 /** What the solver reports over time for a patch: a flow rate for an inflow, a mean pressure for a pressure. */
-const REPORTED: Readonly<Record<string, string>> = { velocity: "patchFlowRate", mass_flow: "patchFlowRate", pressure: "patchAverage" };
+const REPORTED: Readonly<Record<string, string>> = { velocity: "patchFlowRate", mass_flow: "patchFlowRate", volume_flow: "patchFlowRate", pressure: "patchAverage" };
 
 /**
  * One line per value that varies, for under the Results history: which report follows it (the inlet's flow rate

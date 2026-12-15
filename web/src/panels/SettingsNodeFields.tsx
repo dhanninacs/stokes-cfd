@@ -6,12 +6,15 @@ import type { SolveEngine } from "./runApi";
 import type { MesherInfo } from "./meshPanelModel";
 import { boxTexts, boxUnit, boxValue } from "./meshPanelModel";
 import BasicAdvanced from "./BasicAdvanced";
+import FlowRegime from "./FlowRegime";
 import SchemaFields from "./SchemaFields.tsx";
 import SettingsFields from "./SettingsFields";
 import { Note } from "../components/Note";
 import { MESH_SETTINGS_SECTIONS, SOLVER_SETTINGS_SECTIONS, solverOptionLabel } from "./settingsPresentation";
 import { coresDescription } from "./mesherKinds";
 import { useStore } from "../state/store";
+import FreeSurfaceSetup, { onlyFluidRegion } from "./FreeSurfaceSetup";
+import { FREE_SURFACE_ENGINE } from "./freeSurfaceModel";
 import { mechanismLine, mechanismTip, readMechanism, type MechanismSummary } from "./speciesModel";
 
 export interface SettingsNodeFieldsProps {
@@ -244,13 +247,39 @@ export default function SettingsNodeFields({
     if (name === "engine" && hasEngineCatalog) {
       const items = engines.map((item) => ({ ...item }));
       if (engineId && !items.some((item) => item.id === engineId)) items.push({ id: engineId, label: "Current engine unavailable", why: "", built: false, turbulence: [] });
-      return <CatalogChoice key="engine-choice" label="Solver engine" items={items} value={engineId} disabled={disabled} onChoose={(id) => void Promise.resolve(onCommit("engine", id)).catch(() => undefined)} />;
+      const choice = <CatalogChoice key="engine-choice" label="Solver engine" items={items} value={engineId} disabled={disabled} onChoose={(id) => void Promise.resolve(onCommit("engine", id)).catch(() => undefined)} />;
+      const fluidRegion = engineId === FREE_SURFACE_ENGINE ? onlyFluidRegion(tree ?? null) : null;
+      return fluidRegion === null ? choice : (
+        <div key="engine-choice">
+          {choice}
+          <FreeSurfaceSetup region={fluidRegion} disabled={disabled} />
+        </div>
+      );
     }
     if (name === "mesher" && hasMesherCatalog) {
       const items = meshers
         .map((item) => ({ ...item, title: item.built ? `${item.label}: ${item.domains.join(" or ")} domain` : `${item.label} is not available: ${item.why}` }));
       if (mesherId && !items.some((item) => item.id === mesherId)) items.unshift({ id: mesherId, label: "Current mesher unavailable for this domain", built: false, domains: [], why: "", outputStructures: [], title: "Current mesher unavailable for this domain" });
       return <CatalogChoice key="mesher-choice" label="Mesher" items={items} value={mesherId} disabled={disabled} onChoose={(id) => void Promise.resolve(onCommit("mesher", id)).catch(() => undefined)} />;
+    }
+    if (name === "turbulence" && mode === "solver" && properties.turbulence) {
+      return (
+        <div key="turbulence-choice">
+          <SchemaFields
+            properties={{ turbulence: basicLayout ? { ...properties.turbulence, title: "Flow model" } : properties.turbulence }}
+            values={params}
+            displays={node.displays}
+            status={node.status}
+            nodes={tree}
+            onCommit={onCommit}
+            onEdit={onEdit}
+            disabled={disabled}
+            errors={errors}
+            optionLabel={solverOptionLabel}
+          />
+          <FlowRegime disabled={disabled} onUse={(model) => onCommit("turbulence", model)} />
+        </div>
+      );
     }
     if (name === "mechanism" && mode === "solver" && properties.mechanism) {
       const source = typeof params.mechanism === "string" ? params.mechanism : "gri30";

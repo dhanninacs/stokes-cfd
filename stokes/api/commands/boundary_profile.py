@@ -53,7 +53,8 @@ PARAMETER = ParamDef(
     "parameter",
     "string",
     description="The value that varies: velocity (velocity inlet, direction normal or vector), "
-    "mass_flow (mass-flow inlet), pressure (pressure outlet) or temperature (inlets).",
+    "mass_flow (mass-flow inlet), volume_flow (volumetric-flow inlet), pressure (pressure "
+    "outlet) or temperature (inlets).",
 )
 PROFILE_HELP = (
     "The profile: {form: 'sine', mean, amplitude, frequency, phase}, {form: 'square', low, high, "

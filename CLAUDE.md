@@ -390,12 +390,21 @@ and an explicit spec; T0 time is the scarce resource.
   FoamWin win.17 `pressure_solver` also takes `gpu_amg` (`libgpuAMGSolvers.dll`), both GPU solvers run on several
   cores and cyclic patches (the agent refuses that on an install without libgpuAMGSolvers, and passes `-libs`
   unquoted over MPI), and pay from about 1M cells.
+- **On-device assistant (2026-12-13; ADR-0056, proposed):** `stokes.llm` (catalogue of pinned Qwen GGUFs, checked
+  downloads to `%LOCALAPPDATA%/Stokes/assistant`, llama.cpp `llama-server` on 127.0.0.1, OpenAI-compatible client,
+  the loop over the five MCP tools) and `assistant.*`; the Assistant panel (`web/src/panels/AssistantPanel.tsx`).
+  Agent-facing API: `geometry.faces`, `project.digest`, `view.show`, `stokes_wait`, did-you-mean errors,
+  `assistant.undo`. Checked end to end in the app against a stand-in server; no model was downloaded (approval).
 - **Coupled multi-region (2026-12-13; ADR-0055, proposed):** a multi-region solve on `coupled.simple` or
   `coupled.gpu` writes the `foamMultiRun` case plus a `COUPLED` dict per fluid (`stokes/compile/coupled/regions.py`;
   `conjugate.py` is gone); monitors run afterwards per fluid (`foamPostProcess -region <f> -dict
   system/<f>/monitors`). `coupled.gpu` is gpuSimpleFoam's coupled mode (no longer coupledSimpleFoamAmgX);
   `gpu.simple` takes kOmegaSST. The agent gates by the program's text: coupledSimpleFoam regions need FoamWin
   win.19, gpuSimpleFoam's coupled mode, regions and SST win.18 (`jobs.required_release`).
+- **Device boundaries (2026-12-13; ADR-0022 addendum):** `device_intake`/`device_exhaust`, partners: a rack or
+  fan coil as `flowRateOutletVelocity`/`flowRateInletVelocity`, the exhaust's T `outletMappedUniformInlet`,
+  its `heat` an `fvModels` `heatSource` over `patchCells` (`stokes/compile/of14/fluid.py` `_fv_models`,
+  `boundaries.py` `DEVICE_KINDS`).
 - **Boussinesq buoyancy (2026-12-13; ADR-0027 addendum):** the density model takes `Boussinesq` (OpenFOAM 14's
   `Boussinesq` law on the `p_rgh` path, beta from the material's density law at `T_ref`, 1/T for air;
   `stokes/run/snapshot.py` `density_law`/`_thermal_expansion`); settings' `perfectGas` is now mapped to `ideal_gas`.
@@ -415,6 +424,19 @@ and an explicit spec; T0 time is the scarce resource.
   end to end on the counter-flow ignition, **but experimental**: to steady state the flame is wrong. The integrator is
   now Rodas34 (15x more accurate than ode23s at the same cost; it holds `seulex`'s steady flame), but from a cold start
   it still reaches the other flame, so the cause is not integration accuracy and is open (the ADR has the runs). An orthogonal mesh now gets no non-orthogonal corrector.
+- **GUI round (2026-12-15; ADR-0057, ADR-0058, ADR-0059, proposed, and addenda to 0016, 0022, 0023, 0026, 0027,
+  0034, 0042):** what other CFD packages' interfaces offer, in Guided and in Full, each an API command first.
+  Viewing (isolate, invert, find faces, extremes, measurements), exports, the material editor and non-Newtonian
+  laws, monitors (`stokes/compile/monitors.py`, stop when steady, `results.forces`), boundary kinds and starting
+  fields (`run.start` `start_from`), mesh refinement and the independence study (`stokes/api/mesh_study.py`, GCI in
+  `stokes/post/gci.py`), animation, measured data and the report, body zones (`stokes/compile/of14/zones.py`),
+  radiation (`of14/radiation.py`), a free surface (`of14/vof.py`, engine `of14.incompressibleVoF`), run studies
+  (`stokes/explore/engine_run.py`), the run queue and set-up templates. `constant/fvModels` has one writer
+  (`zones.files`), which takes the devices' heat and the radiation's entry. A new snapshot field stays out of the
+  run basis while unset (the `_prune_*` helpers in `stokes/run/snapshot.py`). **Corrected:** heat in Boussinesq
+  flows (Cv), a solid's heated outer walls in several regions, and the coupled engines' stream heat; runs of those
+  cases from before are to be run again. Every formula still needs a second person's check. Walks:
+  `web/walk_flow_gui.mjs`, `web/walk_design_gui.mjs`.
 - **GUI pass and modeller additions (2026-11-19):** `implicit_lattice` (gyroid, Schwarz P, diamond; sheet or
   network; Create > Modify > Lattice; contract in `docs/engineering/implicit-schema.md`) and the sketcher's Fillet
   (`web/src/sketch/model.ts`, `filletCorners`). The mesh snapshot's inside-point search is vectorised

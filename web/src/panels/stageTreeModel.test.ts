@@ -365,6 +365,7 @@ describe("what a row opens", () => {
     expect(target("result-vectors")).toEqual({ panel: "results", section: "results-arrows" });
     expect(target("result-streamlines")).toEqual({ panel: "results", section: "results-streamlines" });
     expect(target("result-probe")).toEqual({ panel: "results", section: "results-probe" });
+    expect(target("result-plots")).toEqual({ panel: "results", section: "results-plots" });
     expect(target("result-report")).toEqual({ panel: "results", section: "results-report" });
     expect(target("result-lod")).toEqual({ panel: "results", section: "results-lod" });
   });

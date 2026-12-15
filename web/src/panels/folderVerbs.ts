@@ -12,8 +12,8 @@
  *
  * ## What is deliberately absent
  *
- * * **`/monitors`** — nothing creates or reads it; see the message to claude-win2 for the evidence. It
- *   gets no verb rather than a button that fails.
+ * * **`/monitors`** — a monitor needs more than a name (what it measures and where), so it is added on the
+ *   Monitors page the outline's row opens, not by a name prompt here.
  * * **`/runs`** — a run is created by pressing Run. A "New run" entry would be a second way to do it
  *   that skips the settings.
  * * **`/solver`** — its settings node is edited in the Details pane, which is where the decision puts

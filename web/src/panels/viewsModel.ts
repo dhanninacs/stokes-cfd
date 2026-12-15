@@ -24,13 +24,13 @@ import { anyLoading, type LoadingCounts } from "../state/loadingState";
 import { DEFAULT_COLORMAP, isColormapId, type ColormapId } from "../state/colormap";
 import { samePlane, type Plane } from "../state/slicePlane";
 import { DEFAULT_EXPORT, buildSidecar, safeNamePart, type ExportCamera, type ExportSettings, type ExportView, type Sidecar } from "./exportModel";
-import { NO_FIELD, scalarFields, type ResultsLive, type ResultsView } from "./fieldsModel";
+import { NO_FIELD, fieldUnits, scalarFields, type ResultsLive, type ResultsView } from "./fieldsModel";
 import { legendOf, type LegendPlacement, type RangeMode, type TickFormat } from "./legendModel";
 import type { IsoView } from "./isoModel";
 import type { LookAction, SeedKind } from "./lookModel";
 import { FOLLOW_FIELD, MAX_SLICES, addSlice, setFadeWalls, updateSlice, type SliceList, type SliceOrigin, type SliceSpec } from "./sliceModel";
 import type { StreamlineState } from "./streamlineModel";
-import { DEFAULT_LINE_POINTS, MAX_LINE_POINTS, NO_LINE, type LineState, type Vec3 } from "./lineModel";
+import { DEFAULT_LINE_POINTS, MAX_LINE_POINTS, NO_LINE, lineLength, type LineState, type Vec3 } from "./lineModel";
 
 // ---------------------------------------------------------------------------------------------- the name
 /** The longest name: the server's (`stokes/model/views.py` `MAX_NAME`). */
@@ -85,6 +85,8 @@ export interface LineSpec {
   b: [number, number, number];
   n: number;
   patch: string;
+  /** A profile along a wall's normal from `a`, `b` being its end; absent for a line between two points. */
+  wall?: { logX: boolean; wallUnits: boolean };
 }
 
 /** The line of the store as the record keeps it: `ready`, or `preparing` with both ends; null for anything else (picking, outside, failed, none). */
@@ -93,7 +95,7 @@ export function lineSpecOf(line: LineState): LineSpec | null {
   if (line.a === null || line.b === null || line.patch === null || line.patch === "") return null;
   const ends = [...line.a, ...line.b];
   if (!ends.every(Number.isFinite)) return null;
-  return { a: [line.a[0], line.a[1], line.a[2]], b: [line.b[0], line.b[1], line.b[2]], n: line.n, patch: line.patch };
+  return { a: [line.a[0], line.a[1], line.a[2]], b: [line.b[0], line.b[1], line.b[2]], n: line.n, patch: line.patch, ...(line.kind === "wall" ? { wall: { logX: line.logX, wallUnits: line.wallUnits } } : {}) };
 }
 
 /** A line read out of a record: both ends finite, a surface named; the count is clamped to what the server takes. Null when the record has no usable line. */
@@ -103,13 +105,15 @@ export function lineSpecOfRaw(raw: unknown): LineSpec | null {
   const b = vec3(raw.b);
   if (a === null || b === null) return null;
   const n = num(raw.n);
-  return { a, b, n: n === null ? DEFAULT_LINE_POINTS : Math.min(MAX_LINE_POINTS, Math.max(2, Math.round(n))), patch: raw.patch };
+  const wall = isRecord(raw.wall) ? { wall: { logX: raw.wall.logX === true, wallUnits: raw.wall.wallUnits === true } } : {};
+  return { a, b, n: n === null ? DEFAULT_LINE_POINTS : Math.min(MAX_LINE_POINTS, Math.max(2, Math.round(n))), patch: raw.patch, ...wall };
 }
 
 /** The store's line for a view that has one: both ends and the surface set, asking for the values (`preparing`; `askLine` fills the rest). The count is the record's. */
 export function lineStateOf(spec: LineSpec): LineState {
   const ends: [Vec3, Vec3] = [[...spec.a], [...spec.b]];
-  return { ...NO_LINE, a: ends[0], b: ends[1], n: spec.n, patch: spec.patch, phase: "preparing" };
+  const line: LineState = { ...NO_LINE, a: ends[0], b: ends[1], n: spec.n, patch: spec.patch, phase: "preparing" };
+  return spec.wall === undefined ? line : { ...line, kind: "wall", length: lineLength(ends[0], ends[1]), ...spec.wall };
 }
 
 /** The record a view holds: a sidecar with the extras. */
@@ -230,6 +234,8 @@ export interface ParsedView {
   field: string | null;
   /** The range fixed for the field, or null for the run's own (auto). */
   range: { min: number; max: number } | null;
+  /** The unit that range was in when the view was saved; "" when the record does not say. */
+  units: string;
   rangeMode: RangeMode;
   fullRange: boolean;
   map: ColormapId;
@@ -292,6 +298,7 @@ export function readRecord(raw: unknown): ParsedView | null {
     camera: cameraOfRecord(s.camera),
     field,
     range: fixed ? { min: lo, max: hi } : null,
+    units: isRecord(s.field) && typeof s.field.units === "string" ? s.field.units : "",
     rangeMode: settings.rangeMode,
     fullRange: settings.fullRange,
     map: settings.map,
@@ -383,7 +390,12 @@ function viewOf(input: ApplyInput, parsed: ParsedView, skipped: string[]): Resul
   }
   const colouring = field !== NO_FIELD;
   // The range belongs to the record's field: with another field in force (the record's was skipped) it is the run's own.
-  const fixed = parsed.range !== null && colouring && field === parsed.field;
+  // So it is when the field is now shown in another unit (pressure was p/rho in m2/s2 before it was Pa): the same
+  // numbers would colour the picture wrongly without a word.
+  const now = colouring ? fieldUnits(input.results.data, field) : "";
+  const sameUnits = parsed.units === "" || now === "" || parsed.units === now;
+  if (parsed.range !== null && field === parsed.field && !sameUnits) skipped.push(`Its range was in ${parsed.units}, now ${now}`);
+  const fixed = parsed.range !== null && colouring && field === parsed.field && sameUnits;
   const rangeMode: RangeMode = fixed ? (parsed.rangeMode === "manual" ? "manual" : "locked") : "auto";
   const next: ResultsView = {
     ...old,

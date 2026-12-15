@@ -15,6 +15,9 @@
  * * the visibility switch restyles the source (the mesh stays); Hide, a new run, leaving the Results stage or
  *   a refusal removes it.
  *
+ * **A surface is of one time.** The server cuts at the time the results show, so when that moves (the Time row,
+ * Play, the animation export) the surface is fetched again; the one on screen stays until the new one is there.
+ *
  * What the layer did is written to `state.isoDrawn` for the viewport's line and the control. Nothing here is
  * a project command.
  */
@@ -111,11 +114,12 @@ export class IsoLayer {
       return;
     }
     const key = isoKey(surface);
+    const at = `${key}@${data.time ?? ""}`;
     this.visible = state.iso.visible;
-    if (this.held === null || this.held.key !== key) {
-      // Asked once per surface: a refusal stays a refusal until another surface is asked for.
-      if (this.wanted !== key) {
-        this.wanted = key;
+    if (this.held === null || this.wanted !== at) {
+      // Asked once per surface and time: a refusal stays a refusal until another is asked for.
+      if (this.wanted !== at) {
+        this.wanted = at;
         this.fetch(surface, key);
       }
       return;

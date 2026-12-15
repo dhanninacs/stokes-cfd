@@ -18,6 +18,7 @@ from collections import OrderedDict
 from typing import TYPE_CHECKING, Any
 
 from stokes.mesh.errors import MeshInvalid
+from stokes.mesh.refinements import region_records
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from stokes.api.session import Session
@@ -49,6 +50,10 @@ ON_SURFACE_FRACTION = 0.02
 #: stray: a wall two bodies share is thousands.
 MIN_SHARED = 8
 STRAY_SHARE = 0.002
+#: However few, triangles that are this share of a body's interface area are a wall.
+WALL_SHARE = 0.05
+#: So are few triangles that are this much of the body's surface: a flat CAD face has two.
+MIN_SHARED_AREA = 0.01
 
 #: The most seed points one fluid region is rebuilt from (`regionToCell`'s `insidePoints`).
 MAX_SEEDS = 48
@@ -122,6 +127,14 @@ def meshes_regions(mesher: str, domain: str, project: Any) -> bool:
     ``stokes.mesh.snapshot.snapshot_for`` builds the conjugate snapshot on it, and what reads
     "is this case conjugate" before a mesh exists (:func:`is_multi_region`) asks the same."""
     return mesher == "snappy" and domain == "part" and is_conjugate(project)
+
+
+def _area(corners: Any) -> float:  # Any: (n, 3, 3) floats
+    """The area of a set of triangles."""
+    import numpy as np
+
+    sides = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    return 0.5 * float(np.linalg.norm(sides, axis=1).sum())
 
 
 def is_multi_region(project: Any) -> bool:
@@ -388,6 +401,9 @@ def _snapshot_key(session: Session, settings: Node, project: Any) -> str:
         elif node.type == "region":
             params = node.params
             nodes.append(["region", node.id, node.name, params.get("kind"), params.get("tag")])
+        elif node.type == "mesh_refinement":
+            values = {k: getattr(v, "value", v) for k, v in sorted(node.params.items())}
+            nodes.append(["refinement", node.id, node.name, values])
     text = json.dumps([own, nodes], sort_keys=True, default=str)
     return hashlib.sha1(text.encode("utf-8"), usedforsecurity=False).hexdigest()
 
@@ -436,6 +452,7 @@ def _build_conjugate_snapshot(  # noqa: PLR0912, PLR0915 - one read of the tree,
     from stokes.mesh.layers import effective_layers
     from stokes.mesh.levels import level_pair
     from stokes.mesh.two_d import from_settings
+    from stokes.mesh.wall_cuts import cut_along_walls
     from stokes.model import registry
 
     project = project if project is not None else session.require_project()
@@ -480,6 +497,7 @@ def _build_conjugate_snapshot(  # noqa: PLR0912, PLR0915 - one read of the tree,
         bases.append(store.basis(part))
         boxes.append((*positions.min(axis=0).tolist(), *positions.max(axis=0).tolist()))
         del region
+    meshes, face_ids = cut_along_walls(meshes, face_ids, ON_SURFACE_FRACTION * base_size, base_size)
 
     # ---- the tagged faces of each body are its patches; the rest is classified per triangle
     surfaces: dict[str, Any] = {}
@@ -558,11 +576,15 @@ def _build_conjugate_snapshot(  # noqa: PLR0912, PLR0915 - one read of the tree,
         skin = ~is_interface | rim
         outer.append(positions[triangles[rows[skin]]])
         touched, counts = np.unique(neighbour[is_interface], return_counts=True)
-        for other, count in zip(touched.tolist(), counts.tolist(), strict=True):
+        shares = _area_shares(positions[triangles[rows]], neighbour, touched)
+        for other, count, share in zip(touched.tolist(), counts.tolist(), shares, strict=True):
             pair = (names[index], names[int(other)])
             # A few triangles at a rim can test as facing a body a wall away; a shared wall is
-            # many of them.
-            if count < max(MIN_SHARED, STRAY_SHARE * int(is_interface.sum())):
+            # many of them, or a few large ones: a flat CAD face is two triangles.
+            few = count < max(MIN_SHARED, STRAY_SHARE * int(is_interface.sum()))
+            facing = positions[triangles[rows[is_interface & (neighbour == other)]]]
+            small = _area(facing) < MIN_SHARED_AREA * _area(positions[triangles])
+            if few and small and share < WALL_SHARE:
                 continue
             if kinds_of[index] != "solid" and kinds_of[int(other)] != "solid":
                 raise MeshInvalid(
@@ -711,7 +733,18 @@ def _build_conjugate_snapshot(  # noqa: PLR0912, PLR0915 - one read of the tree,
         region_patches={name: tuple(dict.fromkeys(p)) for name, p in region_patches.items()},
         cores=core_count(own["cores"]),
         snap_controls=SNAP_CONTROLS,
+        refinement_regions=region_records(project, base_size, tuple(s.name for s in ordered)),
     )
+
+
+def _area_shares(corners: Any, neighbour: Any, touched: Any) -> list[float]:  # Any: numpy arrays
+    """The share of a body's interface area that faces each of the ``touched`` bodies."""
+    import numpy as np
+
+    cross = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    area = np.linalg.norm(cross, axis=1)
+    whole = float(area[neighbour >= 0].sum()) or 1.0
+    return [float(area[neighbour == other].sum()) / whole for other in touched.tolist()]
 
 
 def _off_zones(outer: list[Any], zones: dict[int, list[Any]], base_size: float) -> list[Any]:

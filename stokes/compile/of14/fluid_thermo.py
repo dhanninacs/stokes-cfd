@@ -49,6 +49,12 @@ def validate(snap: SolveSnapshot) -> None:
             )
         if not math.isfinite(snap.T_ref) or snap.T_ref <= 0:
             raise CompileInvalid("a Boussinesq fluid needs a positive reference temperature")
+        if not stored_heat(snap) > 0:
+            raise CompileInvalid(
+                "the material's specific heat is too small for its expansion at the operating "
+                "pressure; check the specific heat, the density and the operating pressure",
+                details={"cp": snap.cp, "pressure": snap.p_ref},
+            )
         return
     if not is_gas(snap):
         return
@@ -76,13 +82,30 @@ def validate(snap: SolveSnapshot) -> None:
                 )
 
 
+def stored_heat(snap: SolveSnapshot) -> float:
+    """The specific heat the thermo dictionary holds, J/(kg K): the material's Cp, but for a
+    Boussinesq fluid the Cv that belongs to it.
+
+    That fluid solves internal energy, and the equation carries the pressure work of an absolute
+    pressure. With ``e = Cv T`` and ``rho = rho0 (1 - beta (T - T0))`` the enthalpy ``e +
+    p/rho`` changes with temperature at ``Cv + p beta / rho0``, which has to be the material's
+    Cp. So ``Cv = Cp - p beta / rho0``: 720 J/(kg K) for air, its real one. With Cv = Cp the air
+    carried 1.29 times its heat (measured: ADR-0027, addendum 2026-12-15).
+    """
+    if snap.density_model != "boussinesq":
+        return snap.cp
+    return snap.cp - snap.p_ref * snap.thermal_expansion / snap.rho
+
+
 def physical_properties(snap: SolveSnapshot) -> Dict:
     """Return an original thermo dictionary from SI material inputs.
 
     OpenFOAM's specie molWeight uses kg/kmol while the model stores kg/mol. Constant-density
-    fluids keep Cv = Cp, the established approximation for this energy formulation.
+    fluids keep Cv = Cp, the established approximation for this energy formulation; a Boussinesq
+    fluid takes :func:`stored_heat`.
     """
     gas = is_gas(snap)
+    heat = stored_heat(snap)
     boussinesq = snap.density_model == "boussinesq"
     entries: list[Comment | Entry] = []
     if not gas:
@@ -134,10 +157,10 @@ def physical_properties(snap: SolveSnapshot) -> Dict:
         mixture.append(Entry("equationOfState", Dict((Entry("rho", snap.rho),))))
     mixture.extend(
         (
-            Entry("thermodynamics", Dict((Entry("Cp" if gas else "Cv", snap.cp), Entry("hf", 0)))),
+            Entry("thermodynamics", Dict((Entry("Cp" if gas else "Cv", heat), Entry("hf", 0)))),
             Entry(
                 "transport",
-                Dict((Entry("mu", snap.mu), Entry("Pr", snap.mu * snap.cp / snap.kappa))),
+                Dict((Entry("mu", snap.mu), Entry("Pr", snap.mu * heat / snap.kappa))),
             ),
         )
     )

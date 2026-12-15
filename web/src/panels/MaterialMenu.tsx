@@ -15,14 +15,13 @@ import type { LibraryRecord, MaterialProvider } from "../api/types";
 import { StokesApiError } from "../api/client";
 import { useStore } from "../state/store";
 import { Menu, type MenuItemSpec } from "../components/Menu";
-import { Dialog } from "../components/Dialog";
-import { Button } from "../components/ui";
+import MaterialLibrary from "./MaterialLibrary";
+import type { AddedMaterial } from "./materialApi";
 import {
   addedMessage,
   assignMaterial,
   domainPartOf,
   libraryCommands,
-  librarySearchParams,
   providerChips,
   readRecents,
   roleAfterAssign,
@@ -156,6 +155,12 @@ export function useMaterialMenu(): MaterialMenu {
     }
   };
 
+  /** A file's material is in the project already; give it to the picked bodies, as a library record is. */
+  const assignImported = async (added: AddedMaterial) => {
+    await assign({ id: added.name, name: added.name, kind: added.kind });
+    setLibraryOpen(false);
+  };
+
   const { fluids, solids } = splitByKind(materials);
   const recentChoices: MaterialChoice[] = recents.map((name) => {
     const known = materials.find((m) => m.name === name);
@@ -213,117 +218,14 @@ export function useMaterialMenu(): MaterialMenu {
       />
     ),
     dialog: (
-      <LibraryBrowser
+      <MaterialLibrary
         open={libraryOpen}
         providers={providers}
         busy={busy}
         onClose={() => setLibraryOpen(false)}
         onAdd={(record) => void addFromLibrary(record)}
+        onImported={(added) => void assignImported(added)}
       />
     ),
   };
-}
-
-/** "Browse library…": a search field, provider chips and the matching records with an Add each. */
-function LibraryBrowser({
-  open,
-  providers,
-  busy,
-  onClose,
-  onAdd,
-}: {
-  open: boolean;
-  providers: readonly MaterialProvider[];
-  busy: boolean;
-  onClose(): void;
-  onAdd(record: LibraryRecord): void;
-}) {
-  const [query, setQuery] = useState("");
-  const [provider, setProvider] = useState<string | null>(null);
-  const [records, setRecords] = useState<LibraryRecord[]>([]);
-  const [error, setError] = useState("");
-  // The search is the server's; the field's own debounce keeps a keypress from a round trip.
-  useEffect(() => {
-    if (!open) return;
-    const state = useStore.getState();
-    if (state.client === null) return;
-    let cancelled = false;
-    const timer = setTimeout(() => {
-      void state
-        .execute(
-          "material.library_search",
-          librarySearchParams(query, provider),
-          { silent: true },
-        )
-        .then((answer) => {
-          if (cancelled) return;
-          const found = (answer as { records?: LibraryRecord[] }).records ?? [];
-          setRecords(found);
-          setError("");
-        })
-        .catch((err: unknown) => {
-          if (cancelled) return;
-          setRecords([]);
-          setError(err instanceof StokesApiError ? err.message : String(err));
-        });
-    }, 180);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [open, query, provider]);
-
-  return (
-    <Dialog
-      open={open}
-      title="Browse material library"
-      onClose={onClose}
-      actions={
-        <Button onClick={onClose} disabled={busy}>
-          Close
-        </Button>
-      }
-    >
-      <input
-        className="field mb-2"
-        placeholder="Search by name, formula or alias…"
-        value={query}
-        autoComplete="off"
-        spellCheck={false}
-        onChange={(e) => setQuery(e.target.value)}
-      />
-      {providers.length > 0 && (
-        <div className="mb-2 flex flex-wrap gap-1">
-          {providers.map((item) => (
-            <Button
-              key={item.name}
-              variant={provider === item.name ? "primary" : undefined}
-              onClick={() => setProvider(provider === item.name ? null : item.name)}
-            >
-              {item.name}
-            </Button>
-          ))}
-        </div>
-      )}
-      {error !== "" && (
-        <div role="alert" className="mb-2 text-[12px]" style={{ color: "var(--danger)" }}>
-          {error}
-        </div>
-      )}
-      <ul className="m-0 max-h-[320px] list-none overflow-y-auto p-0">
-        {records.map((record) => (
-          <li key={`${record.provider}:${record.fluid}`} className="flex items-center gap-2 py-1">
-            <span className="min-w-0 flex-1 truncate text-[12.5px]">
-              {record.name} <span className="muted">{record.formula}</span>
-            </span>
-            <span className="muted text-[11px]">{record.provider}</span>
-            <Button disabled={busy} onClick={() => onAdd(record)}>
-              Add
-            </Button>
-          </li>
-        ))}
-        {records.length === 0 && error === "" && <li className="muted text-[12px]">No matches.</li>}
-      </ul>
-    </Dialog>
-  );
 }

@@ -15,6 +15,7 @@ The start screen itself is the front end's; this is everything it reads.
 | Command | Parameters | Result | Notes |
 |---|---|---|---|
 | `project.recent` | none | `{projects: [{name, path, modified, opened, exists, has_preview}]}` | most recent first, at most 24. **No project needed** - this is what a start screen calls first. |
+| `project.locate` | `name`, `sha256` | `{paths}` | the known projects (recent list and projects folder) with this folder name **and** this exact `project.json`; how a dropped folder is opened. **No project needed.** |
 | `project.recent.remove` | `path` | `{removed, projects}` | removes **the list entry only**. The folder is never touched. |
 | `project.browse` | `path?` | `{path, parent, roots, entries: [{name, kind, modified}], truncated}` | `kind` is `"project"` or `"dir"`; at most 500 entries |
 | `project.preview.set` | `png_base64` | `{path, bytes}` | validates before writing; `project.preview_invalid` |
@@ -89,3 +90,11 @@ every other route in the server answers `Cache-Control: no-store`.
 
 **404 `project.no_preview`** for a project with no thumbnail, so a tile can show a placeholder rather
 than a broken image.
+
+## Duplicating a project
+
+`project.duplicate {name, content, source, path}` → `{path, name, content, warnings}`. `content` is
+`everything` (what `project.save_copy` makes) or `setup`: the model, its geometry and the imported files
+without mesh results, runs, studies' tables or logs. `source` is a project's folder, which need not be
+open; without it the open project is duplicated, unsaved changes included. The duplicate joins the
+recent projects and is not opened.

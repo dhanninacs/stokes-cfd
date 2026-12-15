@@ -284,15 +284,16 @@ Paint, Measure and nothing otherwise.
 | `build.combine` | `C` | build | Combine the picked bodies |
 | `view.section` | `S` | global | Section view (not built yet) |
 | `view.measure` | `M` | global | Measure: click two points on the model for the distance between them (see below) |
-| `selection.isolate` | `I` | global | Isolate the selected patch, or show all again |
+| `selection.isolate` | `I` | global | Isolate the selected bodies, or show all again |
 | `selection.name` | `Ctrl+Shift+T` | global | Tag the picked faces or bodies |
 | `mesh.generate` | `Ctrl+G` | global | Generate the mesh |
 | `mesh.task.next` | `Alt+ArrowDown` | global | Move to the next meshing task |
 | `mesh.task.previous` | `Alt+ArrowUp` | global | Move to the previous meshing task |
 | `pick.mode.cycle` | `B` | global | Switch between picking bodies and faces |
 | `selection.grow` | `G` | global | Grow the selection along smooth surfaces |
+| `selection.invert` | `Shift+I` | global | Pick every other face of the same bodies |
 | `selection.lasso` | `L` | global | Lasso: draw a box around what to pick |
-| `selection.hide` | `H` | global | Hide or show the selected patch |
+| `selection.hide` | `H` | global | Hide or show the selected bodies |
 | `selection.clear` | `Escape` | global | Clear the selection and close the palette |
 | `selection.mode` | none | global | Toggle body and face picking |
 | `selection.previous` | none | global | Previous selection |
@@ -702,6 +703,7 @@ This is `workspace.get`'s `document` with no user or project file, and what
     "mesh.task.previous": "Alt+ArrowUp",
     "pick.mode.cycle": "B",
     "selection.grow": "G",
+    "selection.invert": "Shift+I",
     "selection.lasso": "L",
     "selection.isolate": "I",
     "selection.hide": "H",

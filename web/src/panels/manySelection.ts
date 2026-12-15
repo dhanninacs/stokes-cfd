@@ -5,7 +5,10 @@
  * offered only when it is valid for EVERY chosen row, and greyed out with the reason otherwise. These are
  * the two questions the pane asks, answered as pure functions so the pane has no judgement of its own.
  */
-export type BulkAction = "show" | "hide" | "simulate" | "colour" | "delete";
+export type BulkAction = "show" | "hide" | "isolate" | "simulate" | "colour" | "delete";
+
+/** The row types that stand for something drawn (`viewTargets`): a material or a run has nothing to hide. */
+const DRAWN: ReadonlySet<string> = new Set(["part", "mesh_patch", "tag", "boundary", "region", "group"]);
 
 export interface ChosenRow {
   id: string;
@@ -21,8 +24,8 @@ export function bulkActionsFor(types: readonly string[]): BulkAction[] {
   if (types.length === 0) return [];
   const all = (t: string) => types.every((x) => x === t);
   const actions: BulkAction[] = [];
-  // Hide and show apply to anything drawable.
-  actions.push("show", "hide");
+  // Show, hide and isolate apply to anything drawable.
+  if (types.every((t) => DRAWN.has(t))) actions.push("show", "hide", "isolate");
   // **"In simulation" is a part's own state**, so it needs every row to be a part.
   if (all("part")) actions.push("simulate");
   // Colour and opacity are a part's or a tag's (ADR-0021 4.3) - a boundary has no swatch.
@@ -43,7 +46,7 @@ export function manyTitle(types: readonly string[], count: number): string {
   const first = types[0]!;
   const oneType = types.every((t) => t === first);
   if (!oneType) return `${count} ${noun}`;
-  const plural = `${first}s`;
+  const plural = first.endsWith("y") ? `${first.slice(0, -1)}ies` : `${first}s`;
   return `${count} ${plural}`;
 }
 
@@ -89,9 +92,13 @@ export function editableParameters(parameterNames: readonly (readonly string[])[
 /**
  * The command and parameters a bulk action runs, or null when the selection cannot take it.
  *
- * **One function, so the page has no command knowledge of its own** and the four existing commands are
- * used exactly as they are - `geometry.style` and `geometry.simulate` already take a LIST of nodes, which
- * is why no new verb was needed for these three.
+ * **One function, so the page has no command knowledge of its own** and the existing commands are
+ * used exactly as they are - `geometry.style` and `geometry.simulate` already take a LIST of nodes.
+ *
+ * **Hide and Isolate have no command**: they filter the view, as the tree's eye, the keys and the viewport
+ * menu do (`hiddenNodes.ts`), and the page sets the store's lists. Hide used to write the model's `visible`
+ * here, so one word was a view filter in five places and a saved, undoable edit in this one. Show keeps a
+ * command for the rows a project has saved as not visible: those only `geometry.style` can bring back.
  *
  * `delete` is deliberately absent: it needs a confirmation with the count first, so it is the page's job
  * rather than a command shape.
@@ -108,7 +115,8 @@ export function bulkCall(action: BulkAction, nodes: readonly string[], current: 
     case "show":
       return { command: "geometry.style", params: { nodes: list, visible: true } };
     case "hide":
-      return { command: "geometry.style", params: { nodes: list, visible: false } };
+    case "isolate":
+      return null; // the view filter's, not a command's
     case "simulate":
       return { command: "geometry.simulate", params: { nodes: list, simulate: true } };
     case "colour":

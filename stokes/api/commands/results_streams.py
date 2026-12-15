@@ -45,8 +45,8 @@ from stokes.errors import ValidationError
 BULK = "T_bulk"
 
 #: The boundary kinds that bring a stream in, and the one that lets it out.
-INLETS = ("velocity_inlet", "mass_flow_inlet", "pressure_inlet")
-OUTLETS = ("pressure_outlet",)
+INLETS = ("velocity_inlet", "mass_flow_inlet", "volume_flow_inlet", "pressure_inlet")
+OUTLETS = ("pressure_outlet", "mass_flow_outlet")
 
 #: The function objects whose tables carry an opening's flow and its mean values.
 FLOW_FUNCTION = "patchFlowRate("
@@ -201,6 +201,7 @@ def _read_tables(runner: Any, job: str) -> Tables:  # Any: a host runner
 def monitors_at(ctx: CommandContext, run: str | None, time: float) -> dict[str, Any]:
     """`run.monitors_at`'s answer: each opening's flow and mean values at a written time."""
     from stokes.api.commands.run import _run_host, _store
+    from stokes.run.pressure import monitors_in_pascals, pressure_density
 
     if not math.isfinite(time):
         raise ValidationError("time must be a finite number", code="run.bad_time")
@@ -221,7 +222,36 @@ def monitors_at(ctx: CommandContext, run: str | None, time: float) -> dict[str, 
         if "flow_rate" in entry:
             out["flow"] = directed_flow(entry["flow_rate"], opening)
         monitors[patch] = out
-    return {"run": found.id, "time": float(time), "sampled": sampled, "monitors": monitors}
+    monitors = monitors_in_pascals(monitors, pressure_density(found))
+    return {
+        "run": found.id,
+        "time": float(time),
+        "sampled": sampled,
+        "monitors": monitors,
+        "user": _user_at(store, found, runner, float(time)),
+    }
+
+
+def _user_at(store: Any, found: Any, runner: Any, time: float) -> dict[str, dict[str, Any]]:
+    """The user's monitors at the row written nearest ``time``: `{name: {value, unit, at}}`."""
+    from stokes.run.executors import output_paths, user_series
+
+    if not found.user_monitors:
+        return {}
+    key = f"{found.id}:user"
+    tables = store.monitor_tables(key)
+    if tables is None:
+        paths = output_paths(runner, found.job)
+        tables = {r["name"]: user_series(runner, found.job, r, paths) for r in found.user_monitors}
+        if found.final:
+            store.keep_monitor_tables(key, tables)
+    out: dict[str, dict[str, Any]] = {}
+    for record in found.user_monitors:
+        rows = tables.get(record["name"]) or []
+        if rows:
+            at, value = min(rows, key=lambda row: abs(row[0] - time))
+            out[record["name"]] = {"value": value, "unit": record["unit"], "at": at}
+    return out
 
 
 @command(
@@ -237,8 +267,10 @@ def run_monitors_at(ctx: CommandContext, time: float, run: str | None = None) ->
 
     `{run, time, sampled, monitors: {patch: {flow_rate, flow, opening, p_mean, T_area?, T_bulk?}}}`:
     `sampled` is the time of the rows used (the nearest written to `time`), `flow_rate` the
-    solver's (positive out of the domain) and `flow` in the opening's own direction (into the
-    domain at an inlet). For a transient run's results at the time on screen.
+    solver's (positive out of the domain), `p_mean_pa` the pressure in Pa of an incompressible run
+    whose density is known, and `flow` in the opening's own direction (into the domain at an
+    inlet). `user` has the user's own monitors, `{name: {value, unit, at}}`. For a transient run's
+    results at the time on screen.
     """
     return monitors_at(ctx, run, float(time))
 
@@ -265,11 +297,16 @@ def results_streams(
     streams gained against what they lost.
 
     `time` reads them at that written time (the nearest rows the monitors wrote; `time` in the
-    reply is theirs); without it they are the run's last and `time` is null. Flows are in each
+    reply is theirs); without it they are the run's last and `time` is null. An incompressible run's
+    flow is a volume flow (`units.mass_flow` says m3/s) and its pressures are in Pa when the run's
+    density is known, with the solver's p/rho under `kinematic`. Flows are in each
     opening's own direction (the module's sign convention)."""
     from stokes.api.commands.run import _store
+    from stokes.engines.free_surface import FREE_SURFACE_ENGINE
+    from stokes.run.pressure import KINEMATIC_ENGINES, PASCAL, known_density
 
-    status = _store(ctx).status(run)
+    store = _store(ctx)
+    status = store.status(run)
     sampled: float | None = None
     monitors: Any  # Any: the record's or `monitors_at`'s per-patch dicts
     if time is not None:
@@ -285,6 +322,12 @@ def results_streams(
         )
     project = ctx.session.require_project()
     openings = _openings(project)
+    # **An incompressible engine reports a volume flow and p/rho**, the coupled ones with their
+    # passive temperature too: called kg/s and Pa, a water stream's duty was a thousand times too
+    # small. Several regions are the multi-region writer's case and read as before.
+    kinematic = str(status.get("engine") or "") in KINEMATIC_ENGINES and len(openings) < 2
+    volume = kinematic or str(status.get("engine") or "") == FREE_SURFACE_ENGINE
+    density = known_density(store.record(str(status.get("id") or "") or None))
     energy = str(status.get("engine") or "") != "of14.incompressibleFluid"
     streams: list[dict[str, Any]] = []
     for region, found in openings.items():
@@ -293,7 +336,7 @@ def results_streams(
         if not inlets or not outlets:
             continue
         stream = _stream(ctx, region, found["material"], inlets, outlets, monitors, energy)
-        streams.append(stream)
+        streams.append(_of_volume_flow(stream, density) if kinematic else stream)
     heated = sum(s["heat"] for s in streams if s.get("heat") is not None and s["heat"] > 0)
     cooled = -sum(s["heat"] for s in streams if s.get("heat") is not None and s["heat"] < 0)
     balance: dict[str, Any] = {}
@@ -309,12 +352,28 @@ def results_streams(
         "streams": streams,
         "balance": balance,
         "units": {
-            "mass_flow": "kg/s" if energy else "m3/s",
-            "pressure": "Pa" if energy else "m2/s2",
+            "mass_flow": "m3/s" if volume else "kg/s",
+            "pressure": "m2/s2" if kinematic and density is None else PASCAL,
             "temperature": "K",
             "heat": "W",
         },
     }
+
+
+def _of_volume_flow(stream: dict[str, Any], density: float | None) -> dict[str, Any]:
+    """An incompressible stream with its pressures in Pa and its heat from the mass flow.
+
+    The solver's flow is a volume flow and its pressure p/rho, so both pressures and the heat
+    (`sum(Q cp T)` so far) are times the run's density. With no density the pressures stay
+    kinematic, and no heat is given rather than one in the wrong unit."""
+    if density is None:
+        return {**stream, "heat": None}
+    scaled = {
+        key: None if stream[key] is None else stream[key] * density
+        for key in ("p_in", "p_out", "pressure_drop", "heat")
+    }
+    kinematic = {key: stream[key] for key in ("p_in", "p_out", "pressure_drop")}
+    return {**stream, **scaled, "density": density, "kinematic": kinematic}
 
 
 def _openings(project: Any) -> dict[str, dict[str, Any]]:

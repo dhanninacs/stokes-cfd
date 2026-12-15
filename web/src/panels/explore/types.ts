@@ -53,6 +53,17 @@ export interface StudyResults {
   responses: Column[];
   counts: StudyCounts;
   points: PointRow[];
+  /** Finished points whose case has changed since they were solved (a study that runs the case). */
+  stale: ReadonlySet<number>;
+  /** What the solve of each point was, by index. */
+  details: ReadonlyMap<number, PointDetail>;
+}
+
+export interface PointDetail {
+  cells: number;
+  iterations: number;
+  converged: boolean;
+  seconds: number;
 }
 
 export interface ParetoObjective {
@@ -148,6 +159,15 @@ export function countRows(points: readonly PointRow[]): StudyCounts {
   return counts;
 }
 
+function readDetails(value: unknown): Map<number, PointDetail> {
+  const out = new Map<number, PointDetail>();
+  for (const [index, d] of isRecord(value) ? Object.entries(value) : []) {
+    const n = finiteNumbers(d);
+    if (isRecord(d)) out.set(Number(index), { cells: n.cells ?? 0, iterations: n.iterations ?? 0, converged: d.converged === true, seconds: n.seconds ?? 0 });
+  }
+  return out;
+}
+
 /** `study.results` (format json), or null when the reply is not a table. */
 export function readResults(raw: unknown): StudyResults | null {
   if (!isRecord(raw) || typeof raw.study !== "string" || !Array.isArray(raw.points)) return null;
@@ -168,6 +188,8 @@ export function readResults(raw: unknown): StudyResults | null {
     // The rows are the truth; the server's counts are for the clients that do not read rows.
     counts: countRows(points),
     points,
+    stale: new Set(integers(raw.stale)),
+    details: readDetails(raw.details),
   };
 }
 

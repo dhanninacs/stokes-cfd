@@ -48,6 +48,21 @@ def test_the_writer_names_openfoams_boussinesq_law_with_its_three_coefficients()
     assert "-9.81" in files["constant/g"]
 
 
+def test_the_specific_heat_written_leaves_room_for_the_pressure_work() -> None:
+    """e + p/rho has to change with temperature at the material's Cp: Cv = Cp - p beta / rho0."""
+    from stokes.compile.of14.fluid_thermo import stored_heat
+
+    air = replace(hall(), cp=1005.0, p_ref=101325.0)
+    written = stored_heat(air)
+    assert written == pytest.approx(1005.0 - 101325.0 / 295.0 / 1.2)
+    assert written + air.p_ref * air.thermal_expansion / air.rho == pytest.approx(air.cp)
+    assert stored_heat(replace(air, density_model="constant")) == air.cp
+    props = " ".join(fluid.write(air)["constant/physicalProperties"].split())
+    assert f"Cv {written:.6g}"[:8] in props
+    with pytest.raises(CompileInvalid, match="specific heat"):
+        fluid.write(replace(air, cp=200.0))
+
+
 @pytest.mark.parametrize("beta", [0.0, -1e-3, float("nan"), float("inf")])
 def test_a_boussinesq_fluid_needs_a_positive_expansion_coefficient(beta: float) -> None:
     with pytest.raises(CompileInvalid, match="expansion coefficient"):
@@ -115,3 +130,17 @@ def test_a_constant_density_material_is_refused_rather_than_run_without_buoyancy
     session = FakeSession(lambda t: 1.2)
     with pytest.raises(SolveInvalid, match="no buoyancy"):
         snapshot._thermal_expansion(session, None, "p", {"T_ref": 300.0})  # type: ignore[arg-type]
+
+
+def test_the_temperature_limit_keeps_the_boussinesq_density_positive() -> None:
+    """Above T0 + 1/beta the density is negative and the pressure equation breaks (measured: NaN
+    on the first p_rgh solve of a data hall); the limit stops at T0 + 0.5/beta."""
+    files = fluid.write(hall())
+    constraints = " ".join(files["system/fvConstraints"].split())
+    assert "max 442.5" in constraints  # 295 K + 0.5 * 295 K
+    assert "min 1" in constraints
+
+
+def test_other_density_laws_keep_the_wide_limits() -> None:
+    files = fluid.write(replace(hall(), density_model="constant"))
+    assert "max 5000" in " ".join(files["system/fvConstraints"].split())

@@ -330,21 +330,49 @@ def _chosen_folder(path: str) -> Path:
 
 @command(
     "project.open",
-    params=(ParamDef("path", "string", description="Path to a .stokes folder."),),
+    params=(
+        ParamDef("path", "string", description="Path to a .stokes folder."),
+        ParamDef(
+            "recover",
+            "boolean",
+            required=False,
+            default=False,
+            description="Open the autosave's recovery copy (the unsaved work) when there is one.",
+        ),
+    ),
     requires_project=False,
     mutates=False,
 )
-def project_open(ctx: CommandContext, path: str) -> dict[str, Any]:
+def project_open(ctx: CommandContext, path: str, recover: bool = False) -> dict[str, Any]:
     """Open an existing project.
 
     **`recovery` says when unsaved work was kept** (the autosave's recovery copy, newer than the
     project file): an ISO time a client offers to restore with `project.recover`, or null.
+
+    **A headless client is told in words, and can recover in the same call.** An agent reopened a
+    project after a server restart, read the saved file - older than its mesh, materials and set-up
+    - and stopped at "there is no mesh result". The reply now carries a
+    `project.recovery_available` warning when a recovery copy is newer, and `recover: true` opens
+    that copy (dirty until saved) instead.
     """
-    from stokes.model.persist import recovery_time
+    from stokes.model.persist import load_recovery, recovery_time
 
     folder = project_dir(path)
-    _switch_to(ctx, load_project(folder), folder, dirty=False, recovery=_iso(recovery_time(folder)))
-    return _info(ctx)
+    stamp = recovery_time(folder)
+    if recover and stamp is not None:
+        _switch_to(ctx, load_recovery(folder), folder, dirty=True)
+        return {**_info(ctx), "recovered": True}
+    _switch_to(ctx, load_project(folder), folder, dirty=False, recovery=_iso(stamp))
+    reply = _info(ctx)
+    if stamp is not None:
+        reply["warnings"] = [
+            {
+                "code": "project.recovery_available",
+                "message": f"unsaved work from {_iso(stamp)} is newer than the saved project; "
+                "open it with project.recover, or project.open with recover: true",
+            }
+        ]
+    return reply
 
 
 def _iso(stamp: float | None) -> str | None:
@@ -533,7 +561,8 @@ def _copy_to(
     """
     from stokes.model import project_copy as copier
     from stokes.model.folders import check as check_folder
-    from stokes.model.persist import project_dir, save_project
+    from stokes.model.folders import check_name
+    from stokes.model.persist import project_dir
     from stokes.run.store import RunStore
 
     project = ctx.session.require_project()
@@ -558,6 +587,8 @@ def _copy_to(
             code="project.busy",
         )
 
+    if name is not None and not switch:
+        check_name(name)
     folder = _copy_destination(name, path, source)
 
     # **The in-flight run is excluded from a copy, never from a Save as** - a Save as would have
@@ -612,7 +643,7 @@ def _copy_to(
     # `test_a_project_whose_source_vanished_still_works_from_its_cache` failed on
     # "the part vanished from the reopened project" while `find(part_id)` in the SAME session
     # still answered. Writing here also covers Save a copy, whose session does not move.
-    save_project(project, prepared)
+    _write_copy(project, prepared, None if switch else name)
 
     if live is not None and not switch:
         _mark_interrupted_in_copy(prepared, live.id)
@@ -644,6 +675,19 @@ def _copy_to(
     if warnings:
         reply["warnings"] = warnings
     return reply
+
+
+def _write_copy(project: Project, folder: Path, name: str | None) -> None:
+    """Write the model into a copy's folder, under ``name`` when it has one.
+
+    Without the name a copy called itself by the original's, and the two read as one in the recent
+    list. The open project keeps its own."""
+    original = project.name
+    project.name = name or original
+    try:
+        save_project(project, folder)
+    finally:
+        project.name = original
 
 
 def _mark_interrupted_in_copy(folder: Path, run_id: str) -> None:

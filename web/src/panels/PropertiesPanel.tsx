@@ -12,14 +12,19 @@ import { formatNumber } from "../util/units";
 import { NameField } from "./PlainField";
 import FolderCard from "./FolderCard";
 import TagCard from "./TagCard";
+import ZoneCard from "./ZoneCard";
+import { isZoneType } from "./zonesModel";
 import BodyMeshCard from "./BodyMeshCard";
 import { propertyWhy } from "./propertyValue";
 import { isFolderNode } from "./typeWord";
 import { ConditionPicker, MaterialPicker } from "./NodeVerbs";
 import { changedFromDefault, hasBasicSet, readSetupContext, visibleFields } from "../setup/basicSets";
 import BasicAdvanced from "./BasicAdvanced";
+import { FillOutline } from "./FreeSurfaceSetup";
 import BodyRoleChips from "./BodyRoleChips";
 import MaterialReadout from "./MaterialReadout";
+import MaterialEditor from "./MaterialEditor";
+import { materialNodeOf } from "./materialApi";
 import { BoundaryTimeProfiles } from "./TimeProfileSection";
 import SchemaFields from "./SchemaFields.tsx"; // the .tsx: "./SchemaFields" would case-match the helpers' schemaFields.ts on Windows
 import SettingsNodeFields from "./SettingsNodeFields";
@@ -30,10 +35,12 @@ import { loadMeshContext, useMeshContext } from "./meshRun";
 import { findMeshNodes, isActive, phaseNow, readResult } from "./meshPanelModel";
 import PatchCard from "./PatchCard";
 import PickCard from "./PickCard";
+import { MeasuredRows, PickFacts, useBodyMeasured } from "./MeasureFacts";
 import { useStudyCard } from "./explore/StudyCard";
 import { useCaseCard } from "./CaseCard";
 import { FOCUS_PROPERTIES_EVENT } from "./treeKeyboard";
 import { Note } from "../components/Note";
+import { CopyToSelect } from "./BoundaryBulk";
 import DetailsMoreButton from "./DetailsMoreButton";
 import EditSketchButton from "../sketch/EditSketchButton";
 import { drawnSketchOf } from "../sketch/drawnSketch";
@@ -89,12 +96,13 @@ function count(value: unknown): string {
 
 /**
  * The read-only parameters of a part: its file and which solid of it this is, the units that file
- * declared, how many triangles and B-rep faces its mesh has, and the size of its bounding box in the
- * scale bar's unit.
+ * declared, how many triangles and B-rep faces its mesh has, the size of its bounding box in the
+ * scale bar's unit, and its measured volume, area and centroid in the project's units.
  */
 function PartFacts({ node }: { node: NodeSummary }) {
   const unitsSchema = useStore((s) => s.units);
   const system = useStore((s) => s.project?.display_units);
+  const measured = useBodyMeasured(node);
   const params = node.params as Record<string, unknown>;
   const source = typeof params.source === "string" ? params.source : "";
   const fileUnits = typeof params.units === "string" ? params.units : "";
@@ -142,6 +150,7 @@ function PartFacts({ node }: { node: NodeSummary }) {
       ) : (
         <span className="muted">—</span>
       )}
+      <MeasuredRows measured={measured} />
     </div>
   );
 }
@@ -313,7 +322,7 @@ export default function PropertiesPanel() {
         : null,
     [node, schema, mode, setupCtx, conditionKinds],
   );
-  const [reveal, setReveal] = useState(0);
+  const propertyOwner = node?.type === "property" ? materialNodeOf(tree, node) : null;
   const owned = (name: string): boolean =>
     !(isPart && PART_FACTS.has(name)) &&
     !(isPart && PART_TECHNICAL.has(name)) &&
@@ -401,12 +410,15 @@ export default function PropertiesPanel() {
         {isBoundary && <ConditionPicker boundaryId={node.id} current={conditionOf(node)} />}
         {/* Values that vary in time (ADR-0022 addendum 2026-11-24): the shared editor, as in the Guided card. */}
         {isBoundary && <BoundaryTimeProfiles node={node} />}
+        {isBoundary && <CopyToSelect node={node} />}
       </div>
     ) : null;
 
   /** The schema's fields for a node page, filtered by `include`; nothing for a page the settings own. */
   const fields = (include_: (name: string) => boolean, key: string) =>
-    node !== null && schema && mode === null ? (
+    node !== null && isZoneType(node.type) ? (
+      <ZoneCard key={key} zoneId={node.id} />
+    ) : node !== null && schema && mode === null ? (
       <SchemaFields
         key={key} // not node.id: the Study card beside it already has that key
         properties={schema.properties}
@@ -468,7 +480,12 @@ export default function PropertiesPanel() {
         {!node && !patch && pick === null && <EmptyState />}
         {/* A face pick has no card of its own (T-061): the pick card stands in for the
             patch card, so nothing here reads as the whole body being selected. */}
-        {!node && !patch && pick !== null && <PickCard divider={false} />}
+        {!node && !patch && pick !== null && (
+          <>
+            <PickCard divider={false} />
+            <PickFacts />
+          </>
+        )}
         {node && (
           <>
             <SectionTitle
@@ -529,14 +546,19 @@ export default function PropertiesPanel() {
                   type={node.type}
                   changed={advancedChanged}
                   hasError={advancedNames.some((name) => name in fieldErrors)}
-                  reveal={reveal}
                   basic={
                     <>
                       {isPart && <BodyRoleChips node={node} />}
                       {isPart && <BodyShapeCard node={node} />}
-                      {node.type === "material" && <MaterialReadout node={node} onChange={() => setReveal((n) => n + 1)} />}
+                      {node.type === "material" && (
+                        <>
+                          <MaterialReadout node={node} />
+                          <MaterialEditor key={node.id} material={node} />
+                        </>
+                      )}
                       {verbs}
                       {basicNames.length > 0 && fields(includeAt("basic"), `${node.id}:basic`)}
+                      {isRegion && setupCtx.twoFluids === true && <FillOutline />}
                     </>
                   }
                   advanced={
@@ -570,7 +592,8 @@ export default function PropertiesPanel() {
                       meshersLoaded={meshersLoaded}
                     />
                   )}
-                  {fields(include, `${node.id}:fields`)}
+                  {/* A property is edited in its material's editor, opened on it. */}
+                  {propertyOwner !== null ? <MaterialEditor key={propertyOwner.id} material={propertyOwner} property={node.name} /> : fields(include, `${node.id}:fields`)}
                   {isPart && <BodyMeshCard node={node} />}
                   {technicalBlock}
                 </>

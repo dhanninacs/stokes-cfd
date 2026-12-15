@@ -22,10 +22,21 @@ export async function autosaveNow(): Promise<void> {
   }
 }
 
-/** Run the autosave for as long as the app is mounted. */
+/** The events after which the work is worth keeping at once: a finished mesh or run is minutes of
+ * work, and an agent driving the app may not save (2026-12-13, a server restart lost a set-up). */
+export const KEEP_AFTER = new Set(["mesh.done", "run.finished", "assistant.done"]);
+
+/** Run the autosave for as long as the app is mounted: once a minute, and when a job ends. */
 export function useAutosave(): void {
+  const client = useStore((s) => s.client);
   useEffect(() => {
     const timer = window.setInterval(() => void autosaveNow(), AUTOSAVE_MS);
     return () => window.clearInterval(timer);
   }, []);
+  useEffect(() => {
+    if (client === null) return;
+    return client.onEvent((event) => {
+      if (KEEP_AFTER.has(event)) void autosaveNow();
+    });
+  }, [client]);
 }

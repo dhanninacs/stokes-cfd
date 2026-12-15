@@ -12,6 +12,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
+from stokes.compile import monitors as user_monitors
 from stokes.compile.errors import CompileInvalid, CompileUnsupported
 from stokes.compile.foam import (
     WORD_RE,
@@ -38,10 +39,11 @@ from stokes.compile.snapshot import (
     sn_grad_scheme,
 )
 
-from . import fluid_thermo, turbulence
+from . import fluid_thermo, radiation, start_velocity, turbulence
 from . import pressure as gpu_pressure
 from . import species as species_writer
-from .boundaries import validate_patch, velocity_field
+from . import zones as zone_writer
+from .boundaries import closed, validate_openings, validate_patch, velocity_field
 from .control import average_function, purge_write, stop_function, transient_write
 from .time_functions import function1, start_value, uniform_fixed_value
 
@@ -89,7 +91,9 @@ def write(snap: SolveSnapshot) -> dict[str, str]:
         "0/p": render_file("p", _pressure(snap), cls="volScalarField", location="0"),
         "0/p_rgh": render_file("p_rgh", _p_rgh(snap), cls="volScalarField", location="0"),
         "0/T": render_file("T", _temperature(snap), cls="volScalarField", location="0"),
-        "system/fvConstraints": render_file("fvConstraints", _fv_constraints(), location="system"),
+        "system/fvConstraints": render_file(
+            "fvConstraints", _fv_constraints(snap), location="system"
+        ),
     }
     if fluid_thermo.is_gas(snap):
         # The presence of p_rgh selects the buoyant formulation in the external solver.
@@ -97,9 +101,11 @@ def write(snap: SolveSnapshot) -> dict[str, str]:
             del written[name]
     if _hydrostatic(snap):
         written["0/ph_rgh"] = render_file(
-            "ph_rgh", _p_rgh(snap), cls="volScalarField", location="0"
+            "ph_rgh", _p_rgh(snap, hydrostatic=True), cls="volScalarField", location="0"
         )
+    written.update(zone_writer.files(snap, (*_device_heat(snap), *radiation.models(snap))))
     written.update(turbulence.field_files(snap))
+    written.update(radiation.files(snap))
     if snap.species is not None:
         written.update(_species_files(snap))
     if snap.cores > 1:
@@ -182,7 +188,10 @@ def steps(snap: SolveSnapshot) -> list[dict[str, Any]]:
 def basis(snap: SolveSnapshot) -> str:
     """This writer's part of the run basis, as `stokes.compile.of14.basis` is for its engine."""
     species = f":{species_writer.WRITER_VERSION}" if snap.species is not None else ""
-    return f"{WRITER_VERSION}:{snap.engine}:{snap.turbulence}{species}"
+    rays = f":{radiation.WRITER_VERSION}" if snap.radiation is not None else ""
+    # A Boussinesq fluid's specific heat was corrected (2026-12-15): its earlier runs are stale.
+    law = ":cv2" if snap.density_model == "boussinesq" else ""
+    return f"{WRITER_VERSION}:{snap.engine}:{snap.turbulence}{species}{law}{rays}"
 
 
 # ---------------------------------------------------------------------- validation
@@ -211,6 +220,7 @@ def _validate(snap: SolveSnapshot) -> None:
     gpu_pressure.validate(snap)
     fluid_thermo.validate(snap)
     turbulence.validate(snap)
+    radiation.validate(snap)
     if not snap.patches:
         raise CompileInvalid("a case needs at least one patch", details={"code": "compile.invalid"})
     seen: set[str] = set()
@@ -232,12 +242,25 @@ def _validate(snap: SolveSnapshot) -> None:
         if not all(math.isfinite(value) for value in physical):
             raise CompileInvalid(f"patch {condition.name!r} has non-finite physical values")
         _validate_thermal(condition)
-        if _has_gravity(snap) and condition.kind == "pressure_outlet" and not condition.centroid:
+        if (
+            _has_gravity(snap)
+            and condition.kind in ("pressure_outlet", "pressure_inlet")
+            and not condition.centroid
+        ):
             raise CompileInvalid(
-                f"the pressure outlet {condition.name!r} has no position; with gravity on, its "
+                f"the {condition.kind.replace('_', ' ')} {condition.name!r} has no position; with "
+                "gravity on, its "
                 "p_rgh value depends on its height",
                 details={"code": "compile.invalid", "patch": condition.name},
             )
+    validate_openings(snap.patches)
+    if snap.initial is not None and snap.initial.potential:
+        # potentialFoam writes a volume flux, and this solver reads a mass flux of the same name.
+        raise CompileUnsupported(
+            f"{snap.engine} does not start from potential flow; start from the inlets, from values "
+            "or at rest, or use of14.incompressibleFluid",
+            details={"code": "compile.unsupported", "engine": snap.engine, "initial": "potential"},
+        )
     for name in snap.monitor_patches:
         if name not in seen:
             raise CompileInvalid(
@@ -287,7 +310,7 @@ def _validate_thermal(condition: PatchCondition) -> None:
             details={"code": "compile.invalid", "patch": condition.name},
         )
     if thermal not in THERMAL_KINDS:
-        # A convection wall lands here: refused, not written as adiabatic (ADR-0027).
+        # Refused, not written as adiabatic (ADR-0027).
         raise CompileUnsupported(
             f"patch {condition.name!r} has temperature condition {thermal!r}, which the fluid "
             f"writer cannot express; known: {', '.join(THERMAL_KINDS)}",
@@ -298,6 +321,19 @@ def _validate_thermal(condition: PatchCondition) -> None:
     ):
         raise CompileInvalid(
             f"patch {condition.name!r} needs a temperature above 0 K; got {condition.temperature}",
+            details={"code": "compile.invalid", "patch": condition.name},
+        )
+    if thermal == "convection":
+        h, ambient = condition.heat_transfer_coefficient, condition.ambient_temperature
+        if not (h is not None and 0 < h < math.inf and ambient is not None and ambient > 0):
+            raise CompileInvalid(
+                f"the convection wall {condition.name!r} needs a heat transfer coefficient and an "
+                "ambient temperature above zero",
+                details={"code": "compile.invalid", "patch": condition.name},
+            )
+    if thermal == "deviceExhaust" and not condition.partner_patch:
+        raise CompileInvalid(
+            f"the device exhaust {condition.name!r} has no intake to take its air from",
             details={"code": "compile.invalid", "patch": condition.name},
         )
     if thermal == "heatFlux" and (
@@ -322,7 +358,7 @@ def _hydrostatic(snap: SolveSnapshot) -> bool:
     return (
         not fluid_thermo.is_gas(snap)
         and _has_gravity(snap)
-        and any(c.kind == "pressure_outlet" for c in snap.patches)
+        and any(c.kind in ("pressure_outlet", "pressure_inlet") for c in snap.patches)
     )
 
 
@@ -365,6 +401,8 @@ def _control_dict(snap: SolveSnapshot) -> Dict:
                 (
                     stop_function(),
                     *_monitors(snap),
+                    *user_monitors.functions(snap),
+                    *radiation.functions(snap),
                     *average_function(snap, fluid_thermo.energy_field(snap)),
                 )
             ),
@@ -422,8 +460,30 @@ def bulk_temperature_function(patch: str, region: str | None = None) -> FuncIncl
 T_LIMITS = (1.0, 5000.0)
 
 
-def _fv_constraints() -> Dict:
-    """`system/fvConstraints`: `limitTemperature` over the whole domain at `T_LIMITS`.
+#: Boussinesq only: the upper temperature limit keeps `beta (T - T0)` at or below this, so the
+#: density never falls below half of `rho0`.
+BOUSSINESQ_HEADROOM = 0.5
+
+
+def temperature_limits(snap: SolveSnapshot) -> tuple[float, float]:
+    """The `limitTemperature` bounds, K: `T_LIMITS`, with the top lowered for a Boussinesq fluid.
+
+    **Measured on a 1 MW data hall (2026-12-13):** with `rho = rho0 (1 - beta (T - T0))` the
+    density is negative above `T0 + 1/beta` (600 K for air at 300 K). In the first iterations
+    the still air beside a 3.8 kW/m2 heat-flux wall overshot past that, the pressure equation's
+    `rho/A` coefficients turned negative, and its first solve went to NaN (GAMG and PCG alike);
+    the same case with constant density converged. Bounding T at `T0 + 0.5/beta` (450 K) kept the
+    density positive and the case converged. A converged answer near the bound is outside the
+    Boussinesq approximation anyway (`materials.boussinesq_range`).
+    """
+    low, high = T_LIMITS
+    if snap.density_model == "boussinesq" and snap.thermal_expansion > 0:
+        high = min(high, snap.T_ref + BOUSSINESQ_HEADROOM / snap.thermal_expansion)
+    return low, high
+
+
+def _fv_constraints(snap: SolveSnapshot) -> Dict:
+    """`system/fvConstraints`: `limitTemperature` over the whole domain (`temperature_limits`).
 
     **Measured on the mixing elbow (2026-11-08):** k-omega SST on a polyhedral mesh and
     realizable k-epsilon on a tetrahedral one both stopped with "Negative initial temperature"
@@ -431,7 +491,7 @@ def _fv_constraints() -> Dict:
     iterations, and the thermo's temperature inversion is fatal. The constraint bounds the energy
     after each solve so the run carries on and settles, which is what Fluent's limits do.
     """
-    low, high = T_LIMITS
+    low, high = temperature_limits(snap)
     return Dict(
         (
             Entry(
@@ -451,6 +511,39 @@ def _fv_constraints() -> Dict:
     )
 
 
+def _device_heat(snap: SolveSnapshot) -> tuple[Entry, ...]:
+    """`constant/fvModels`: each device exhaust's heat; the body zones' own follow (`zones`).
+
+    **A source, because no condition adds an offset.** OpenFOAM 14's `outletMappedUniformInlet`
+    gives the exhaust its intake's mean temperature and nothing more, so the device's heat is a
+    `heatSource` (total `Q`, W) over the cells beside the exhaust: an inline `patchCells` zone,
+    which needs no `topoSet` step. The air is heated within one cell of leaving the device, and the
+    energy balance is exact: what the device takes in at the intake comes back plus `Q`.
+    """
+    return tuple(
+        Entry(
+            f"{condition.name}_heat",
+            Dict(
+                (
+                    Entry("type", Word("heatSource")),
+                    Entry(
+                        "cellZone",
+                        Dict(
+                            (
+                                Entry("type", Word("patchCells")),
+                                Entry("patch", Word(condition.name)),
+                            )
+                        ),
+                    ),
+                    Entry("Q", float(condition.heat or 0.0)),
+                )
+            ),
+        )
+        for condition in snap.patches
+        if condition.kind == "device_exhaust" and (condition.heat or 0.0) > 0.0
+    )
+
+
 def _grad_schemes(snap: SolveSnapshot) -> tuple[Entry, ...]:
     """`Gauss linear`, with the velocity gradient cell-limited on a non-orthogonal mesh."""
     default = Entry("default", Raw("Gauss linear"))
@@ -467,8 +560,23 @@ def _non_orthogonal_correctors(snap: SolveSnapshot) -> int:
     return 0 if snap.orthogonal else 1
 
 
+def _pressure_driven(snap: SolveSnapshot) -> bool:
+    """Whether a pressure inlet drives a steady run, which then takes SIMPLEC (`consistent yes`).
+
+    **Measured on FoamWin 14 (2026-12-15):** the total pressure reads the speed of the iteration
+    before, so the pressure and the speed must settle together. With SIMPLE's factors (pressure 0.3,
+    equations 0.7) a 60 Pa duct diverged from every start tried; with SIMPLEC's (pressure
+    unrelaxed, equations 0.9) it reached Bernoulli's speed to four digits, as the incompressible
+    writer's SIMPLEC does.
+    """
+    return not snap.transient and any(c.kind == "pressure_inlet" for c in snap.patches)
+
+
 def _relaxation(snap: SolveSnapshot) -> tuple[float, float]:
-    """`(pressure, equations)` under-relaxation: tighter on a non-orthogonal mesh."""
+    """`(pressure, equations)` under-relaxation: tighter on a non-orthogonal mesh, SIMPLEC's for a
+    pressure inlet."""
+    if _pressure_driven(snap):
+        return (1.0, 0.7 if snap.non_orthogonal else 0.9)
     return (0.2, 0.5) if snap.non_orthogonal else (0.3, 0.7)
 
 
@@ -515,7 +623,7 @@ def _fv_schemes(snap: SolveSnapshot) -> Dict:
             Entry("snGradSchemes", Dict((Entry("default", Raw(sn_grad_scheme(snap))),))),
         )
     )
-    return turbulence.augment_schemes(base, snap)
+    return radiation.augment_schemes(turbulence.augment_schemes(base, snap), snap)
 
 
 def _fv_solution(snap: SolveSnapshot) -> Dict:
@@ -570,6 +678,14 @@ def _fv_solution(snap: SolveSnapshot) -> Dict:
             Entry("hydrostaticInitialisation", Word("yes")),
             Entry("nHydrostaticCorrectors", 5),
         ]
+    if _pressure_driven(snap):
+        pimple.append(Entry("consistent", Word("yes")))
+    if closed(snap.patches):
+        # No opening fixes the pressure: its level is pinned at one cell (gauge zero).
+        pimple += [
+            Entry("pRefCell", 0),
+            Entry("pRefValue", snap.p_ref if fluid_thermo.is_gas(snap) else 0),
+        ]
     if snap.transient:
         pimple += [Entry("nOuterCorrectors", 2), Entry("nCorrectors", 2)]
     else:
@@ -613,7 +729,8 @@ def _fv_solution(snap: SolveSnapshot) -> Dict:
                 ),
             )
         )
-    return turbulence.augment_solution(Dict(tuple(entries)), snap)
+    solution = turbulence.augment_solution(Dict(tuple(entries)), snap)
+    return radiation.augment_solution(solution, snap)
 
 
 # ---------------------------------------------------------------------- constant/
@@ -667,7 +784,7 @@ def _velocity(snap: SolveSnapshot) -> Dict:
     """`0/U`: the incompressible writer's velocity table, unchanged."""
     return _volume_field(
         _DIMS_VELOCITY,
-        Raw("uniform (0 0 0)"),
+        start_velocity(snap),
         _boundary(snap, lambda c: velocity_field(c, snap.rho)),
     )
 
@@ -675,6 +792,7 @@ def _velocity(snap: SolveSnapshot) -> Dict:
 def _pressure(snap: SolveSnapshot) -> Dict:
     """Absolute pressure: solved directly for ideal gases, derived from p_rgh otherwise."""
     p_ref = _uniform(snap.p_ref)
+    start = _uniform(snap.p_ref + _start_pressure(snap))
 
     def entry(condition: PatchCondition) -> Dict:
         if condition.kind in CONSTRAINT_KINDS:
@@ -693,13 +811,37 @@ def _pressure(snap: SolveSnapshot) -> Dict:
                         Entry("value", _uniform(snap.p_ref + (condition.pressure or 0.0))),
                     )
                 )
+            if condition.kind == "pressure_inlet":
+                return _total_pressure(snap, snap.p_ref + (condition.total_pressure or 0.0))
             return Dict((Entry("type", Word("zeroGradient")),))
         return Dict((Entry("type", Word("calculated")), Entry("value", p_ref)))
 
-    return _volume_field(_DIMS_PRESSURE, p_ref, _boundary(snap, entry))
+    return _volume_field(_DIMS_PRESSURE, start, _boundary(snap, entry))
 
 
-def _p_rgh(snap: SolveSnapshot) -> Dict:
+def _start_pressure(snap: SolveSnapshot) -> float:
+    """The starting gauge pressure, Pa."""
+    return snap.initial.pressure if snap.initial is not None else 0.0
+
+
+def _total_pressure(snap: SolveSnapshot, p0: float) -> Dict:
+    """`totalPressure` on a pressure field in pascals: `p = p0 - rho |U|^2 / 2` on inflow, and for
+    an ideal gas the isentropic relation with `psi` and the ratio of specific heats (the header's
+    "compressible subsonic" and "compressible supersonic" modes)."""
+    value = _uniform(p0)
+    gas: tuple[Entry, ...] = ()
+    if fluid_thermo.is_gas(snap):
+        gas_constant = fluid_thermo.GAS_CONSTANT / snap.molar_mass
+        gas = (
+            Entry("psi", Word("psi")),
+            Entry("gamma", float(f"{snap.cp / (snap.cp - gas_constant):.12g}")),
+        )
+    return Dict(
+        (Entry("type", Word("totalPressure")), Entry("p0", value), *gas, Entry("value", value))
+    )
+
+
+def _p_rgh(snap: SolveSnapshot, *, hydrostatic: bool = False) -> Dict:
     """`0/p_rgh`: gauge, in pascals (**not** `p/rho`: this solver's pressure is a pressure).
 
     **An outlet is a `fixedValue` of `p - rho*g.c`**, one value at its centroid `c` (`hRef` is
@@ -707,12 +849,17 @@ def _p_rgh(snap: SolveSnapshot) -> Dict:
     the faces, as it does where the outlet opens into the same liquid at rest. Without gravity the
     value is the gauge `p`. Every other non-constraint patch is `fixedFluxPressure`, which is what
     makes the buoyant pressure balance a wall. The same dictionary is `0/ph_rgh` when the case
-    starts hydrostatic. Why not `prghPressure`: module docstring.
+    starts hydrostatic (``hydrostatic``). Why not `prghPressure`: module docstring.
+
+    **A pressure inlet is `totalPressure` on this field**, shifted by the same `rho*g.c` as an
+    outlet, so two openings at one height with one pressure hold no flow between them. In the
+    hydrostatic start the fluid is at rest and the total pressure is the static one.
     """
     gx, gy, gz = (float(component) for component in snap.gravity)
 
     def outlet_value(condition: PatchCondition) -> float:
-        gauge = float(condition.pressure or 0.0)
+        inlet = condition.kind == "pressure_inlet"
+        gauge = float((condition.total_pressure if inlet else condition.pressure) or 0.0)
         if not _has_gravity(snap) or condition.centroid is None:
             return gauge
         cx, cy, cz = condition.centroid
@@ -726,7 +873,9 @@ def _p_rgh(snap: SolveSnapshot) -> Dict:
             shift = outlet_value(condition) - float(condition.pressure or 0.0)
             shifted = condition.pressure_profile.affine(1.0, shift)
             return uniform_fixed_value(function1(shifted), _uniform(start_value(shifted)).text)
-        if condition.kind == "pressure_outlet":
+        if condition.kind == "pressure_inlet" and not hydrostatic:
+            return _total_pressure(snap, outlet_value(condition))
+        if condition.kind in ("pressure_outlet", "pressure_inlet"):
             return Dict(
                 (
                     Entry("type", Word("fixedValue")),
@@ -735,7 +884,7 @@ def _p_rgh(snap: SolveSnapshot) -> Dict:
             )
         return Dict((Entry("type", Word("fixedFluxPressure")), Entry("value", _uniform(0.0))))
 
-    return _volume_field(_DIMS_PRESSURE, _uniform(0.0), _boundary(snap, entry))
+    return _volume_field(_DIMS_PRESSURE, _uniform(_start_pressure(snap)), _boundary(snap, entry))
 
 
 def _fixed_temperature(condition: PatchCondition) -> Dict:
@@ -751,40 +900,72 @@ def _fixed_temperature(condition: PatchCondition) -> Dict:
     )
 
 
+def wall_temperature(  # noqa: PLR0911 - one return per thermal kind
+    condition: PatchCondition, initial: Raw
+) -> Dict:
+    """One patch's entry in `0/T`; a solid region's outer walls take the same ones."""
+    thermal = condition.thermal
+    if (
+        thermal is None
+    ):  # a constraint patch (symmetry, empty, wedge): `_validate` refused every other `None`
+        return Dict((Entry("type", Word(condition.patch_type)),))
+    if thermal == "fixedValue":
+        return _fixed_temperature(condition)
+    if thermal == "inletOutlet":
+        backflow = _uniform(condition.temperature or 0.0)
+        return Dict(
+            (
+                Entry("type", Word("inletOutlet")),
+                Entry("inletValue", backflow),
+                Entry("value", backflow),
+            )
+        )
+    if thermal == "deviceExhaust":
+        # The air leaves a device at its intake's mean temperature (OpenFOAM 14's
+        # `outletMappedUniformInlet`, which has no offset); the device's heat is added in the
+        # cells beside the exhaust by `constant/fvModels` (`_device_heat`).
+        return Dict(
+            (
+                Entry("type", Word("outletMappedUniformInlet")),
+                Entry("outletPatch", Word(condition.partner_patch or "")),
+                Entry("value", initial),
+            )
+        )
+    if thermal == "coupled":
+        # The wall shared with another region (ADR-0042): temperature and flux continuous.
+        return Dict((Entry("type", Word("coupledTemperature")), Entry("value", initial)))
+    if thermal == "heatFlux":
+        # `q` is a Function1 of time, hence `constant`; positive heats the fluid.
+        return Dict(
+            (
+                Entry("type", Word("externalTemperature")),
+                Entry("q", Raw(f"constant {float(condition.heat_flux or 0.0)}")),
+                Entry("value", initial),
+            )
+        )
+    if thermal == "convection":
+        # `q = h (Ta - T)` added to the conduction in the wall cell: the same condition as the
+        # heat flux, with its `h` (a field on the patch) and `Ta` (a function of time).
+        return Dict(
+            (
+                Entry("type", Word("externalTemperature")),
+                Entry("h", _uniform(condition.heat_transfer_coefficient or 0.0)),
+                Entry("Ta", Raw(f"constant {float(condition.ambient_temperature or 0.0)}")),
+                Entry("value", initial),
+            )
+        )
+    return Dict((Entry("type", Word("zeroGradient")),))
+
+
 def _temperature(snap: SolveSnapshot) -> Dict:
     """`0/T`: the material's `T_ref` inside (the species engine's initial temperature), and one
     condition per patch from its `thermal`."""
-    initial = _uniform(snap.species.initial_temperature if snap.species is not None else snap.T_ref)
+    chosen = snap.initial.temperature if snap.initial is not None else None
+    own = snap.species.initial_temperature if snap.species is not None else snap.T_ref
+    initial = _uniform(own if chosen is None else chosen)
 
     def entry(condition: PatchCondition) -> Dict:
-        thermal = condition.thermal
-        if (
-            thermal is None
-        ):  # a constraint patch (symmetry, empty, wedge): `_validate` refused every other `None`
-            return Dict((Entry("type", Word(condition.patch_type)),))
-        if thermal == "fixedValue":
-            return _fixed_temperature(condition)
-        if thermal == "inletOutlet":
-            backflow = _uniform(condition.temperature or 0.0)
-            return Dict(
-                (
-                    Entry("type", Word("inletOutlet")),
-                    Entry("inletValue", backflow),
-                    Entry("value", backflow),
-                )
-            )
-        if thermal == "coupled":
-            # The wall shared with another region (ADR-0042): temperature and flux continuous.
-            return Dict((Entry("type", Word("coupledTemperature")), Entry("value", initial)))
-        if thermal == "heatFlux":
-            # `q` is a Function1 of time, hence `constant`; positive heats the fluid.
-            return Dict(
-                (
-                    Entry("type", Word("externalTemperature")),
-                    Entry("q", Raw(f"constant {float(condition.heat_flux or 0.0)}")),
-                    Entry("value", initial),
-                )
-            )
-        return Dict((Entry("type", Word("zeroGradient")),))
+        radiating = radiation.wall_temperature(snap, condition, initial)
+        return radiating if radiating is not None else wall_temperature(condition, initial)
 
     return _volume_field(_DIMS_TEMPERATURE, initial, _boundary(snap, entry))

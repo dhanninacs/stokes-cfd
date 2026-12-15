@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BookOpen, Box, FilePlus, FolderOpen, GraduationCap, Settings } from "lucide-react";
+import { BookOpen, Box, CopyPlus, FilePlus, FolderOpen, GraduationCap, Settings } from "lucide-react";
 import { useStore } from "../state/store";
 import { NewProjectDialog, type NewProjectValues } from "../components/NewProjectDialog";
 import { OpenProjectDialog, previewUrl, type RecentProject, type SampleInfo } from "../components/OpenProjectDialog";
@@ -7,6 +7,10 @@ import { FolderBrowser, type BrowseReply } from "../components/FolderBrowser";
 import { host } from "./host";
 import TutorialsCard from "./TutorialsCard";
 import { runAction } from "./actions";
+import { openDuplicate } from "./DuplicateDialog";
+import { IconButton } from "../components/ui";
+import { usePending } from "../setup/templateModel";
+import { useTemplates } from "../setup/useTemplates";
 import { ago, dedupeRecent, monogram, recentCards, recentLocations } from "./startScreenModel";
 import { FlowThumb } from "./FlowThumb";
 import "./StartScreen.css";
@@ -43,6 +47,7 @@ export default function StartScreen() {
 
   const execute = useStore((s) => s.execute);
   const pushToast = useStore((s) => s.pushToast);
+  const templates = useTemplates();
 
   const [recent, setRecent] = useState<RecentProject[]>([]);
   const [tutorialsOpen, setTutorialsOpen] = useState(false);
@@ -97,7 +102,8 @@ export default function StartScreen() {
     const params: Record<string, unknown> = { name: values.name };
     if (folder) params.path = `${folder.replace(/\/+$/, "")}/${values.name}`;
     try {
-      const info = (await execute("project.new", params)) as { name: string };
+      const info = (await execute("project.new", params)) as { name: string; path: string | null };
+      usePending.setState({ project: info.path ?? "", template: values.template });
       pushToast("ok", `Created project ${info.name}`);
       setDialog(null);
     } catch {
@@ -208,7 +214,14 @@ export default function StartScreen() {
                 const folder = locations.get(row.path) ?? "";
                 const url = row.exists && row.has_preview === true ? previewUrl(apiBase, row.path, token) : "";
                 return (
-                  <li key={row.path}>
+                  <li key={row.path} className="start-item">
+                    {row.exists && (
+                      <span className="start-duplicate">
+                        <IconButton label={`Duplicate ${row.name}`} disabled={!connected} onClick={() => openDuplicate(row.name, row.path, refresh)}>
+                          <CopyPlus size={14} />
+                        </IconButton>
+                      </span>
+                    )}
                     <button type="button" className="start-card no-drag" disabled={!connected || !row.exists} data-missing={!row.exists || undefined} title={row.exists ? row.path : `${row.path} (folder not found)`} data-ws="start-recent" onClick={() => void open(row.path)}>
                       <span className="start-thumb" aria-hidden="true">
                         <FlowThumb seed={row.path}>{monogram(row.name)}</FlowThumb>
@@ -280,6 +293,7 @@ export default function StartScreen() {
         defaultFolder={newDefaults.folder}
         resolvedPath={newDefaults.path}
         collides={newDefaults.exists}
+        templates={templates}
         problem={newDefaults.problem}
         chosenFolder={chosenFolder}
         // **Browse, as the project menu's New dialog has it**: the host's native folder dialog when

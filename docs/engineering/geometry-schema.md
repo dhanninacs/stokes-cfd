@@ -297,6 +297,8 @@ Every mutating command returns the tag summary:
 | `geometry.cancel_check` | `part` (part or group; default every check) | `{cancelled: [part ids]}`: stops the running B-rep check jobs; a part keeps the findings it already has |
 | `geometry.export_stl` | `path`, `tags`, `parts`, `binary` = true, `folder` | `{files: [{path, bytes, solids: [{name, triangles, faces}]}], solids, triangles, binary, units: "m"}` |
 | `geometry.export_step` | `parts`, `path`, `folder` | `{file, solids, names, units: "m"}`: the chosen parts, written in metres under their **node** names. Every part is loaded through the shape cache's provider, so one call mixes parts and groups of any number of source files with the derived parts of operations |
+| `geometry.measure` | `part` | `{volume, area, centroid, bbox_min, bbox_max, extent, closed, triangles, displays}` in SI, of any part's displayed surface; `displays` is volume, area and centroid as text in the project's units |
+| `geometry.measure_selection` | `members` | `{parts, faces, area, centroid, normal, flat, volume, closed, displays}`: a normal for one face, a volume when every member is a whole part |
 | `geometry.style` | `nodes` (parts, tags or groups: ids or paths), `visible`?, `color`?, `opacity`? | `{changed, unchanged, resolved}`; one undo step and one journal record (see Style) |
 
 **Undo and journals.** Every definition change is one undo step made of model commands. A

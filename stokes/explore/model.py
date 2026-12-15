@@ -28,7 +28,7 @@ if TYPE_CHECKING:
 STUDIES_PATH = "/studies"
 STUDY_GROUPS: tuple[str, ...] = ("variables", "responses", "objectives", "constraints")
 """The groups ``study.create`` gives every study, in this order."""
-STUDY_ENGINES: tuple[str, ...] = ("function", "geometry")
+STUDY_ENGINES: tuple[str, ...] = ("function", "geometry", "run")
 """How a study evaluates its points (ADR-0037)."""
 STUDY_TYPES: tuple[str, ...] = ("sweep", "doe")
 SAMPLERS: tuple[str, ...] = (
@@ -100,7 +100,9 @@ def study_specs() -> tuple[NodeSpec, ...]:
                 default="function",
                 doc="function: the points are evaluated from expressions alone. geometry: each "
                 "point rebuilds the parts made with Create and its responses may read what they "
-                "measure (geometry.parts.duct.volume, ...area, ...extent.x).",
+                "measure (geometry.parts.duct.volume, ...area, ...extent.x). run: each point is "
+                "meshed and solved, and its responses may read what the run measures "
+                "(run.pressure_drop, run.outlet_temperature, run.monitors.<name>).",
             ),
             ParamSpec(
                 "seed",

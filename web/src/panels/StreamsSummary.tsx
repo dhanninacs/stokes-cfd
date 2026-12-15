@@ -16,13 +16,16 @@ import { balanceLine, readStreams, streamRow, type StreamsAnswer } from "./strea
  * `table` is the Fields panel's grid; `tiles` is the Results card's: each stream's figures as stat tiles (the
  * number large, its name small above it), the way a dashboard reads a few key values at a glance.
  */
+/** A shared empty list, so the selector never builds a new one (see selectorStability.test.ts). */
+const NO_TIMES: readonly number[] = [];
+
 export default function StreamsSummary({ run, variant = "table" }: { run: string | null; variant?: "table" | "tiles" }) {
   const execute = useStore((s) => s.execute);
   const record = useStore((s) => (run === null ? undefined : s.run.runs.find((r) => r.id === run)));
   const transient = record?.transient === true;
   const shownTime = useStore((s) => (s.results.data !== null && s.results.data.run === run ? s.results.data.time : null));
   const lastTime = useStore((s) => {
-    const times = s.results.data !== null && s.results.data.run === run ? (s.results.data.times ?? []) : [];
+    const times = s.results.data !== null && s.results.data.run === run ? (s.results.data.times ?? NO_TIMES) : NO_TIMES;
     return times.length > 0 ? Math.max(...times) : null;
   });
   const time = transient ? shownTime : null;
@@ -34,7 +37,7 @@ export default function StreamsSummary({ run, variant = "table" }: { run: string
       return;
     }
     let live = true;
-    execute("results.streams", time === null ? { run } : { run, time }, { silent: true })
+    execute("results.streams", time === null ? { run } : { run, time }, { silent: true, expected: "results.no_monitors" })
       .then((raw) => live && setAnswer(readStreams(raw)))
       .catch(() => live && setAnswer(null));
     return () => {
@@ -62,7 +65,7 @@ export default function StreamsSummary({ run, variant = "table" }: { run: string
           const row = streamRow(s, answer.units);
           const tiles = [
             { key: "flow", label: "Flow in", value: row.flow, tip: "What comes in through the stream's inlets: positive into the model" },
-            { key: "dp", label: "Pressure drop", value: row.dp, tip: `Mean inlet minus mean outlet pressure (${s.inlets.join(", ")} to ${s.outlets.join(", ")})` },
+            { key: "dp", label: "Pressure drop", value: row.dp, tip: `Mean inlet minus mean outlet pressure (${s.inlets.join(", ")} to ${s.outlets.join(", ")})${s.dropDetail === undefined ? "" : `. ${s.dropDetail}`}` },
             { key: "heat", label: "Heat", value: row.heat, tip: "Heat the stream takes up between its inlets and outlets" },
           ].filter((t) => t.value !== "-");
           return (
@@ -115,7 +118,7 @@ export default function StreamsSummary({ run, variant = "table" }: { run: string
                     {row.name}
                   </th>
                   <td>{row.flow}</td>
-                  <td>{row.dp}</td>
+                  <td title={s.dropDetail}>{row.dp}</td>
                   <td>{row.heat}</td>
                 </tr>
                 {row.temps !== "-" && (

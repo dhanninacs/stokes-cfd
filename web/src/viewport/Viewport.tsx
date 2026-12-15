@@ -4,9 +4,11 @@ import type { TagMembers } from "../api/types";
 import { runAction } from "../app/actions";
 import { isMeshSource, meshIdOfSource } from "../state/meshPatches";
 import { pushHistory } from "../state/pick";
-import { phaseOfCode, shouldRetry, type ProbeState } from "../panels/probeModel";
+import { phaseOfCode, shouldRetry, type ProbeState, probeDetail } from "../panels/probeModel";
+import { takeMonitorPick } from "../panels/monitors/viewPick";
 import { NO_FIELD } from "../panels/fieldsModel";
 import { collectParts } from "../state/parts";
+import { useRefineOverlay } from "../state/refineOverlay";
 import { findNode, useStore } from "../state/store";
 import { gizmoPlacement, subscribeGizmo } from "../workspace/gizmoSlot";
 import { useWorkspace } from "../workspace/store";
@@ -19,6 +21,7 @@ import { effectiveDisplayQuality } from "./displayQuality";
 import { THEME_TOKENS_EVENT } from "../workspace/theme";
 import ImportProgressLine from "./ImportProgressLine";
 import DirectLayer from "../direct/DirectLayer";
+import { ExtremeMarks } from "./ExtremeMarks";
 import { MeasureReadout } from "./MeasureReadout";
 import { MeasurePanel } from "./MeasurePanel";
 import { ScaleBar } from "./ScaleBar";
@@ -48,7 +51,7 @@ import OperationCard from "../panels/OperationCard";
 import FlowCards from "../panels/FlowCards";
 import ConditionPanel from "../panels/ConditionPanel";
 import { SAMPLE_SOURCE, SceneManager, setCurrentScene, type FrameTiming, type SceneStats } from "./scene";
-import { hiddenNodeNames } from "./hiddenNodes";
+import { hiddenSet, viewTargets } from "./hiddenNodes";
 import { collectTags, TagOverlays } from "./tags";
 import { themeFor } from "./theme";
 import { faceOnView, twoDOfTree } from "./twoD";
@@ -389,7 +392,7 @@ async function runProbe(
   for (let attempt = 0; attempt < 40; attempt++) {
     try {
       const reply = (await store.execute("run.probe", { patch, field, point: points[0] })) as { values?: number[] };
-      store.setProbe({ phase: "ready", points, values: reply.values ?? [], field, message: "" });
+      store.setProbe({ phase: "ready", points, values: reply.values ?? [], field, message: "", detail: probeDetail(reply) });
       return;
     } catch (err) {
       // **The code may be nested**: the client keeps `code` on `StokesApiError`, but a bare
@@ -470,9 +473,10 @@ export default function Viewport() {
   const section = useStore((s) => s.section);
   const orthographic = useStore((s) => s.orthographic);
   const grid = useWorkspace((s) => s.document.viewport.grid);
-  const hiddenPatches = useStore((s) => s.hiddenPatches);
   const hiddenNodes = useStore((s) => s.hiddenNodes);
-  const isolatedPatch = useStore((s) => s.isolatedPatch);
+  /** Every hidden patch by its drawn name, the viewport's and the tree's together (one shared, stable set). */
+  const hiddenNames = useStore(hiddenSet);
+  const isolatedPatches = useStore((s) => s.isolatedPatches);
   const pickMode = useStore((s) => s.pickMode);
   // The condition kind the value panel is open for (T-044); null while it is closed.
   const conditionKind = useStore((s) => s.conditionKind);
@@ -702,6 +706,8 @@ export default function Viewport() {
       user to distrust a value that arrives a moment later.
     */
     scene.onProbe = (hit) => {
+      // A monitor's form waiting for a point or a surface has the click (`monitors/viewPick.ts`).
+      if (takeMonitorPick(hit.point)) return;
       const store = useStore.getState();
       /*
         **A line pick takes the click instead of the probe's reading** (R5): the two clicks of the plot over a
@@ -1098,6 +1104,14 @@ export default function Viewport() {
     sceneRef.current?.setPlotLine(lineA, lineB);
   }, [lineA, lineB, scene]);
 
+  // The refinement regions, outlined while their list is on screen (the Sizing page, the Guided Mesh card).
+  // And what one of two fluids fills at the start, while its fields are.
+  const regionOutlines = useRefineOverlay((s) => s.segments);
+  const fillOutline = useRefineOverlay((s) => s.fill);
+  useEffect(() => {
+    sceneRef.current?.setRegionOutlines(fillOutline.length === 0 ? regionOutlines : [...regionOutlines, ...fillOutline]);
+  }, [regionOutlines, fillOutline, scene]);
+
   // Paint select (T-043): the crosshair, and the stroke that holds the camera still instead of orbiting.
   useEffect(() => {
     sceneRef.current?.setPaintMode(paintMode);
@@ -1253,8 +1267,10 @@ export default function Viewport() {
   // The tags the tree shows: the visible ones colour their faces, and a tag whose eye is off hides
   // its faces on the parts that hold them (ADR-0021 3.5).
   useEffect(() => {
-    tagsRef.current?.setTags(collectTags(tree));
-  }, [tree]);
+    // A tag hidden for the session (its own eye, or its boundary's) hides its faces like one hidden in the model.
+    const hidden = viewTargets(tree, hiddenNodes).tags;
+    tagsRef.current?.setTags(collectTags(tree).map((tag) => (hidden.has(tag.id) ? { ...tag, visible: false } : tag)));
+  }, [tree, hiddenNodes]);
 
   useEffect(() => {
     sceneRef.current?.setViewMode(viewMode);
@@ -1288,12 +1304,11 @@ export default function Viewport() {
 
   useEffect(() => {
     // **The tree's eye and the viewport menu drive the same thing** (claude-win2's 2000 item 2):
-    // `hiddenPatches` holds the patch names hidden from the viewport's own menus, and `hiddenNodes`
-    // the part and tag NODE ids hidden from the tree's eye. `setVisibility` matches on the drawn
-    // part's NAME, so the ids are resolved here - the tree knows nodes, the scene knows names.
-    const names = hiddenNodeNames(tree, hiddenNodes);
-    sceneRef.current?.setVisibility([...hiddenPatches, ...names], isolatedPatch);
-  }, [hiddenPatches, isolatedPatch, hiddenNodes, tree]);
+    // `hiddenPatches` holds patch names and `hiddenNodes` the ids of hidden rows. `setVisibility`
+    // matches on the drawn part's NAME, so `hiddenSet` joins the two - the tree knows nodes, the
+    // scene knows names.
+    sceneRef.current?.setVisibility(hiddenNames, isolatedPatches);
+  }, [hiddenNames, isolatedPatches]);
 
   useEffect(() => {
     // **`F` fits the shape; `Shift+F` fits every body** (Claude's fit decision (a)): the fluid is the
@@ -1326,6 +1341,7 @@ export default function Viewport() {
       <IsoStatusLine />
       {/* The measurement (T-098): the distance at the middle of the line it belongs to. */}
       <MeasureReadout />
+      <ExtremeMarks scene={scene} />
       <MeasurePanel />
       {/* The operation card (T-029) floats at the right of the viewport, clear of the panels. */}
       <OperationCard />

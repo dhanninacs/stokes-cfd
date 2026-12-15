@@ -16,17 +16,22 @@ import { useEffect, useMemo, useState } from "react";
 import { ChevronRight, CircleAlert, CircleCheck, CircleHelp, CircleX, LoaderCircle, Play, Square } from "lucide-react";
 import { StokesApiError } from "../api/client";
 import { Button } from "../components/ui";
+import { readCase } from "../guided/guidedTree";
 import { useStore } from "../state/store";
 import { placeOf } from "../workspace/geometry";
 import { useWorkspace } from "../workspace/store";
 import JobLogView from "./JobLogView";
+import MonitorsSection from "./monitors/MonitorsSection";
 import ResidualPlot from "./ResidualPlot";
+import RunRescue from "./RunRescue";
+import RunQueue from "./RunQueue";
+import RunStart from "./RunStart";
 import { isRunActive } from "./runApi";
 import SettingsNodeFields from "./SettingsNodeFields";
 import { SOLVER_LANDING_SECTION, findingsTouch } from "./settingsPresentation";
 import { showResults } from "./resultsControl";
 import { configureSolve, loadEngines, pressRun, resumeRun, useIterationLimit, useRunButton, useRunContext } from "./runControl";
-import { canResume, findSolverSettings, formatResidual, formatRunSeconds, progressFraction, residualTarget, stateLine, type Tone } from "./runPanelModel";
+import { canResume, findSolverSettings, formatResidual, formatRunSeconds, paceLine, progressFraction, residualTarget, stateLine, type Tone } from "./runPanelModel";
 import "./runPanel.css";
 
 const TONE_ICON: Record<Tone, typeof CircleCheck> = { neutral: CircleHelp, busy: LoaderCircle, ok: CircleCheck, warn: CircleAlert, bad: CircleX };
@@ -56,8 +61,10 @@ export default function RunPanel({ section }: { section?: string } = {}) {
   const limit = useIterationLimit();
 
   const settings = useMemo(() => findSolverSettings(tree), [tree]);
+  const isCase = useMemo(() => readCase(tree) !== null, [tree]);
   const target = residualTarget(settings);
   const line = stateLine(run, limit);
+  const pace = paceLine(run);
   const fraction = progressFraction(run, limit);
   const active = run !== null && isRunActive(run.state);
   const indeterminate = active && (fraction === null || fraction === 0);
@@ -120,6 +127,12 @@ export default function RunPanel({ section }: { section?: string } = {}) {
         >
           <span style={{ width: `${Math.round((fraction ?? 0) * 100)}%` }} />
         </div>
+        {pace !== null && (
+          <p className="muted mesh-hint" title={pace.tip} data-ws="run-pace">
+            {pace.text}
+          </p>
+        )}
+        {!isCase && <RunStart settings={settings} disabled={!connected || active} className="settings-fields__catalog-label" />}
         <div className="mesh-actions">
           <Button
             variant={stopping ? "ghost" : "primary"}
@@ -133,6 +146,7 @@ export default function RunPanel({ section }: { section?: string } = {}) {
             {busy && !stopping ? "Starting…" : button.label}
           </Button>
         </div>
+        {!isCase && <RunQueue active={active} />}
         {!button.enabled && !stopping && (
           <p className="muted mesh-hint" data-ws="run-why">
             {button.reason}
@@ -153,6 +167,7 @@ export default function RunPanel({ section }: { section?: string } = {}) {
             {runError}
           </p>
         )}
+        {!active && <RunRescue run={run} onMesh={() => useStore.getState().setStage("Mesh")} />}
       </section>
 
       <section className="mesh-section" aria-label="Residuals" data-ws="run-residuals">
@@ -163,6 +178,8 @@ export default function RunPanel({ section }: { section?: string } = {}) {
           <p className="muted mesh-hint" title="The residuals appear here once a run starts. The dashed line is the convergence target.">No run yet</p>
         )}
       </section>
+
+      <MonitorsSection />
 
       {run !== null && !active && (
         <section className="mesh-section mesh-result" aria-label="Result" data-ws="run-result">

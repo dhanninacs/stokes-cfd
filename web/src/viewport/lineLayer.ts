@@ -75,6 +75,18 @@ export class LineLayer {
     this.dots = dots;
   }
 
+  /** Draws any number of segments, six numbers each (metres), with no end markers: the refinement regions' outlines. */
+  setSegments(segments: readonly number[]): void {
+    this.dispose(false);
+    if (segments.length < 6) return;
+    const line = new LineSegments2(new LineSegmentsGeometry().setPositions(new Float32Array(segments)), this.material);
+    line.name = "region-outlines";
+    line.renderOrder = LINE_ORDER;
+    line.frustumCulled = false;
+    this.scene.add(line);
+    this.line = line;
+  }
+
   setResolution(width: number, height: number): void {
     this.material.resolution.set(Math.max(1, width), Math.max(1, height));
   }

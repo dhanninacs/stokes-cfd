@@ -4,7 +4,7 @@
  * the Lasso toggle doing nothing under the orbit scheme.
  */
 import { describe, expect, it } from "vitest";
-import { leftPressOrbits, type LeftPress } from "./leftDrag";
+import { armedRelease, leftPressOrbits, type LeftPress } from "./leftDrag";
 
 const press = (over: Partial<LeftPress>): LeftPress => ({
   navMode: "paraview",
@@ -53,5 +53,13 @@ describe("the Select / Orbit scheme", () => {
     expect(leftPressOrbits(press({ navMode: "toggle", orbitMode: true }))).toBe(true);
     expect(leftPressOrbits(press({ navMode: "toggle", orbitMode: false, onPatch: true }))).toBe(false);
     expect(leftPressOrbits(press({ navMode: "toggle", orbitMode: true, shift: true }))).toBe(false);
+  });
+});
+
+describe("the release of an armed press", () => {
+  it("is a click when the pointer never moved: Shift-click adds a face", () => {
+    expect(armedRelease({ dragged: false, onPatch: true })).toBe("click");
+    expect(armedRelease({ dragged: false, onPatch: false })).toBe("nothing");
+    expect(armedRelease({ dragged: true, onPatch: true })).toBe("box");
   });
 });

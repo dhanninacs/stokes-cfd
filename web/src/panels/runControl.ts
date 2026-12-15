@@ -35,9 +35,11 @@ interface RunContext {
   busy: boolean;
   /** The refusal of the last start, in the server's words; cleared by the next press. */
   error: string;
+  /** The finished run the next press of Run starts from (`run.start`'s `start_from`), or "": one press's choice. */
+  startFrom: string;
 }
 
-export const useRunContext = create<RunContext>(() => ({ engines: [], loaded: false, busy: false, error: "" }));
+export const useRunContext = create<RunContext>(() => ({ engines: [], loaded: false, busy: false, error: "", startFrom: "" }));
 
 function messageOf(err: unknown): string {
   return err instanceof StokesApiError ? err.message : err instanceof Error ? err.message : String(err);
@@ -242,9 +244,11 @@ export async function startRun(): Promise<void> {
   // **An imported case runs its own recipe** (`run.start {case}`), as the Full-mode Case panel does;
   // without the id the server ran the CAD model, which a tutorial project does not have.
   const foamCase = readCase(state.tree);
-  const params: Record<string, unknown> = { ...(wanted.force ? { force: true } : {}), ...(foamCase !== null ? { case: foamCase.id } : {}) };
+  const startFrom = foamCase === null ? useRunContext.getState().startFrom : "";
+  const params: Record<string, unknown> = { ...(wanted.force ? { force: true } : {}), ...(foamCase !== null ? { case: foamCase.id } : {}), ...(startFrom !== "" ? { start_from: startFrom } : {}) };
   try {
     const reply = readRunStart(await state.execute(RUN_COMMANDS.start, params));
+    useRunContext.setState({ startFrom: "" });
     if (reply?.reused === true) state.pushToast("info", "Nothing has changed since the last run; its result is still current.");
     else if (reply !== null) setRun((live) => noteStart(live, reply));
   } catch (err) {

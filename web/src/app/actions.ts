@@ -19,9 +19,12 @@
  */
 import type { LucideIcon } from "lucide-react";
 import type { NodeSummary } from "../api/types";
+import { toggleExtremes } from "../panels/extremesControl";
 import { NO_LINE, isLinePicking } from "../panels/lineModel";
-import { STAGES, activeFacePart, findNode, useStore, type NavMode, type StokesState, type ViewMode } from "../state/store";
+import { STAGES, activeFacePart, faceCountFor, findNode, patchesNow, useStore, type NavMode, type StokesState, type ViewMode } from "../state/store";
 import { useWorkspace } from "../workspace/store";
+import { invertItems } from "../state/pick";
+import { hiddenSet } from "../viewport/hiddenNodes";
 import type { ActionContext } from "./actionContext";
 import { SAMPLE_PART } from "./contextTarget";
 import { PICK_BODY, PICK_TWO_BODIES } from "./prepareEntries";
@@ -105,17 +108,37 @@ export function cycleNavMode(): void {
   setMouseScheme(NAV_MODES[(at + 1) % NAV_MODES.length].id);
 }
 
-/** Isolate the selected patch; when something is isolated already, show everything again. */
+/** Draw only the selected bodies, one or many; when something is isolated already, draw everything again. */
 export function toggleIsolate(): void {
   const s = useStore.getState();
-  if (s.isolatedPatch) s.isolate(null);
-  else if (s.selectedPatch) s.isolate(s.selectedPatch);
-  else s.pushToast("info", "Select a patch to isolate it.");
+  if (s.isolatedPatches.length > 0) {
+    s.isolate(null);
+    return;
+  }
+  const names = patchesNow(s);
+  if (names.length > 0) s.isolate(names);
+  else s.pushToast("info", "Select a body to isolate it.");
 }
 
+/** Hide every selected body; when all of them are hidden already, show them. */
 export function toggleHideSelected(): void {
   const s = useStore.getState();
-  if (s.selectedPatch) s.toggleHidden(s.selectedPatch);
+  const names = patchesNow(s);
+  if (names.length === 0) return;
+  const hidden = hiddenSet(s);
+  s.setHidden(names, !names.every((name) => hidden.has(name)));
+}
+
+/**
+ * Pick every other face of the bodies the pick is on, and only those ("everything else is a wall"). The face
+ * ids are the drawn geometry's own (0 up to the part's count), the ids `geometry.faces` lists.
+ */
+export function invertFacePick(): void {
+  const s = useStore.getState();
+  const items = invertItems(s.picked, (part) => faceCountFor(s.geometry, part));
+  if (Object.values(s.picked.faces).every((ids) => ids.length === 0)) s.pushToast("info", INVERT_REASON);
+  else if (items.length === 0) s.pushToast("info", "Every face is picked already.");
+  else s.pickMany(items, "replace");
 }
 
 /**
@@ -202,6 +225,7 @@ const spec = (id: string, title: string, extra: Partial<ActionSpec> = {}): Actio
 
 // The reasons (T-171). Each is one sentence with no full stop; the Prepare ones are the words of prepareEntries.ts.
 const hasSelection = (c: ActionContext): boolean => c.activePart !== null || c.bodies + c.faces > 0 || c.target.kind === "body" || c.target.kind === "face";
+const INVERT_REASON = "Invert works on picked faces: switch to Face and pick some";
 const needProject = (c: ActionContext): true | string => (c.project ? true : "Open a project first");
 const needBody = (why: string) => (c: ActionContext): true | string => (hasSelection(c) ? true : why);
 const needBodies = (count: number, why: string) => (c: ActionContext): true | string => (c.bodies >= count ? true : why);
@@ -233,6 +257,7 @@ export const ACTIONS: readonly ActionSpec[] = [
   spec("stage.4", "Go to the Solve stage"),
   spec("stage.5", "Go to the Results stage"),
   spec("stage.6", "Go to the Explore stage"),
+  spec("assistant.toggle", "Show or hide the assistant", { group: "view" }),
   spec("view.fit", "Fit the model to the view", { group: "view" }),
   spec("view.fitAll", "Fit every body, the fluid included", { group: "view" }),
   // The label names what choosing the entry does, as "Hide" does for a visible body.
@@ -247,15 +272,16 @@ export const ACTIONS: readonly ActionSpec[] = [
   spec("view.section", "Section view", { group: "view" }),
   spec("view.measure", "Measure", { group: "view" }),
   spec("view.probe", "Probe: read a field at a point", { group: "view" }),
-  spec("selection.isolate", "Isolate the selected patch, or show all again", {
+  spec("view.extremes", "Mark where the shown field is lowest and highest", { group: "view" }),
+  spec("selection.isolate", "Isolate the selected bodies, or show all again", {
     group: "selection",
     label: (c) => (c.isolated ? "Show all" : "Isolate"),
-    enabled: (c) => (c.activePatch !== null || c.isolated ? true : "Select a body to isolate it"),
+    enabled: (c) => (c.patches.length > 0 || c.isolated ? true : "Select a body to isolate it"),
   }),
-  spec("selection.hide", "Hide or show the selected patch", {
+  spec("selection.hide", "Hide or show the selected bodies", {
     group: "selection",
     label: (c) => (c.hidden ? "Show" : "Hide"),
-    enabled: (c) => (c.activePatch !== null ? true : "Select a body to hide it"),
+    enabled: (c) => (c.patches.length > 0 ? true : "Select a body to hide it"),
   }),
   // **The viewport menu's entry** (the workflow-v2 plan §2, T-221's third entry point). It sits in
   // the same group as Isolate and Hide, which is where a user looks for "make this not be there".
@@ -281,6 +307,7 @@ export const ACTIONS: readonly ActionSpec[] = [
     group: "selection",
     enabled: (c) => (c.faces > 0 ? true : "Grow works on picked faces: switch to Face and pick some"),
   }),
+  spec("selection.invert", "Invert the face pick: every other face of the same bodies", { group: "selection", enabled: (c) => (c.faces > 0 ? true : INVERT_REASON) }),
   // The last ten picks (ADR-0022 6.7), brought back one at a time; no default chord, the palette lists it.
   spec("selection.previous", "Previous selection", { group: "selection", enabled: (c) => (c.previousPicks > 0 ? true : "No earlier pick") }),
   spec("selection.paint", "Paint select: drag over faces to add them, Ctrl to remove them", { group: "selection" }),
@@ -439,6 +466,7 @@ const BUILTIN: Record<string, (() => void) | undefined> = {
     if (on) s.setPaintMode(false);
     s.setMeasureMode(on);
   },
+  "view.extremes": toggleExtremes,
   "selection.isolate": toggleIsolate,
   "selection.hide": toggleHideSelected,
   "selection.simulate": toggleSimulateSelected,
@@ -468,7 +496,8 @@ const BUILTIN: Record<string, (() => void) | undefined> = {
   },
   // Clear only the pick (the menus' "Clear"); `selection.clear` above is Esc's cascade and keeps its meaning.
   "selection.clearPick": () => useStore.getState().clearPick(),
-  "view.showAll": () => useStore.setState({ hiddenPatches: [], isolatedPatch: null }),
+  "selection.invert": invertFacePick,
+  "view.showAll": () => useStore.getState().showAll(),
   "selection.siblings": () => {
     const part = activePartNow();
     if (part !== null) useStore.getState().pickSiblings(part, "replace");

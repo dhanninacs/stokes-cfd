@@ -103,3 +103,22 @@ surface itself with its heat flux.
 Measured again 2026-11-20 on a 525,724-cell mesh of the same core (0.6 mm cells, 1.2 mm wall), each fluid started at its inlet temperature and the wall at their mean: after 1,000 iterations the outlets moved 0.005 K (hot) and 0.013 K (cold) over the last 250, the hot stream gave 101.9 W and the cold stream took 97.3 W, a gap of 4.5 %. The same mesh started at 300 K everywhere was 41 % apart after 400 iterations, both outlets still moving: the wall was still warming. The multi-region snapshot is cached by its inputs (`build_conjugate_snapshot`): the staleness check rebuilt it on the session thread after every edit, 14 to 27 s, and the Mesh card's fields stayed disabled meanwhile.
 
 **Decision 3 withdrawn (2026-11-20).** The topoSet rebuild of each fluid from its openings stopped the mesh twice in the walkthrough: `regionToCell` refuses a seed whose cell snapping removed, and at a 1 mm cell in a gyroid mouth one always was. The fluid is the cells snappyHexMesh keeps from the zone's inside point; the meshes and solves measured here (the prototype, the 89 k and 526 k-cell cores) solved with that.
+
+## Addendum (2026-12-15): a solid's outer walls, flat CAD interfaces, monitors on a solid
+
+**Gap.** Found by solving the conjugate-cooling set-up template. (1) Every outer face of a solid was
+written adiabatic, whatever its boundary said: a heated base was silently cold. (2) Two bodies whose
+shared wall is a flat CAD face have two triangles on it, fewer than the eight that made a pair of
+regions an interface, so the fields had no entry for the wall and the solver stopped at its start.
+(3) A monitor on a solid's wall named no region and stopped the solver.
+
+**Decision.** (1) `stokes.run.solid_walls` gives each boundary of a solid's region the condition its
+`thermal` switch names (`fixedValue`, `externalTemperature` with `q` or with `h` and `Ta`), written by
+the function a fluid's walls use; a kind with a flow on a solid is refused, and the coupled engines
+refuse a heat flux or convection there. A case without such a wall is written, and hashed, as before.
+(2) Few triangles still make an interface when they are at least 1 % of the body's surface. (3) A
+patch only a solid holds is measured in the solid.
+
+**Measured** (FoamWin win.19): a 40 x 10 x 4 mm aluminium block under a 5 mm water channel, 20 kW/m2
+into its base (8.00 W), 33,595 cells: the water leaves with 7.94 W
+(`tests/engine/test_setup_templates_engine.py`).

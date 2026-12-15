@@ -28,8 +28,13 @@ export interface ContextInput {
   /** `describePick(picked, pickMode)`. */
   pickLabel: string | null;
   selectedPatch: string | null;
+  /** Every hidden patch by its drawn name (`hiddenSet`): the viewport's and the tree's together. */
   hiddenPatches: readonly string[];
-  isolatedPatch: string | null;
+  /** How many tree rows are hidden: one may have no patch of its own (a tag's faces). */
+  hiddenRows: number;
+  isolatedPatches: readonly string[];
+  /** `patchesNow`: the patches of the pick and of the rows chosen in the tree, which Isolate and Hide act on. */
+  patches: readonly string[];
   /** The length of `pickHistory`: how many earlier picks `selection.previous` can bring back. */
   previousPicks: number;
   navMode: NavMode;
@@ -58,7 +63,9 @@ export interface ActionContext {
   activePart: string | null;
   /** A patch name: the target's patch when the menu was opened on a hit, else `selectedPatch`. */
   activePatch: string | null;
-  /** The active patch is hidden. */
+  /** What Isolate and Hide act on: the target's patch when the menu was opened on a hit, else every selected one. */
+  patches: readonly string[];
+  /** Every patch of `patches` is hidden. */
   hidden: boolean;
   /** Something is isolated (what `toggleIsolate` undoes). */
   isolated: boolean;
@@ -100,6 +107,8 @@ export function activePartOf(picked: Picked): string | null {
 export function actionContextOf(input: ContextInput, target: ContextTarget): ActionContext {
   const onHit = target.kind === "body" || target.kind === "face";
   const activePatch = onHit ? target.patch : input.selectedPatch;
+  const patches = onHit ? [target.patch] : input.patches;
+  const hidden = new Set(input.hiddenPatches);
   return {
     project: input.project,
     canUndo: input.canUndo,
@@ -110,13 +119,14 @@ export function actionContextOf(input: ContextInput, target: ContextTarget): Act
     pickLabel: input.pickLabel,
     activePart: activePartOf(input.picked),
     activePatch,
-    hidden: activePatch !== null && input.hiddenPatches.includes(activePatch),
-    isolated: input.isolatedPatch !== null,
-    anyHidden: input.hiddenPatches.length > 0 || input.isolatedPatch !== null,
+    patches,
+    hidden: patches.length > 0 && patches.every((name) => hidden.has(name)),
+    isolated: input.isolatedPatches.length > 0,
+    anyHidden: input.hiddenPatches.length > 0 || input.hiddenRows > 0 || input.isolatedPatches.length > 0,
     // **Read from the caller**, because this module imports only types and the flag depends on
     // the tree. `ContextMenu` computes it beside the other store reads.
     simulateOut: input.simulateOut,
-    hiddenTarget: onHit && input.hiddenPatches.includes(target.patch),
+    hiddenTarget: onHit && hidden.has(target.patch),
     previousPicks: input.previousPicks,
     navMode: input.navMode,
     orbitMode: input.orbitMode,

@@ -142,7 +142,8 @@ class _FidelityCase:
         files = getattr(snap, "stl_files", None)
         if not files:
             return None
-        zones = {f"{z.file}" for z in getattr(snap, "zones", ()) if getattr(z, "file", "")}
+        held = (*getattr(snap, "zones", ()), *getattr(snap, "inner_zones", ()))
+        zones = {f"{z.file}" for z in held if getattr(z, "file", "")}
         if zones:
             # A multi-region mesh's zone surfaces lie inside it (ADR-0042): its boundary never
             # follows them, and they are the largest files staged (80 MB each on a lattice core).
@@ -889,6 +890,12 @@ class MeshService:
             ]
             result.meta["interfaces"] = [list(pair) for pair in snap.interfaces]
             result.meta["default_region"] = str(snap.default_region)
+        # The bodies set apart inside the flow (ADR-0057): the solve looks its zones up here.
+        inner = tuple(getattr(snap, "inner_zones", ()) or ())
+        if inner:
+            result.meta["inner_zones"] = [
+                {"name": zone.name, "part": zone.part, "region": zone.host} for zone in inner
+            ]
         # **What 2D this mesh was built as** (ADR-0031), so Results can show the plane it was
         # meshed in even after the settings change. Absent for a 3D mesh.
         two_d = dict(getattr(snap, "two_d", {}) or {})

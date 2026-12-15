@@ -290,3 +290,94 @@ templates ship as data for cold plate, heat sink, manifold and heat exchanger; t
 import conflict policy defaults to keeping both with a rename; `run.compare` offers a Pareto plot
 over any two responses, not only declared objectives; the shape-optimisation items are briefs whose
 board status is `later (shape optimisation)`.
+
+## Addendum (2026-12-15): what a run keeps for its readers, its pace, a diagnosis and a comparison
+
+1. **The density is the run's.** The record keeps the `density` a run started with, and an
+   incompressible pressure is answered in Pa from it (`stokes.run.pressure`,
+   `docs/engineering/run-schema.md`). The conversion is on the server, at the read: the cache files
+   and the record's monitors stay the solver's. A run without a density stays kinematic; none is
+   taken from today's material.
+2. **`limit` and `target` are kept too**, so the time left (`run.status` `pace`,
+   `stokes.run.pace`) counts to the run's own end. The estimate from the residuals is given only
+   when a line fits, and is named an estimate.
+3. **`run.diagnose` proposes and does not act.** It judges from what the run left (the residual
+   history, the log's tail, the exit code) and answers each remedy as the arguments of one
+   `solve.configure`, so applying one is the user's own undo step.
+4. **`run.compare`** puts 2 to 4 runs side by side from `run.status` and `results.streams`; values in
+   different units are different rows.
+5. **A coupled stream's heat was wrong by the density.** `results.streams` called the coupled
+   engines' volume flow kg/s and their `p/ρ` Pa; it now says m³/s, gives Pa and the heat from the
+   mass flow with the run's density, and gives no heat without one.
+
+## Addendum 2026-12-15: monitors, stop when steady, and the forces on walls
+
+A user follows numbers of their own while a run solves, may let a settled one end it, and reads the
+force on any wall afterwards.
+
+1. **A monitor is a model node** (`monitor`, `/monitors/<name>`, `stokes/model/monitors.py`): a point,
+   a surface (area or flow-weighted average, minimum, maximum, integral, flow rate, or the difference
+   of two), a volume (average, minimum, maximum), or the force or moment on walls (total, pressure or
+   viscous; N, N m or a coefficient). `monitor.create`, `.set`, `.remove`, `.list` and `.pick` are its
+   commands. It is checked when made (the point against the bodies, naming the nearest; the field
+   against what the settings solve; a force's boundaries are walls) and again when the case is written.
+2. **Every monitor is one of OpenFOAM 14's own functions**, through `#includeFunc`, so a case names no
+   library (`stokes/compile/monitors.py` lists each template and what was measured about it). The
+   agent's allow-list gained those nine names: each reads fields and writes numbers.
+3. **Where a solver cannot evaluate them, they are read afterwards.** coupledSimpleFoam calls no
+   functions, and gpuSimpleFoam would copy its fields off the GPU every iteration. There
+   `foamPostProcess` evaluates them once on the final fields, the forces in a step of their own
+   (they need `-solver`, with which a temperature monitor wrote nothing). Such a monitor cannot stop a
+   run, and asking it to is refused; so is a force on a multi-region case with those two engines.
+4. **The user's units, not the solver's.** A kinematic pressure is multiplied by the density; the
+   energy engines' absolute pressure is read less the operating pressure (a change of 0.1 % of
+   101325 Pa would otherwise call any pressure settled); a flow is positive into an inlet. The
+   integral of p keeps the absolute pressure and may not stop a run. The solver writes eight digits,
+   so on the energy engines an average pressure is resolved to about 0.001 Pa.
+5. **Stop when steady is decided by the agent** (`stokes_agent/convergence.py`), beside the solver and
+   with no client connected: `max - min <= tolerance * |mean|` over the last `window` iterations. A
+   value that never moved is not evidence. `solver_settings.stop_rule` combines: `any` ends at the
+   residual target or the first settled monitor; `all` waits for every one and for the residuals, and
+   the case's own residual stop is then held back. The run is `done`, `converged`, and its record's
+   `converged_on` names the monitors.
+6. **The graceful stop watched the wrong file on FoamWin.** Foundation 14's template says
+   `file "$FOAM_CASE/stop"`, which wins over the name Stokes created, so every Stop ended in the 60 s
+   watchdog's cancel. Both files are created now (`stokes_agent/stopping.py`): the same run ended in
+   0.1 s with its iteration written.
+7. **A run keeps what it measured**: the record has `user_monitors` (label, unit, last value, average
+   over the window) and `fluids`, so it reads back the same after the model changes. A new or changed
+   monitor changes the run basis, so Solve runs again; its averaging window alone does not.
+8. **Forces for any finished run** (`results.forces`): the agent sums `p S` and
+   `mu_eff |S| (U_c - U_w)_t / d` over each wall from the ASCII case, once, on demand, off the session
+   thread (`job.forces`). A gas (its density is not written) and an imported case are refused.
+
+**Measured** (FoamWin win.19, 100 x 10 x 10 mm duct, air at 0.02 m/s, laminar):
+
+| Case | Cells | Pressure drop x area | Less momentum gain, plus inlet viscous force | Wall shear | Difference |
+|---|---|---|---|---|---|
+| of14.incompressibleFluid | 10,100 | 1.06747e-6 N | 1.05597e-6 N | 1.05724e-6 N | +0.12 % |
+| the same, 0.5 mm cells | 80,400 | 1.12023e-6 N | 1.10761e-6 N | 1.10911e-6 N | +0.14 % |
+| coupled.simple, 2 cores | 10,100 | 1.06699e-6 N | 1.05564e-6 N | 1.05697e-6 N | +0.13 % |
+
+The agent's own sum and OpenFOAM's `forces` agree to the printed digits on a 1,200-cell channel
+(2.47973573e-4 N). With a residual target out of reach the run ended on the pressure drop after 63
+iterations, on one core and on two. Not run: a multi-region case, the GPU engines, a turbulent wall.
+The force and coefficient formulas are to be checked by a second person.
+
+Rejected: deciding the stop in the browser (it must work with no client); our own monitor code in the
+solver (GPL process boundary); a monitor kind for pressure drop (it is a difference of two averages).
+
+## Addendum (2026-12-15): runs that wait their turn
+
+**Gap.** `run.start` stops the run under way. There was no way to line up several.
+
+**Decision.** `run.start queue: true` waits behind what solves now (`stokes/run/queue.py`). The case is
+written from the model as it was when it was queued, so the user goes on editing. `run.queue` lists
+what solves, what waits and what has ended since the project was opened; `run.queue_move` and
+`run.queue_cancel` change it; `run.queue_changed` follows. Without `queue`, `run.start` does what it
+did. A study of design points holds one place in the line and goes to its end after each point, so a
+queued run waits for one point and not for the study.
+
+A waiting run has no record yet, because a record reads as a run in flight: **closing the project or
+the app drops the runs that have not started.** One thread starts the next run and lives only while one
+waits; it polls twice a second, since a refused start ends with no event.

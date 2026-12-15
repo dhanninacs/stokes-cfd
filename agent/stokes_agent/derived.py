@@ -12,7 +12,8 @@ solved case, computes:
   positive into the fluid): `q = −(k + c·α_t) ∂T/∂n` with `n` into the fluid, `k = c·μ/Pr` from the
   case's transport properties (`c` its `Cp`, or its `Cv` for the constant-density fluids Stokes
   writes, where the two are equal) and `α_t` the turbulent thermal diffusivity where the run wrote
-  `alphat`.
+  `alphat`. A run with radiation also gets `radiativeHeatFlux` (W/m², positive into the fluid), the
+  solver's own `qr` turned round: `wallHeatFlux` is then the part that conduction carries.
 
 The wall quantities use the same gradient at the wall's points, as OpenFOAM's own
 `wallShearStress` uses the wall-normal gradient: `τ = ν_eff (∇U + ∇Uᵀ)·n` with `n` into the fluid,
@@ -50,7 +51,11 @@ log = get_logger(__name__)
 
 #: The derived fields, in the order an artifact stores them after the solver's.
 VOLUME_FIELDS: tuple[str, ...] = ("vorticity", "Q")
-WALL_FIELDS: tuple[str, ...] = ("wallShearStress", "yPlus", "wallHeatFlux")
+WALL_FIELDS: tuple[str, ...] = ("wallShearStress", "yPlus", "wallHeatFlux", "radiativeHeatFlux")
+#: A radiating case's flux into each patch (ADR-0058), as the solver writes it: W/m², positive into
+#: the surface. It means nothing inside the volume, where the solver leaves it zero, so only the
+#: patches are read for it.
+RADIATIVE_SOURCE = "qr"
 DERIVED_FIELDS: tuple[str, ...] = (*VOLUME_FIELDS, *WALL_FIELDS)
 
 #: Their units; the shear stress is kinematic for an incompressible run (`units_for` overrides).
@@ -62,6 +67,7 @@ DERIVED_UNITS: dict[str, str] = {
     "wallShearStress_mag": "m2/s2",
     "yPlus": "",
     "wallHeatFlux": "W/m2",
+    "radiativeHeatFlux": "W/m2",
 }
 
 #: Components of each derived field.
@@ -73,6 +79,7 @@ DERIVED_COMPONENTS: dict[str, int] = {
     "wallShearStress_mag": 1,
     "yPlus": 1,
     "wallHeatFlux": 1,
+    "radiativeHeatFlux": 1,
 }
 
 #: The most a viscosity file is read: a physicalProperties is a few hundred bytes.
@@ -225,6 +232,14 @@ def wall_heat_flux(
         k_eff = k_eff + float(specific_heat) * turbulent
     flux: np.ndarray = (-k_eff * np.einsum("pi,pi->p", grad_t, n_in)).astype(np.float32)
     return flux
+
+
+def radiative_flux(found: dict[str, np.ndarray]) -> None:
+    """A patch's `radiativeHeatFlux` from its `qr`, in place: turned round, so it is positive into
+    the fluid like `wallHeatFlux` and the two add up to the whole heat."""
+    into_wall = found.pop(RADIATIVE_SOURCE, None)
+    if into_wall is not None:
+        found["radiativeHeatFlux"] = -into_wall
 
 
 def velocity_gradient(mesh: Any) -> np.ndarray | None:

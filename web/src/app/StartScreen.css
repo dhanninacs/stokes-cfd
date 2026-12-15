@@ -441,3 +441,19 @@
   background: var(--accent-fill);
   box-shadow: none;
 }
+
+/* Duplicate sits over a card's corner: a button of its own, not inside the card's. */
+.start-item {
+  position: relative;
+}
+.start-duplicate {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 1;
+  opacity: 0;
+}
+.start-item:hover .start-duplicate,
+.start-item:focus-within .start-duplicate {
+  opacity: 1;
+}

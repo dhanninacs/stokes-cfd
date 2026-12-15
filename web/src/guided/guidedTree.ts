@@ -12,7 +12,7 @@
  */
 import type { NodeSummary, UncoveredAnswer } from "../api/types";
 import { roleOf, type Role } from "../panels/meshTaskPages/bodiesModel";
-import { INLINE_VALUE, KIND_WORDS, type InlineValue } from "../setup/basicSets";
+import { KIND_WORDS, inlineValueOf, rowWords, type InlineValue } from "../setup/basicSets";
 
 /** One body of the project, with the role it has for the mesh. */
 export interface Body {
@@ -50,7 +50,7 @@ function find(tree: NodeSummary | null, path: string): NodeSummary | null {
 }
 
 /** The boundary kinds that carry the flow in or out (`FLOW_KINDS` in `stokes/run/snapshot.py`). */
-const FLOW_KINDS: ReadonlySet<string> = new Set(["velocity_inlet", "mass_flow_inlet", "pressure_inlet", "pressure_outlet"]);
+const FLOW_KINDS: ReadonlySet<string> = new Set(["velocity_inlet", "mass_flow_inlet", "volume_flow_inlet", "pressure_inlet", "pressure_outlet", "mass_flow_outlet"]);
 
 /**
  * The inlets and outlets the built mesh has no patch for, by boundary name; empty with no mesh yet. A patch is
@@ -312,7 +312,7 @@ function quantityValue(value: unknown): number | null {
 const HEX = /^#[0-9a-fA-F]{6}$/;
 
 /** The kinds that bring fluid in, and so take a temperature when the energy equation is on. */
-const INLET_KINDS: ReadonlySet<string> = new Set(["velocity_inlet", "mass_flow_inlet", "pressure_inlet"]);
+const INLET_KINDS: ReadonlySet<string> = new Set(["velocity_inlet", "mass_flow_inlet", "volume_flow_inlet", "pressure_inlet"]);
 
 /** Every `boundary` node of the project, in tree order. */
 export function readBoundaries(tree: NodeSummary | null): BoundaryRow[] {
@@ -324,9 +324,10 @@ export function readBoundaries(tree: NodeSummary | null): BoundaryRow[] {
   visit(find(tree, "/regions"), (node) => {
     if (node.type !== "boundary") return;
     const kind = typeof node.params.kind === "string" ? node.params.kind : "";
-    const editable = INLINE_VALUE[kind] ?? null;
+    const editable = inlineValueOf(kind, node.params);
     const tag = typeof node.params.tag === "string" ? node.params.tag : "";
-    const value = editable === null ? null : quantityValue(node.params[editable.param]);
+    const stored = editable === null ? null : quantityValue(node.params[editable.param]);
+    const value = stored === null ? null : stored / (editable?.shown?.si ?? 1);
     const kindWord = BOUNDARY_KIND_WORDS[kind] ?? (kind.replaceAll("_", " ") || "Boundary");
     out.push({
       id: node.id,
@@ -337,7 +338,7 @@ export function readBoundaries(tree: NodeSummary | null): BoundaryRow[] {
       tag,
       color: colours.get(tag) ?? "",
       editable,
-      valueText: editable === null ? "" : node.displays?.[editable.param] ?? (value === null ? "" : `${value} ${editable.unit}`),
+      valueText: editable === null ? rowWords(kind, node.params) : node.displays?.[editable.param] ?? (value === null ? "" : `${value} ${editable.unit}`),
       value,
       temperature: INLET_KINDS.has(kind) ? quantityValue(node.params.temperature) : null,
       composition: INLET_KINDS.has(kind) ? (typeof node.params.composition === "string" ? node.params.composition : "") : null,

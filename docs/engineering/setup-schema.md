@@ -31,6 +31,8 @@ numbers in arrays). Temperature is kelvin everywhere inside the model.
   <region>                      region
     boundaries                  group, created with the region
       <boundary>                boundary
+    zones                       group, created with the region's first zone (ADR-0057)
+      <zone>                    heat_source, porous_zone or rotating_zone
 /geometry/tags/<tag>            tag: kind boundary (a boundary's faces) or region (its bodies)
 /physics/materials/<material>   material (docs/engineering/materials-schema.md)
 ```
@@ -55,6 +57,21 @@ project and every fresh registry `tag`, `region` and `boundary`; `node.types` li
 | `tag` | ref `tag`, required | — | the region-kind tag that holds the bodies; `region.create` makes it with the region (empty members allowed), so it is never null |
 | `material` | ref `material`, optional | null | the material of the bodies; null until one is assigned (`setup.no_material`) |
 
+| `start_temperature` | quantity (temperature), no default | — | with energy on, the temperature this region starts from; empty is automatic |
+| `emissivity` | number, optional | — | with radiation on, a solid's: the emissivity of its surfaces where a fluid touches them, above 0 and at most 1; empty takes the settings' `wall_emissivity` (ADR-0058) |
+| `absorption_coefficient` | quantity (absorption_coefficient, 1/m), no default | — | with radiation on, a fluid's own; zero takes the settings' |
+| `radiates` | bool | true | with radiation on and several regions, a fluid's: false leaves it out (a liquid) |
+| `second_material` | ref `material`, optional | null | two fluids with a free surface (ADR-0059): the other fluid; the one with the larger density is the heavier |
+| `surface_tension` | quantity (surface_tension) | 0.072 N/m | between the two fluids; zero leaves it out |
+| `contact_angle` | quantity (angle) | 90° | of the surface with every wall, through the heavier fluid; a boundary may have its own |
+| `fill`, `fill_with` | enum `level` \| `box` \| `sphere` \| `cylinder` \| `body` \| `none`; `heavier` \| `lighter` | `level`, `heavier` | what is filled at the start, and with which fluid |
+| `fill_level`, `fill_centre`, `fill_size`, `fill_radius`, `fill_axis`, `fill_length`, `fill_body` | lengths, vectors, an axis, ref `part` | 0 | the fill's geometry; the level is along gravity from the origin, the shapes as a mesh refinement's |
+
+The two-fluid parameters are read by `of14.incompressibleVoF` only. `fluids.free_surface {on?, region?,
+second_fluid?, surface_tension?, contact_angle?, fill?, gravity?}` sets them with the engine in one undo
+step; `fluids.status {region?}` answers `{on, region, heavier, lighter, surface_tension, contact_angle,
+gravity, fill, problem}`, the fill in metres.
+
 One material per region; bodies reach a material only through a region (ADR-0022 decision 4.1).
 
 ### `boundary`
@@ -68,27 +85,43 @@ below, in this order; it does not say which kind uses which.
 
 | Parameter | Kind | Dimension | Default | Rule | Used by |
 |---|---|---|---|---|---|
-| `kind` | enum: the eight ids below | | `wall` | | every kind |
+| `kind` | enum: the ids below | | `wall` | | every kind |
 | `tag` | ref `tag`, required | | — | a boundary-kind tag | every kind |
 | `direction` | enum `normal` \| `components` \| `vector` | | `normal` | | velocity inlet |
 | `velocity` | quantity | velocity | 0 | positive · required | velocity inlet, `direction` normal or vector (the magnitude) |
-| `velocity_x`, `velocity_y`, `velocity_z` | quantity | velocity | 0 | any, not all three zero · required | velocity inlet, `direction` components |
+| `velocity_x`, `velocity_y`, `velocity_z` | quantity | velocity | 0 | any, not all three zero · required | velocity inlet, `direction` components; wall, `shear` moving (the wall's own velocity) |
 | `direction_vector` | array(3) | dimensionless | `[1, 0, 0]` | nonzero length | velocity inlet, `direction` vector |
-| `mass_flow` | quantity | mass_flow | 0 | positive · required | mass-flow inlet |
+| `outlet_flow` | enum `mass_flow` \| `fraction` | | `mass_flow` | | mass-flow outlet |
+| `mass_flow` | quantity | mass_flow | 0 | positive · required | mass-flow inlet; mass-flow outlet, `outlet_flow` mass_flow |
+| `flow_fraction` | number | | 0 | fraction · required | mass-flow outlet, `outlet_flow` fraction |
+| `inlet_profile` | enum `uniform` \| `developed` | | `uniform` | | the inlets normal to their faces |
+| `swirl_speed` | quantity | angular_velocity | 0 | any; not with a developed profile | mass-flow and volumetric-flow inlets |
 | `pressure` | quantity | pressure | 0 | any | pressure outlet (gauge, relative to the operating pressure of M3) |
 | `total_pressure` | quantity | pressure | 0 | any | pressure inlet (gauge) |
 | `temperature` | quantity | temperature | 300 K | positive | the inlets; a wall with `thermal` temperature |
 | `backflow_temperature` | quantity | temperature | 300 K | positive | pressure outlet |
+| `radiation_temperature` | quantity | temperature | 0 | nonnegative | the inlets and outlets, with radiation on: what is seen through the opening; 0 is the gas temperature there (ADR-0058) |
+| `phase_fraction` | number | | 1 | share | the inlets, two fluids only: the heavier fluid's share of the inflow |
+| `backflow_phase_fraction` | number | | 0 | share | pressure outlet, two fluids only |
+| `contact_angle` | quantity | angle | 0 (the region's) | 0 to 180° | wall, two fluids only |
 | `turbulence` | enum `intensity_ratio` \| `intensity_length` | | `intensity_ratio` | | the inlets and the outlet's backflow |
 | `intensity` | number | | 0.05 | fraction | the turbulence group |
 | `viscosity_ratio` | number | | 10 | positive | `turbulence` intensity_ratio |
 | `length_scale` | quantity | length | 0.01 m | positive | `turbulence` intensity_length |
-| `shear` | enum `no_slip` \| `slip` | | `no_slip` | | wall |
+| `shear` | enum `no_slip` \| `slip` \| `moving` \| `rotating` | | `no_slip` | | wall |
+| `rotation_speed` | quantity | angular_velocity | 0 | nonzero · required | wall, `shear` rotating |
+| `rotation_axis` | array(3) | dimensionless | `[0, 0, 1]` | nonzero length | wall, `shear` rotating |
+| `rotation_origin` | array(3) | length | `[0, 0, 0]` | any | wall, `shear` rotating |
+| `roughness_height` | quantity | length | 0 | nonnegative | wall, every `shear` but slip; read with a wall-function turbulence model |
+| `roughness_constant` | number | | 0.5 | positive | as `roughness_height` |
+| `emissivity` | number, optional | | empty | share (above 0, at most 1) | wall, with radiation on; empty takes the settings' `wall_emissivity` |
 | `thermal` | enum `adiabatic` \| `temperature` \| `heat_flux` \| `convection` | | `adiabatic` | | wall |
 | `heat_flux` | quantity | heat_flux | 0 | any (positive into the fluid) | wall, `thermal` heat_flux |
 | `heat_transfer_coefficient` | quantity | heat_transfer_coefficient | 10 W/(m²·K) | positive | wall, `thermal` convection |
 | `ambient_temperature` | quantity | temperature | 300 K | positive | wall, `thermal` convection |
-| `partner` | ref `boundary`, optional | | null | required by its kinds | cyclic, interface |
+| `volume_flow` | quantity | volume_flow | 0 | positive, required | volumetric-flow inlet, device exhaust |
+| `heat` | quantity | power | 0 | nonnegative | device exhaust |
+| `partner` | ref `boundary`, optional | | null | required by its kinds | cyclic, interface, device intake and exhaust |
 | `profiles` | json, hidden | | null | each a profile (below) | velocity and mass-flow inlets, pressure outlet |
 
 **Values that vary in time** (ADR-0022 addendum 16). `profiles` maps a value's parameter name to
@@ -159,12 +192,16 @@ vocabulary (ADR-0022 decision 2.1), and the command modules load the catalogue.
 |---|---|---|---|---|---|---|---|
 | `velocity_inlet` | Velocity inlet | inlet | `direction`; `velocity` (normal, vector); `velocity_x`, `velocity_y`, `velocity_z` (components); `direction_vector` (vector); `temperature`; turbulence group | U, T, turbulence | energy: `temperature`; turbulence: the group | `#d64f4f` | `arrow_in` |
 | `mass_flow_inlet` | Mass-flow inlet | inlet | `mass_flow`, `temperature`, turbulence group | U, T, turbulence | as above | `#d64f4f` | `arrow_in` |
+| `volume_flow_inlet` | Volumetric-flow inlet | inlet | `volume_flow`, `temperature`, turbulence group | U, T, turbulence | as above | `#d64f4f` | `arrow_in` |
 | `pressure_inlet` | Pressure inlet | inlet | `total_pressure`, `temperature`, turbulence group | p, T, turbulence | as above | `#d64f4f` | `arrow_in` |
 | `pressure_outlet` | Pressure outlet | outlet | `pressure`, `backflow_temperature`, turbulence group (backflow) | p, T, turbulence | energy: `backflow_temperature`; turbulence: the group | `#3b82c4` | `arrow_out` |
-| `wall` | Wall | wall | `shear`, `thermal`; `temperature` (thermal temperature); `heat_flux` (heat_flux); `heat_transfer_coefficient`, `ambient_temperature` (convection) | U, T | energy: those four | `#7f8c99` | `none` |
+| `mass_flow_outlet` | Mass-flow outlet | outlet | `outlet_flow`; `mass_flow` or `flow_fraction` | U | — | `#3b82c4` | `arrow_out` |
+| `wall` | Wall | wall | `shear`, its motion (moving, rotating), roughness, `thermal`; `temperature` (thermal temperature); `heat_flux` (heat_flux); `heat_transfer_coefficient`, `ambient_temperature` (convection); `emissivity` | U, T | energy: those four | `#7f8c99` | `none` |
 | `symmetry` | Symmetry | constraint | — | — | — | `#a275c9` | `plane` |
 | `cyclic` | Cyclic | constraint | `partner` | — | — | `#e0803a` | `pair` |
 | `interface` | Fluid-solid interface | interface | `partner` | U, T | — | `#5aa452` | `diamond` |
+| `device_intake` | Device intake | outlet | `partner` | U, T, turbulence | — | `#3b82c4` | `arrow_out` |
+| `device_exhaust` | Device exhaust | inlet | `volume_flow`, `heat`, `partner` | U, T, turbulence | energy: `heat` | `#d64f4f` | `arrow_in` |
 
 `interface` is not available yet: `arrives` is `M5` (fluid–solid interface detection), and
 `boundary.assign` and `boundary.set` refuse it (`boundary.invalid_kind`). Every other kind
@@ -173,7 +210,7 @@ has `arrives` empty.
 - **`params`** are `ParamUse(name, rule, required, when)`, in the node type's order (the wall
   lists its `temperature` after its `thermal` switch).
 - **`rule`** is checked on the SI value by `check_rule(use, value)`: `any`, `positive`,
-  `nonnegative`, `nonzero`, and `fraction` (0 < x < 1). Every value must be finite. A sequence is a
+  `nonnegative`, `nonzero`, and `fraction` (0 < x < 1), `share` (0 <= x <= 1). Every value must be finite. A sequence is a
   vector: it needs three finite numbers and the rule applies to its length (`direction_vector`
   takes `nonzero`). The result is the message (naming the parameter and the rule: "velocity must
   be positive; got 0") or None. The velocity components carry `any`; that all three are not zero
@@ -338,6 +375,15 @@ change adds no step (`changed: false`). `parameter.set` still sets any one param
 named it become null in the same step. With `delete_tag` its tag goes too, refused
 (`model.referenced`) while anything else uses the tag.
 
+### `boundary.set_many`, `boundary.copy` (ADR-0022 addendum 2026-12-15)
+
+`boundary.set_many {boundaries: [refs], values?, kind?}` gives several boundaries the same values, and
+the same kind when one is given. `boundary.copy {source, to: [refs], only?: [names]}` gives others the
+source's kind, the values it uses (expressions as expressions) and its time profiles; with `only`, just
+those values, each target keeping its kind. The tag, the partner, `layers`, `mesh_size` and the name are
+never copied. Each is one undo step and one journal record and is refused whole, the message naming the
+boundary that cannot take a value. Both return `{boundaries: [entries], changed}`, and a copy `copied`.
+
 ### `boundary.set_profile`, `boundary.profile_preview` (ADR-0022 addendum 16)
 
 `boundary.set_profile(boundary, parameter, profile | null)` gives one value a profile, or makes it
@@ -439,6 +485,36 @@ arithmetic; null while a body's face count is unknown. `warnings`: `setup.tag_mi
 `setup.no_material` (none, or one that is gone), `setup.material_kind`, `setup.stale_tag`.
 `status` is `failed` (tag missing), `stale`, `warning` or `ok`.
 
+### Body zones: `zone.*` (ADR-0057)
+
+A zone names one body (`body`). **A body its region holds is a whole mesh region** and the zone covers
+it (`placement: whole`); **a body no region holds is a volume of the region's flow** (`inside`), which
+needs snappyHexMesh. `zone.create kind body [region] [name] [values]` decides it from the geometry,
+and takes a body that lies in its own region's flow out of the region in the same undo step;
+`placement` gives it instead.
+
+| Kind | Values | Default |
+|---|---|---|
+| `heat_source` | `given` `power` (`power`, W) or `power_density` (`power_density`, W/m³) | 0: not ready to run |
+| `porous_zone` | `given` `coefficients`: `direction_1`, `direction_2`, `darcy_1..3` (1/m²), `forchheimer_1..3` (1/m), the third along the normal to both | x and y; 0 |
+| | `given` `curve`: `curve` `[[m/s, Pa], ...]`, `thickness`, `curve_density`, `curve_viscosity` (0: the region's fluid), `cross_factor` | the body's extent along x; 1 |
+| | `given` `perforated_plate`: `open_area`, `thickness`, `cross_factor` | 0.4 |
+| `rotating_zone` | `origin`, `axis`, `speed` (`'1500 [rpm]'`), `stationary` (wall boundaries, or `unassigned`) | the body's middle and the axis it is round about; 0; none |
+
+The law is `dp/L = mu D U + rho F U² / 2`, U the velocity as if the body were empty. `zone.set`,
+`zone.delete` (the body stays; `in_region` says whether a region holds it). `zone.list`:
+
+```
+{id, name, path, kind, region: {id, name}, body: {id, name} | null, placement, box, given,
+ uses: [parameters], values: {SI}, fit: {darcy, forchheimer, points: [[v, given, fitted]],
+ max_error, rms_error} | null, walls: [{patch, boundary, share, state: turns|still|partly}], problem}
+```
+
+`problem` is empty, or says what must change before the zone can run (`setup.zone_invalid`, an error
+of `setup.check`). Refusals later on: `mesh.zone_unsupported` (the mesher), `mesh.zone_outside`,
+`mesh.zone_in_pieces`, `solve.zone_not_meshed`, `solve.zone_invalid`, `compile.unsupported` (the
+engine), `fast.zone_unsupported`. A region with a rotating zone needs no inlet.
+
 ### `setup.defaults` (T-039, built)
 
 `setup.defaults` (decision 10.1) turns a prepared body — an enclosure output (ADR-0021 6.2) or an
@@ -537,7 +613,7 @@ warning's, else "Set-up complete".
 | `setup.stale_tag` | warning | a referenced tag is stale (ADR-0021 8.4) | `tag.rematch` |
 | `setup.overlap` | warning | a face lies in two boundary tags | edit the tags |
 | `setup.uncovered_faces` | info | faces of a region's bodies in no boundary tag (no-slip walls at compile) | pick them → Wall |
-| `setup.partner_missing` | error | a cyclic or interface boundary without a valid partner, or partners that do not name each other | the value panel |
+| `setup.partner_missing` | error | a cyclic, interface or device boundary without a valid partner, partners that do not name each other, or a device half paired with anything but the other half | the value panel |
 | `setup.needs_physics` | info | a parameter in use needs energy or turbulence (`needs`) | M3 |
 | `setup.legacy` | warning | a plain-group boundary or region from before ADR-0022 | `boundary.assign` on it |
 | `setup.empty_region` | warning | a region with a material but no bodies | `region.set` members / Delete |
@@ -545,6 +621,12 @@ warning's, else "Set-up complete".
 Added since the table: `setup.kind_unsupported` (error: a boundary's kind is one the solver in
 `/solver/settings` cannot write, e.g. `mass_flow_inlet`; the same condition `solve.unsupported_kind`
 refuses at run time).
+
+Added with the flow conditions (ADR-0022 addendum 2026-12-15, `flow_checks.py`):
+`setup.condition_unsupported` (error: a moving, rotating, rough or convective wall, a developed profile or a
+swirl on a solver other than OpenFOAM's own) and `setup.roughness_model` (warning: a rough wall with a k-omega
+model). A region with a moving or rotating wall needs no inlet, and no outlet or pressure when it has no
+openings at all; `setup.no_pressure` is an error beside a mass-flow outlet.
 
 Added with values that vary in time (ADR-0022 addendum 16, `profile_checks.py`):
 
@@ -619,3 +701,22 @@ time of `setup.check` on the 4,500-part tree (not a budget). `Project.referrers`
 `node.remove` and `tag.delete` call once, is one walk of the tree; `tag.list` and `boundary.list`
 find the users of the tags in one walk and the shared faces by range arithmetic, never expanded to
 ids.
+
+## Set-up templates
+
+ADR-0022, addendum 2026-12-15; `stokes/api/setup_templates.py` (plan), `setup_apply.py`, `setup_saved.py`.
+
+| Command | Parameters | Result |
+|---|---|---|
+| `template.list` | | `{templates: [{id, label, summary, own, solid}]}`; the user's ids start with `user:` |
+| `template.preview` | `template`, `fluid`, `solid` | the plan; nothing is changed |
+| `template.apply` | `plan`, `seed` (journals) | `{boundaries: {role: id}, monitors: [names]}`; one undo step |
+| `template.save` | `name`, `label`, `summary`, `overwrite` | `{template}` |
+| `template.remove` | `template` | `{removed}` |
+
+A plan is `{template, label, bodies: {fluid, solid?}, choices, materials: [{body, material, template, name}],
+settings, boundaries: [{name, role, kind, include, body, faces: [{part, faces}], count, why, values}],
+mesh, monitors: [{name, kind, operation, field, on: [roles], include, why}], missing}`. A setting, value or
+mesh size is `{name, label, unit, value, why, required, choices: [{id, label}]}`; numbers are SI, and
+quantity text is taken back. Codes: `template.incomplete`, `template.invalid`, `template.not_found`,
+`template.name_taken`, `template.name_invalid`.

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type UIEvent } from "react";
-import { Eye, EyeOff, ListTree, Palette, Pencil, Play, Plus, Search, Sigma, Trash2, Zap, ZapOff } from "lucide-react";
+import { Eye, EyeOff, Focus, ListTree, Palette, Pencil, Play, Plus, Search, Sigma, Trash2, Zap, ZapOff } from "lucide-react";
 import type { NodeSummary } from "../api/types";
 import { findNode, useStore } from "../state/store";
 import { newMeshResults, resultsWithPatches, revealIds } from "../state/meshReveal";
-import { isNodeHidden } from "../viewport/hiddenNodes";
+import { isNodeHidden, patchesOfRows } from "../viewport/hiddenNodes";
 import { shortcutHint, useShortcut } from "../workspace/keymap";
 import { useWorkspace } from "../workspace/store";
 import { stageGroups, stageLinked, under } from "../workspace/stageMap";
@@ -43,6 +43,7 @@ import {
   type RowModel,
 } from "./nodeRules";
 import { FOCUS_TREE_EVENT, treeKeyHandler } from "./treeKeyboard";
+import { ZONE_KINDS } from "./zonesModel";
 import { actionTargetsForContext, bulkTreeMenuActions, isCompleteActionSelection, shouldSelectContextTarget, visibilityChangePlan } from "./treeMenuModel";
 
 // ---------------------------------------------------------------------------------------------- panel
@@ -468,6 +469,7 @@ export default function TreePanel() {
   // The eye and the style card write through one command (ADR-0021 4.3): one call per gesture, so
   // one undo step, and the answer comes back as a `node.changed` patch like any other change.
   const toggleHiddenNode = useStore((s) => s.toggleHiddenNode);
+  const isolating = useStore((s) => s.isolatedPatches.length > 0);
   const hiddenNodes = useStore((s) => s.hiddenNodes);
 
   /**
@@ -746,7 +748,7 @@ function partsSimulate(group: NodeSummary): boolean {
         items.push({
           id: action.id,
           label: action.label,
-          icon: action.id.startsWith("show") ? <Eye size={14} /> : action.id.startsWith("hide") ? <EyeOff size={14} /> : action.id.startsWith("simulate") ? <Zap size={14} /> : <ZapOff size={14} />,
+          icon: action.id.startsWith("show") ? <Eye size={14} /> : action.id.startsWith("hide") ? <EyeOff size={14} /> : action.kind === "isolation" ? <Focus size={14} /> : action.id.startsWith("simulate") ? <Zap size={14} /> : <ZapOff size={14} />,
           onSelect: () => {
             if (action.kind === "visibility") {
                 const current = useStore.getState();
@@ -757,12 +759,19 @@ function partsSimulate(group: NodeSummary): boolean {
                   }),
                 );
                 const plan = visibilityChangePlan(action.nodeIds, action.value, current.hiddenNodes, visibility);
-                for (const id of [...plan.hideInSession, ...plan.revealInSession]) toggleHiddenNode(id);
+                if (plan.hideInSession.length > 0) current.setHiddenRows(plan.hideInSession, true);
+                // Every row asked for, not only those hidden by their own eye: a folder above may hide them.
+                if (action.value) current.setHiddenRows(action.nodeIds, false);
                 if (plan.restoreModelVisibility.length > 0) {
                   void execute("geometry.style", { nodes: plan.restoreModelVisibility, visible: true }).then(() => refresh()).catch(() => {
                     /* execute logged the error and showed a toast */
                   });
                 }
+            } else if (action.kind === "isolation") {
+              const current = useStore.getState();
+              const names = patchesOfRows(current.tree, action.nodeIds, current.geometry);
+              if (names.length > 0) current.isolate(names);
+              else current.pushToast("info", "None of these is drawn now.");
             } else {
               void execute("geometry.simulate", { nodes: [...action.nodeIds], simulate: action.value }).then(() => refresh()).catch(() => {
                 /* execute logged the error and showed a toast */
@@ -818,6 +827,8 @@ function partsSimulate(group: NodeSummary): boolean {
         // things - saved and undoable here, transient there.
         onSelect: () => toggleHiddenNode(node.id),
       });
+      const names = patchesOfRows(tree, [node.id], geometry);
+      if (names.length > 0) items.push({ id: "isolate", label: isolating ? "Show all" : "Isolate", icon: <Focus size={14} />, onSelect: () => useStore.getState().isolate(isolating ? null : names) });
       if (controls.styled && !multiSelection) items.push({ id: "style", label: "Colour and opacity…", icon: <Palette size={14} />, onSelect: () => openStyleCard(node.id) });
     }
     /*
@@ -833,6 +844,25 @@ function partsSimulate(group: NodeSummary): boolean {
     // **`/geometry/parts` itself is the "all the bodies" folder**, so leaving it out leaves out every
     // body - which is the reading a user has of that row. `partsSimulate` decides the label from
     // whether anything beneath it is still in.
+    if (!multiSelection && node.type === "part") {
+      for (const { kind, label } of ZONE_KINDS) {
+        items.push({
+          id: `zone-${kind}`,
+          label: `Add ${label.toLowerCase()} zone`,
+          icon: <Plus size={14} />,
+          // The new zone is selected, so its page opens on the values it needs; a refusal is a toast.
+          onSelect: () =>
+            void execute("zone.create", { kind, body: node.id })
+              .then(async (made) => {
+                await refresh();
+                if (typeof made === "object" && made !== null && "id" in made) useStore.getState().select(String(made.id));
+              })
+              .catch(() => {
+                /* execute logged the error and showed a toast */
+              }),
+        });
+      }
+    }
     if (!multiSelection && (node.type === "part" || node.path === "/geometry/parts")) {
       const inside = node.type === "part" ? node.params?.simulate !== false : partsSimulate(node);
       items.push({
@@ -852,7 +882,7 @@ function partsSimulate(group: NodeSummary): boolean {
       );
     }
     return items;
-  }, [menu, tree, selection.ids, selectedNode, nodeTypes, operationTypes, geometry, execute, refresh, removeNode, runOperation, styleNode, openStyleCard, renameKeys, deleteKeys, toggleSimulate, toggleHiddenNode]);
+  }, [menu, tree, selection.ids, selectedNode, nodeTypes, operationTypes, geometry, execute, refresh, removeNode, runOperation, styleNode, openStyleCard, renameKeys, deleteKeys, toggleSimulate, toggleHiddenNode, isolating]);
 
   // A menu for a node that no longer exists closes itself.
   useEffect(() => {

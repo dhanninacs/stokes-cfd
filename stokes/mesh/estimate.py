@@ -9,6 +9,9 @@ calibration can be checked against it:
                  where ``level`` is the surface's refinement level above the background block
                  (the block is level 0) and ``achieved_size`` is the size that level really
                  gives (``base / 2**level`` - the dictionary's own arithmetic, not the wish);
+    per refinement region: added ~ V / achieved_size**3 - V / base**3, with V the region's volume
+                 inside the domain's box (a near-face region: the surface's area times its
+                 distance) - the cells it makes in place of the background's;
     total ~ background + sum of added, reported as a band of **+/-50 %** - castellation also
                  refines near feature edges and inside the buffer cells between levels, and
                  neither is free, so a point estimate would be false precision.
@@ -97,7 +100,7 @@ def estimate(
     max_cells: int | None = None,
 ) -> dict[str, Any]:
     """The cell range the current (or tried) sizes give: `{background_cells, low, high,
-    max_cells, over, levels, method}`.
+    max_cells, over, levels, regions, method}`.
 
     ``base_size``/``surface_size`` are the tried values, in SI metres; ``None`` reads the
     snapshot's own (which is the settings'). ``levels`` is the same row shape `mesh.precheck`
@@ -109,6 +112,7 @@ def estimate(
     total * (1 - BAND)` to `high = total * (1 + BAND)`. ``over`` is `high > max_cells` - the
     honest test, since the band's top is what a job would actually hit.
     """
+    from stokes.mesh.refinements import volume_in
     from stokes.mesh.sizing import surface_target
 
     base = float(base_size if base_size is not None else snap.base_size)
@@ -162,6 +166,26 @@ def estimate(
             }
         )
 
+    regions: list[dict[str, Any]] = []
+    for record in getattr(snap, "refinement_regions", ()) or ():
+        choice = achieved_for(base, float(record["size"]))
+        if record["shape"] == "near":
+            areas = getattr(snap, "surface_areas", {}) or {}
+            volume = float(areas.get(record["surface"], 0.0)) * float(record["distance"])
+        else:
+            volume = volume_in(record, domain_bbox)
+        added = volume / choice.achieved**3 - volume / base**3
+        total += max(0.0, added)
+        regions.append(
+            {
+                "refinement": record["node"],
+                "level": choice.level,
+                "achieved": choice.achieved,
+                "deviation": choice.deviation,
+                "cells": round(max(0.0, added)),
+            }
+        )
+
     method = (
         "background block + sum over surfaces of area/achieved^2"
         " * (1 + cells-between-levels * level), band +/-50 %"
@@ -179,5 +203,6 @@ def estimate(
         "max_cells": limit,
         "over": high > limit,
         "levels": levels,
+        "regions": regions,
         "method": method,
     }

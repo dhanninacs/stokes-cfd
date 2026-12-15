@@ -65,7 +65,9 @@ def node_remove(ctx: CommandContext, node: str) -> dict[str, Any]:
 
 @command("node.rename", params=(NODE_REF, ParamDef("name", "string", description="New name.")))
 def node_rename(ctx: CommandContext, node: str, name: str) -> dict[str, Any]:
-    """Rename a node."""
+    """Rename a node. A path given as the new name keeps only its last part (an assistant
+    writes `/physics/materials/air` for `air`)."""
+    name = name.strip("/").rsplit("/", 1)[-1]
     cmd = RenameNode(node, name)
     result = ctx.session.undo.push(cmd, ctx.session.require_project())
     ctx.session.emit("node.changed", node_id=cmd.node_id, path=result["path"])

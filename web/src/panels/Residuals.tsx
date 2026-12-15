@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
+import type { RunSummary } from "./runApi";
 import { formatResidual } from "./runPanelModel";
 import { RESIDUALS_PLACEHOLDER, RESIDUALS_UNAVAILABLE, residualLabel, residualsView } from "../state/residualSeries";
 import { useStore } from "../state/store";
@@ -167,6 +168,13 @@ function DemoResiduals() {
  * The Residuals tab (T-217): the newest run's residuals, a log-scale SVG with the convergence target,
  * as soon as the run has reported one; the demo traces until then, exactly as before.
  */
+/**
+ * **One empty list, not a new one per call**: a selector that returns `[]` hands the store a fresh value on every
+ * snapshot, so React re-renders forever (error #185, "maximum update depth"). Measured: the Residuals tab tripped it
+ * whenever `activeRun` named a run the list did not hold yet - right after an agent started a run, and during meshing.
+ */
+const NO_LAST: RunSummary["last"] = [];
+
 export default function Residuals() {
   const residuals = useStore((s) => s.run.residuals);
   const tree = useStore((s) => s.tree);
@@ -174,7 +182,7 @@ export default function Residuals() {
   const runId = useStore((s) => s.run.activeRun);
   const final = useStore((s) => {
     const active = s.run.runs.find((r) => r.id === s.run.activeRun);
-    return active?.last ?? [];
+    return active?.last ?? NO_LAST;
   });
   // A transient run's residuals are drawn against its time, with no convergence line (ADR-0022 addendum 2026-11-24).
   const transient = useStore((s) => s.run.runs.find((r) => r.id === s.run.activeRun)?.transient === true || findSolverSettings(s.tree)?.params.transient === true);

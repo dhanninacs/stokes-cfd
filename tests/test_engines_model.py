@@ -25,6 +25,7 @@ def test_the_catalogue_lists_the_built_engine_and_the_unbuilt_one() -> None:
         "of14.incompressibleFluid",
         "of14.fluid",
         "of14.multicomponentFluid",
+        "of14.incompressibleVoF",  # ADR-0059
         "of14.adjoint",
         "coupled.simple",  # ADR-0044
         "coupled.gpu",  # ADR-0049
@@ -57,9 +58,15 @@ def test_the_settings_type_registers_under_solver() -> None:
         "end_time",
         "adjustable_time_step",
         "max_courant",
+        "max_surface_courant",  # ADR-0059
         "write_time",
         "time_average",
         "average_start",
+        "initial_fields",
+        "start_velocity_x",
+        "start_velocity_y",
+        "start_velocity_z",
+        "start_pressure",
         "initial_velocity",
         "initial_intensity",
         "initial_length_scale",
@@ -69,6 +76,7 @@ def test_the_settings_type_registers_under_solver() -> None:
         "iterations",
         "write_interval",
         "residual_target",
+        "stop_rule",
         "relax_pressure",
         "relax_velocity",
         "relax_turbulence",
@@ -79,6 +87,14 @@ def test_the_settings_type_registers_under_solver() -> None:
         "adjoint_outlets",
         "slice_origin",
         "slice_normal",
+        # ADR-0058: thermal radiation
+        "radiation",
+        "absorption_coefficient",
+        "wall_emissivity",
+        "radiation_azimuthal",
+        "radiation_polar",
+        "radiation_interval",
+        "relax_radiation",
         # ADR-0052: the species engine's settings
         "mechanism",
         "mechanism_file",

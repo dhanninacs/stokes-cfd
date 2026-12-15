@@ -47,6 +47,9 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+# The on-device assistant's commands (ADR-0056) live in stokes.llm, a client of stokes.api that the
+# API may not import; the server registers them by importing it, as a client may (stdlib only).
+import stokes.llm.commands  # noqa: F401
 from stokes import __version__
 from stokes.api import Session
 from stokes.build_info import build_info
@@ -584,28 +587,6 @@ def checked_run_id(raw: str) -> str:
     return raw
 
 
-def _report_bytes(store: object, run_id: str, record: object, project: str) -> bytes:
-    """The run's report as an HTML file, through the same builder `run.report` uses.
-
-    **One builder, two ways to reach it**: the command writes the file beside the cache for a client on
-    the host, and this route hands the same bytes to a browser. A second builder would be a second
-    answer to "what does the report say", which is the defect the iteration count already taught.
-    """
-    from stokes.post.report import report_from_run, report_html
-
-    status = store.fields_status(run_id)  # type: ignore[attr-defined]
-    report = report_from_run(
-        # **The caller's project name**: `RunStore` knows runs, not the project, and a `getattr`
-        # fallback that says "Stokes" put a placeholder in the report's first row.
-        project=project,
-        run_id=run_id,
-        record=record,
-        fields={"fields": status.get("fields") or []},
-        residuals=store.residuals(run_id),  # type: ignore[attr-defined]
-    )
-    return report_html(report).encode("utf-8")
-
-
 def _derived_payload(
     derived: Callable[[str, str, str, dict[str, Any] | None], tuple[Any, str]] | None,
     run_id: str,
@@ -838,7 +819,7 @@ def add_report_route(
     check: Callable[[Request], None],
     run_id_of: Callable[[str], str],
     no_store: dict[str, str],
-    project_name: Callable[[], str],
+    session_of: Callable[[], Session],
 ) -> None:
     """Register the results report download (results item 5).
 
@@ -853,14 +834,26 @@ def add_report_route(
 
     @app.get("/api/results/report/{run_id}")
     def results_report(run_id: str, request: Request) -> Response:
-        """The run's report as an HTML file, built on demand and offered as a download."""
+        """The run's report as an HTML file, offered as a download.
+
+        Built on demand, without pictures; with `written=1` it is the file `run.report` last wrote,
+        pictures and all, and 404 when it has written none.
+        """
+        from stokes.api.commands.results_report import build_report
+
         check(request)
         found = run_id_of(run_id)
         store = store_of()
-        record = store.record(found)
-        if record is None:
+        if store.record(found) is None:
             raise HTTPException(status_code=404, detail=f"no run {found}")
-        html = _report_bytes(store, found, record, project_name())
+        if request.query_params.get("written") == "1":
+            path = store.fields_path(found).with_suffix(".report.html")
+            try:
+                html = path.read_bytes()
+            except OSError as exc:
+                raise HTTPException(status_code=404, detail="no report has been made") from exc
+        else:
+            html = build_report(session_of(), store, found)[1].encode("utf-8")
         return Response(
             html,
             media_type="text/html; charset=utf-8",
@@ -957,7 +950,7 @@ def create_app(
         check,
         checked_run_id,
         {"Cache-Control": "no-store"},
-        lambda: session.require_project().name,
+        lambda: session,
     )
     add_project_routes(app, check)  # the start screen's thumbnail
     add_upload_routes(app, lambda: session, check)  # G1: a browser's CAD file becomes a path

@@ -18,6 +18,7 @@ from stokes.post.integrals import (
     combine,
     coordinate,
     histogram,
+    pooled,
     surface_integrals,
     surface_plot,
 )
@@ -98,6 +99,20 @@ def test_the_net_row_sums_and_reweights() -> None:
     assert net["area_avg"] == pytest.approx((1 * 1 + 5 * 3) / 4)
     assert net["vertex_max"] == pytest.approx(5.0)
     assert net["std_dev"] is None and net["uniformity_area"] is None
+
+
+def test_surfaces_pooled_as_one_have_the_spread_about_the_common_average() -> None:
+    """By hand: 1 m2 at 1 and 3 m2 at 5 average 4; the mean |difference| is (3 + 3 x 1) / 4 = 1.5,
+    so the index is 1 - 1.5 / (2 x 4), and the variance is (9 + 3 x 1) / 4 = 3."""
+    left, right = plate(4, 0.0, 1.0), plate(4, 1.0, 3.0)
+    parts = [(s, np.full(s.positions.shape[0], v), None) for s, v in ((left, 1.0), (right, 5.0))]
+    net = pooled(parts)
+    assert net["area"] == pytest.approx(4.0) and net["area_avg"] == pytest.approx(4.0)
+    assert net["std_dev"] == pytest.approx(math.sqrt(3.0))
+    assert net["uniformity_area"] == pytest.approx(1 - 1.5 / 8)
+    assert net["flow_rate"] is None and net["mass_avg"] is None
+    # One that has no value of the field leaves the whole without one, never a partial average.
+    assert pooled([parts[0], (right, None, None)])["area_avg"] is None
 
 
 def test_a_bad_surface_is_refused() -> None:

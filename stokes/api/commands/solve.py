@@ -21,6 +21,7 @@ from typing import Any
 from stokes.api.registry import CommandContext, ParamDef, command
 from stokes.engines.catalogue import ENERGY_ENGINE, ENGINES, SPECIES_ENGINE, solves_energy
 from stokes.engines.catalogue import engine as find_engine
+from stokes.engines.free_surface import FREE_SURFACE_ENGINE, with_free_surface_settings
 from stokes.engines.model import SETTINGS_PATH, SOLVER_PATH
 from stokes.errors import ValidationError
 from stokes.model.ids import stable_id
@@ -119,6 +120,8 @@ def _refuse_thermal_without_energy(wanted: dict[str, Any], current: dict[str, An
     """
     energy_on = bool(wanted.get("energy", current.get("energy", False)))
     named = [name for name in THERMAL_ONLY if name in wanted]
+    if wanted.get("engine", current.get("engine")) == FREE_SURFACE_ENGINE:
+        named = [name for name in named if name != "gravity"]  # it shapes the surface (ADR-0059)
     if named and not energy_on:
         raise SolveInvalid(
             f"{' and '.join(named)} only apply with the energy equation on; turn energy on first",
@@ -164,7 +167,7 @@ def _time_value(project: Any, value: Any) -> float | None:  # Any: Project, a wa
         return None
 
 
-def _run_times(project: Any, wanted: dict[str, Any], current: Any) -> None:  # Any: params
+def run_times(project: Any, wanted: dict[str, Any], current: Any) -> None:  # Any: params
     """A transient run's time rules and its write interval (`stokes.run.write_cadence`).
 
     Refused here, so a client shows the message under the field: a time step longer than the end
@@ -224,6 +227,36 @@ def _run_times(project: Any, wanted: dict[str, Any], current: Any) -> None:  # A
         wanted["write_time"] = suggestion
 
 
+def settings_commands(project: Any) -> tuple[str, list[Any]]:  # Any: Project, model commands
+    """The settings node's id, and the commands that make it when the project has none."""
+    from stokes.model.commands import AddNode
+
+    existing = project.find(SETTINGS_PATH)
+    if existing is not None:
+        return str(existing.id), []
+    target_id = stable_id("n", SETTINGS_PATH)
+    commands: list[Any] = []
+    if project.find(SOLVER_PATH) is None:
+        commands.append(
+            AddNode(
+                parent="/",
+                type="group",
+                node_name="solver",
+                node_id=stable_id("g", SOLVER_PATH),
+            )
+        )
+    commands.append(
+        AddNode(
+            parent=SOLVER_PATH,
+            type="solver_settings",
+            node_name="settings",
+            params={},
+            node_id=target_id,
+        )
+    )
+    return target_id, commands
+
+
 @command(
     "solve.configure",
     params=(
@@ -249,36 +282,19 @@ def solve_configure(
     project saved with `kOmegaSST` impossible to open.
     """
     from stokes.errors import ValidationError
-    from stokes.model.commands import AddNode, Composite, SetParam
+    from stokes.model.commands import Composite, SetParam
+    from stokes.run.radiation import settle_engine as settle_radiation
 
     project = ctx.session.require_project()
     wanted = _params(values, engine)
     existing = project.find(SETTINGS_PATH)
     current = existing.params if existing is not None else {}
+    with_free_surface_settings(wanted, current)
     _refuse_energy_on_another_engine(wanted, current)
     _refuse_thermal_without_energy(wanted, current)
-    _run_times(project, wanted, current)
-    target_id = existing.id if existing is not None else stable_id("n", SETTINGS_PATH)
-    commands: list[Any] = []
-    if existing is None:
-        if project.find(SOLVER_PATH) is None:
-            commands.append(
-                AddNode(
-                    parent="/",
-                    type="group",
-                    node_name="solver",
-                    node_id=stable_id("g", SOLVER_PATH),
-                )
-            )
-        commands.append(
-            AddNode(
-                parent=SOLVER_PATH,
-                type="solver_settings",
-                node_name="settings",
-                params={},
-                node_id=target_id,
-            )
-        )
+    settle_radiation(wanted, current)
+    run_times(project, wanted, current)
+    target_id, commands = settings_commands(project)
     for name, value in sorted(wanted.items()):
         commands.append(SetParam(node=target_id, param=name, value=value))
 
@@ -435,6 +451,8 @@ def solve_check(ctx: CommandContext) -> dict[str, Any]:
             )
     if settings is not None:
         findings.extend(_model_findings(settings))
+        findings.extend(_viscosity_findings(project, settings))
+        findings.extend(_radiation_findings(settings))
     if settings is not None and not any(f["severity"] == "error" for f in findings):
         from stokes.errors import StokesError
         from stokes.run.executors import case_for
@@ -470,6 +488,62 @@ def _species_message(params: Any, family: str) -> str:  # Any: node params
     return ""
 
 
+def _viscosity_findings(project: Any, settings: Any) -> list[dict[str, Any]]:  # Any: model nodes
+    """A non-Newtonian fluid with an engine or a model that cannot take it, before a mesh exists
+    (the writer's own rule, `stokes.compile.of14.viscosity.validate`, says it again at compile)."""
+    from stokes.api.commands.setup_plan import region_nodes
+    from stokes.compile.of14.viscosity import ENGINES as TAKES_LAW
+    from stokes.run.viscosity import viscosity_law
+
+    engine = str(settings.params.get("engine") or "of14.incompressibleFluid")
+    model = str(settings.params.get("turbulence") or "laminar")
+    gas = settings.params.get("density_model") == "perfectGas"
+    if engine in TAKES_LAW and model == "laminar" and not gas:
+        return []
+    why = (
+        f"the engine {engine} solves a constant viscosity; use the laminar incompressible or "
+        "fluid engine"
+        if engine not in TAKES_LAW
+        else f"it is a laminar model and {model} is on; choose Laminar"
+        if model != "laminar"
+        else "it needs a constant or Boussinesq density, not a perfect gas"
+    )
+    found = []
+    for region in region_nodes(project):
+        material = project.find(str(region.params.get("material") or ""))
+        if material is None or viscosity_law(material, 1.0) is None:
+            continue
+        message = f"the viscosity of {material.name} follows the strain rate: {why}"
+        found.append(
+            {
+                "code": "solve.non_newtonian",
+                "severity": "error",
+                "message": message,
+                "suggestion": message,
+                "nodes": [settings.id, material.id],
+            }
+        )
+    return found
+
+
+def _radiation_findings(settings: Any) -> list[dict[str, Any]]:  # Any: model node
+    """Radiation settings the engine cannot run (ADR-0058), before a mesh exists."""
+    from stokes.run.radiation import problem
+
+    message = problem(settings.params)
+    if not message:
+        return []
+    return [
+        {
+            "code": "solve.radiation",
+            "severity": "error",
+            "message": message,
+            "suggestion": message,
+            "nodes": [settings.id],
+        }
+    ]
+
+
 def _model_findings(settings: Any) -> list[dict[str, Any]]:  # Any: model node
     """Check the same engine/model contract even before a mesh exists."""
     from stokes.engines.turbulence import model
@@ -499,6 +573,8 @@ def _model_findings(settings: Any) -> list[dict[str, Any]]:  # Any: model node
             message = "Boussinesq buoyancy requires the fluid engine and energy equation"
         elif spec.id == ENERGY_ENGINE and not params.get("energy"):
             message = "The fluid engine requires the energy equation"
+        elif spec.id == FREE_SURFACE_ENGINE and not params.get("transient", False):
+            message = "A free surface needs a transient simulation; enable Transient simulation"
         elif spec.id == SPECIES_ENGINE and _species_message(params, turbulence.family):
             message = _species_message(params, turbulence.family)
         else:

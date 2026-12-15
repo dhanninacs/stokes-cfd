@@ -5,7 +5,11 @@
  * no re-colour. The bars past the limit are in the warning token. A bar is focusable (a button
  * in an SVG group), and Enter/click asks the page for that bin's faces.
  */
+import { useRef } from "react";
+import PlotSave from "./PlotSave";
+import { barsCsv } from "./plotCsv";
 import { BarView } from "./qualityModel";
+import "./runPanel.css";
 
 export interface HistogramProps {
   bars: BarView[];
@@ -17,6 +21,8 @@ export interface HistogramProps {
   xMin: number;
   xMax: number;
   onBar?: (from: number, to: number) => void;
+  /** What the histogram is of, for the saved files. */
+  title?: string;
 }
 
 const HEIGHT = 120;
@@ -31,7 +37,9 @@ export default function QualityHistogram({
   xMin,
   xMax,
   onBar,
+  title = "Cell quality",
 }: HistogramProps) {
+  const box = useRef<HTMLDivElement>(null);
   const width = 280;
   const innerWidth = width - PAD_LEFT - PAD_RIGHT;
   const plotHeight = HEIGHT - PAD_BOTTOM;
@@ -42,8 +50,10 @@ export default function QualityHistogram({
     bars.length > 0 ? Math.max(1, (xOf(bars[0].to) - xOf(bars[0].from)) - 1) : innerWidth;
 
   return (
+    <div ref={box}>
     <svg
       width={width}
+      viewBox={`0 0 ${width} ${HEIGHT}`}
       height={HEIGHT}
       role="img"
       aria-label={`Histogram of ${unit}`}
@@ -109,6 +119,8 @@ export default function QualityHistogram({
         </>
       )}
     </svg>
+    <PlotSave plot={box} name={title} title={unit === "" ? title : `${title} (${unit})`} csv={() => barsCsv(bars, unit)} ws="quality-save" compact />
+    </div>
   );
 }
 

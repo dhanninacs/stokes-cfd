@@ -15,6 +15,7 @@
  * reason and light up when their sources land.
  */
 import type { NodeSummary } from "../api/types";
+import { zoneNodesOf } from "./zonesModel";
 
 /** Where a row sits: the six stages, in the outline's order. */
 export const OUTLINE_STAGES = ["Geometry", "Mesh", "Physics", "Solve", "Results", "Explore"] as const;
@@ -176,6 +177,9 @@ export const OUTLINE: Readonly<Record<OutlineStage, readonly OutlineRow[]>> = {
     { key: "methods", label: "Settings", kind: "page", open: "solve" },
     { key: "controls", label: "Controls", kind: "page", open: "solve", advanced: true },
     { key: "initialisation", label: "Initialisation", kind: "page", open: "solve", advanced: true },
+    // The user's monitors (ADR-0023 addendum): the page adds and edits them, the rows under it are the nodes. The
+    // Solve page has the same form, so the Basic tree shows the row once there is a monitor.
+    { key: "monitors", label: "Monitors", kind: "page", source: "/monitors", open: "solve-monitors", advanced: "whenEmpty" },
     { key: "run", label: "Run", kind: "page", open: "solve", advanced: true },
     { key: "runs", label: "Runs", kind: "folder", source: "/runs" },
   ],
@@ -205,6 +209,7 @@ export const OUTLINE: Readonly<Record<OutlineStage, readonly OutlineRow[]>> = {
       children: [
         { key: "residuals", label: "Residuals", kind: "node", source: "virtual:residuals" },
         { key: "monitors", label: "Monitors", kind: "node", source: "virtual:monitors" },
+        { key: "surface-plots", label: "Lines and surfaces", kind: "page", open: "results-plots" },
       ],
     },
     {
@@ -487,7 +492,12 @@ function projectRow(
     them is what makes the row readable - and it is the same subtree the tree draws, with the real ids
     selection and reveal use.
   */
+  // **A child that another row of the section draws is left to that row**: "Global size" is `/mesh`, whose
+  // `/mesh/results` is the "Mesh" row. Drawn under both, one id had two rows: React left stale rows behind and
+  // the arrow keys never got past the second.
+  const elsewhere = OUTLINE[stage].filter((r) => r !== row && r.source !== undefined && (showAll || !isAdvancedRow(r, resolve))).map((r) => r.source);
   const shown = (found.children ?? []).filter((child) => {
+    if ((child.path !== undefined && elsewhere.includes(child.path)) || elsewhere.includes(child.id)) return false;
     if (showAll || !ADVANCED_LEAF_IDS.has(child.id)) return true;
     folded.push({ stage, key: child.id, reason: "advanced row" });
     return false;
@@ -512,8 +522,8 @@ function projectRow(
 function narrowTo(nodes: readonly NodeSummary[], type: string, stage: OutlineStage): OutlineNode[] {
   const keep = (node: NodeSummary, under: string | null): OutlineNode[] => {
     // **A matching node is a LEAF here**: the row shows that type and nothing under it, so the two rows
-    // sharing `/regions` cannot draw the same real node twice.
-    if (node.type === type) return [{ ...leafOf(node, stage), children: [] }];
+    // sharing `/regions` cannot draw the same real node twice. A region's body zones are its own rows.
+    if (node.type === type) return [{ ...leafOf(node, stage), children: type === "region" ? zoneNodesOf(node).map((z) => leafOf(z, stage)) : [] }];
     const kept = (node.children ?? []).flatMap((child) => keep(child, under));
     if (kept.length === 0) return [];
     /*
@@ -802,11 +812,13 @@ export const PAGE_ROW: Readonly<Record<string, string>> = {
   // cannot open Conditions honestly — the boundary rows in the Physics section are the real nodes that
   // do it, and a page pointing at `"boundary"` would name a kind `meta.row` never carries.
   solve: "solver-settings",
+  "solve-monitors": "user-monitors",
   results: "fields",
   "results-vectors": "result-vectors",
   "results-streamlines": "result-streamlines",
   "results-probe": "result-probe",
   "results-report": "result-report",
+  "results-plots": "result-plots",
   "results-lod": "result-lod",
   "explore-optimise": "explore-optimise",
   "explore-table": "explore-table",

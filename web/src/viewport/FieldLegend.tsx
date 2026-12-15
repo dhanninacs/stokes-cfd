@@ -17,11 +17,11 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { Eye, EyeOff, GripHorizontal, RectangleHorizontal, RectangleVertical, RotateCcw } from "lucide-react";
 import { NO_FIELD, fieldRange, fieldTitle, fieldUnits, formatTick, parseRangeInput, rangeForField, resultsShown, type Range } from "../panels/fieldsModel";
-import { clippedEnds, dropReadout, legendLabels, legendOf, legendTickCount, setManualEnd, type Clipped } from "../panels/legendModel";
+import { clippedEnds, dropReadout, kinematicNote, legendLabels, legendOf, legendTickCount, setManualEnd, type Clipped } from "../panels/legendModel";
 import { useVariables } from "../panels/variablesControl";
 import { variableOf, variableTitle } from "../panels/variablesModel";
 import { sliceFieldOf, visibleSlices } from "../panels/sliceModel";
-import { atTimeText, pressureDrop, runForMonitors } from "../panels/monitorsModel";
+import { atTimeText, monitorPressureUnits, pressureDrop, runForMonitors } from "../panels/monitorsModel";
 import { useMonitorsAt } from "../panels/monitorsAt";
 import { hasSeveralTimes, rangeScopeOf, spansAllTimes } from "../panels/fieldsModel";
 import { steppedGradientCssFor } from "../state/colormap";
@@ -31,7 +31,7 @@ import { DEFAULT_SPOT, placeLegend, readSpot, writeSpot, type LegendOrient, type
 
 /**
  * The drop from the inlet to the outlet that the run's monitors give, as a line under the legend (T-219 D).
- * In Pa when the material's density is known (`dropReadout`), else the kinematic `Δp/ρ`; the tooltip holds the
+ * In Pa when the run's own density is on its record (`dropReadout`), else the kinematic `Δp/ρ`; the tooltip holds the
  * kinematic value and the density the Pa figure was made from.
  */
 function DropReadout({ value, inlet, outlet, units, density, when }: { value: number; inlet: string; outlet: string; units: string; density: number | null; when: string }) {
@@ -72,9 +72,12 @@ function LegendBlock({
   extent,
   clipNote,
   orient,
+  detail,
 }: {
   orient: LegendOrient;
   title: string;
+  /** What the numbers were made from (an incompressible pressure in Pa), for the title's tooltip. */
+  detail: string;
   bar: string;
   ticks: string[];
   fixed: boolean;
@@ -106,7 +109,7 @@ function LegendBlock({
   };
   return (
     <>
-      <div className="field-legend-title" onDoubleClick={onPrint} data-editable={onPrint ? "" : undefined} title={onPrint ? "Double-click for print size" : undefined}>
+      <div className="field-legend-title" onDoubleClick={onPrint} data-editable={onPrint ? "" : undefined} title={[detail, onPrint ? "Double-click for print size" : ""].filter((part) => part !== "").join(". ") || undefined}>
         <TitleText title={title} />
       </div>
       {/*
@@ -286,18 +289,13 @@ export function FieldLegend() {
   // A transient run's drop follows the time on screen (`useMonitorsAt`); a steady run's is its last iteration's.
   const monitorRun = useMemo(() => runForMonitors(runs, resultsRun), [runs, resultsRun]);
   const atTime = useMonitorsAt(monitorRun);
-  const drop = useMemo(() => (monitorRun === null ? null : pressureDrop(atTime.monitors, fieldUnits(data, "p"))), [monitorRun, atTime.monitors, data]);
+  const drop = useMemo(() => (monitorRun === null ? null : pressureDrop(atTime.monitors, monitorPressureUnits(atTime.monitors, fieldUnits(data, "p")))), [monitorRun, atTime.monitors, data]);
   const when = atTimeText(monitorRun?.transient === true, atTime.at, atTime.last, monitorRun?.endTime ?? null);
-  /*
-    TODO(R1 follow-up): the density is not read here. It is the fluid region's material density at its
-    reference temperature: `readFluidRegion(tree)` (guided/guidedTree.ts) names the material and T_ref, and the
-    value is the server's `material.evaluate` call (`materialReadout` in guided/commands.ts asks it for
-    `density` and `viscosity`). That is an async server call, so it belongs in a small store field filled when
-    the results load, not in a render; until then the readout stays kinematic (`Δp/ρ`) and says so.
-  */
-  const density: number | null = null;
   const readout =
-    stage === "Results" && drop !== null ? <DropReadout value={drop.value} inlet={drop.inlet} outlet={drop.outlet} units={drop.units} density={density} when={when} /> : null;
+    stage === "Results" && drop !== null ? (
+      // The solver's own drop and the run's density when the server converted it, so the tooltip can show both.
+      <DropReadout value={drop.kinematic ?? drop.value} inlet={drop.inlet} outlet={drop.outlet} units={drop.kinematic === undefined ? drop.units : "m2/s2"} density={monitorRun?.density ?? null} when={when} />
+    ) : null;
   // The walls' field, then the fields only the slices use (a slice that follows the walls adds none).
   const wallsShown = resultsShown(stage, view, data !== null);
   const fields: string[] = [];
@@ -330,6 +328,7 @@ export function FieldLegend() {
           <LegendBlock
             key={b.field}
             title={titleOf(b.field)}
+            detail={kinematicNote(data, b.field)}
             clipped={clipped}
             extent={extent}
             clipNote={look.clip ? "Clipped to the range: values past an end are drawn without colour" : "The colours span less than the data: values past an end take that end's colour"}

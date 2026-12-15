@@ -1,0 +1,57 @@
+FoamFile
+{
+    format          ascii;
+    class           volScalarField;
+    location        "0";
+    object          nut;
+}
+
+dimensions      [0 2 -1 0 0 0 0];
+
+internalField   uniform 0.00015000000000000001;
+
+boundaryField
+{
+    duct_in
+    {
+        type            calculated;
+        value           uniform 0.00015000000000000001;
+    }
+    swirl_in
+    {
+        type            calculated;
+        value           uniform 0.00015000000000000001;
+    }
+    tank
+    {
+        type            calculated;
+        value           uniform 0.00015000000000000001;
+    }
+    bleed
+    {
+        type            calculated;
+        value           uniform 0.0;
+    }
+    outlet
+    {
+        type            calculated;
+        value           uniform 0.0;
+    }
+    belt
+    {
+        type            nutkWallFunction;
+        value           uniform 0.0;
+    }
+    shaft
+    {
+        type            nutkWallFunction;
+        value           uniform 0.0;
+    }
+    rough
+    {
+        type            nutkRoughWallFunction;
+        Ks              uniform 0.0001;
+        Cs              uniform 0.5;
+        value           uniform 0.0;
+    }
+}

@@ -127,11 +127,11 @@ class PolyMesh:
         raise FoamReadError(f"the mesh has no patch {name!r}", details={"patch": name})
 
 
-def read_mesh(case: Path) -> PolyMesh:
-    """``constant/polyMesh`` of ``case``."""
+def read_mesh(case: Path, region: str = "") -> PolyMesh:
+    """``constant/polyMesh`` of ``case``, or ``constant/<region>/polyMesh``."""
     import numpy as np
 
-    folder = case / "constant" / "polyMesh"
+    folder = case / "constant" / region / "polyMesh"
     text = _text(folder / "points")
     count, inner, _ = _list_after(text, 0, "points")
     points = _numbers(inner, count, 3, "points")

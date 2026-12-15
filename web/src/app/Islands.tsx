@@ -72,7 +72,9 @@ export function ModeIsland({ ref }: { ref?: Ref<HTMLDivElement> }) {
   const measureMode = useStore((s) => s.measureMode);
   const probePick = useStore((s) => s.probePick);
   const selectedPatch = useStore((s) => s.selectedPatch);
-  const isolatedPatch = useStore((s) => s.isolatedPatch);
+  const isolating = useStore((s) => s.isolatedPatches.length > 0);
+  // How many rows or bodies are selected, for the words alone: what Isolate acts on is read when it is pressed.
+  const selectedCount = useStore((s) => Math.max(s.selection.ids.length, s.picked.bodies.length, Object.keys(s.picked.faces).length));
   const [pickOpen, setPickOpen] = useState(false);
   const pickButton = useRef<HTMLButtonElement>(null);
   const [displayOpen, setDisplayOpen] = useState(false);
@@ -85,7 +87,6 @@ export function ModeIsland({ ref }: { ref?: Ref<HTMLDivElement> }) {
   const sectionRequest = useStore((s) => s.sectionRequest);
   const sectionButton = useRef<HTMLButtonElement>(null);
   const sectionPlane = useStore((s) => s.section);
-  const isolating = isolatedPatch !== null;
   // Open when the request counter moves past 0, and again on every later bump (see the store's
   // `sectionRequest`): the first run is the mount, which must not open the card on its own.
   useEffect(() => {
@@ -247,8 +248,8 @@ export function ModeIsland({ ref }: { ref?: Ref<HTMLDivElement> }) {
           <Scissors size={14} /> <span className="island-label">Section</span>
         </Button>
       </Tooltip>
-      <Tooltip label={isolating ? "Show all patches again" : selectedPatch ? `Isolate ${selectedPatch}` : "Isolate the selected patch"} hint={isolate.hint} describe={false}>
-        <Button variant="ghost" active={isolating} aria-pressed={isolating} aria-disabled={!isolating && !selectedPatch} aria-label="Isolate" aria-keyshortcuts={isolate.keys} onClick={toggleIsolate}>
+      <Tooltip label={isolating ? "Show every body again" : selectedCount > 1 ? `Isolate the ${selectedCount} selected` : selectedPatch ? `Isolate ${selectedPatch}` : "Isolate the selected bodies"} hint={isolate.hint} describe={false}>
+        <Button variant="ghost" active={isolating} aria-pressed={isolating} aria-disabled={!isolating && !selectedPatch && selectedCount === 0} aria-label="Isolate" aria-keyshortcuts={isolate.keys} onClick={toggleIsolate}>
           <Eye size={14} /> <span className="island-label">Isolate</span>
         </Button>
       </Tooltip>

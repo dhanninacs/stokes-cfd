@@ -73,6 +73,7 @@ from typing import Any
 from stokes.compile.foam import Dict, Entry, Quoted, Raw, Word, render_file
 from stokes.compile.parallel import checked_cores
 from stokes.mesh.catalogue import grows_layers as _grows_layers
+from stokes.mesh.drivers.refine_entries import cfmesh_near, cfmesh_objects
 from stokes.mesh.errors import MeshInvalid
 
 #: Bumped when any emitted text changes; it enters the mesh basis.
@@ -313,16 +314,26 @@ def _mesh_dict(snap: Any) -> str:
         Entry("surfaceFile", Quoted(SURFACE_FILE)),
         Entry("maxCellSize", Raw(_num(base))),
     ]
-    refined = [
-        Entry(str(s.name), Dict((Entry("cellSize", Raw(_num(float(s.requested)))),)))
-        for s in snap.surfaces
-        if 0.0 < float(s.requested) < base
-    ]
+    near = cfmesh_near(snap)
+    refined = []
+    for s in snap.surfaces:
+        region = near.get(str(s.name))
+        size = float(s.requested) if region is None else float(region["size"])
+        if not 0.0 < size < base:
+            continue
+        body = [Entry("cellSize", Raw(_num(size)))]
+        if region is not None:
+            # The size holds to this distance from the faces, not only on them.
+            body.append(Entry("refinementThickness", Raw(_num(float(region["distance"])))))
+        refined.append(Entry(str(s.name), Dict(tuple(body))))
     if refined:
         # **Per patch, from the same precedence snappy's levels come from** (boundary size >
         # body size > surface size > the wall rule), so switching mesher keeps the sizes asked
         # for. cfMesh takes a length directly; no level arithmetic is involved.
         entries.append(Entry("localRefinement", Dict(tuple(refined))))
+    objects = cfmesh_objects(snap.refinement_regions, base)
+    if objects is not None:
+        entries.append(Entry("objectRefinements", objects))
     # **A plane to be flattened is meshed as `symmetryPlane`**: `improveSymmetryPlanes` acts on no
     # other type, and a later step sets it back to `symmetry` (the module docstring).
     flatten = set(flattened_planes(snap))
@@ -429,6 +440,7 @@ def _validate(snap: Any) -> None:
             "poly-hexcore, polyhedral or hex-dominant type for a layered mesh",
             details={"code": "mesh.layers_unsupported", "mesher": str(snap.mesher)},
         )
+    cfmesh_near(snap)  # refuses the near-face regions one patch entry cannot hold
     from stokes.mesh.drivers.snappy import _validate_layers
 
     # **The same range checks as snappy's layers** (the M-504 review's F2): a loaded project

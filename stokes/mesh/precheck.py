@@ -137,6 +137,7 @@ def precheck(session: Session, settings: Node, snap: Any) -> dict[str, Any]:
     """The precheck payload for a BUILT snapshot: findings, patches, sizes, levels."""
     from stokes.geometry.export import MAX_STAGED_BYTES, ascii_stl_size
     from stokes.mesh.levels import level_for
+    from stokes.mesh.refinements import findings_for
 
     project = session.require_project()
     findings: list[dict[str, Any]] = []
@@ -196,6 +197,9 @@ def precheck(session: Session, settings: Node, snap: Any) -> dict[str, Any]:
                         nodes=[],
                     )
                 )
+
+    for code, message, node_id in findings_for(project, snap):
+        findings.append(_finding(code, "warn", message, nodes=[node_id]))
 
     # **The unassigned faces**, and the acceptance that turns the warning into a note.
     accept = bool(settings.params.get("accept_unassigned", False))
@@ -480,8 +484,10 @@ def _solids_not_meshed(project: Any, settings: Any, snap: Any) -> list[dict[str,
     domain_id = str(getattr(snap, "domain_part", "") or "")
     left_out: list[dict[str, Any]] = []
     nodes: list[str] = []
+    # A body that marks a volume of the flow (ADR-0057) is meshed, as a zone.
+    inner = {str(zone.part) for zone in getattr(snap, "inner_zones", ()) or ()}
     for node in project.root.walk():
-        if node.type != "part" or str(node.id) == domain_id:
+        if node.type != "part" or str(node.id) == domain_id or str(node.id) in inner:
             continue
         if node.params.get("simulate", True) is False:
             continue

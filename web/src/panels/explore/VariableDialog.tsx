@@ -13,7 +13,9 @@ import { invoke } from "./commands";
 import { openDialog } from "./dialogHost";
 import { FieldRow, FormDialog, SelectInput, TextInput, UnitInput, quantityText, splitList, wholeNumber } from "./formKit";
 import { displayUnitOf } from "./format";
-import { groupNodes, shortParameter, targetsOf, type Target } from "./study";
+import { INPUT_GROUPS, RUN_ENGINE } from "./runEngine";
+import { groupNodes, shortParameter, targetsOf } from "./study";
+import { useInputs } from "./useRunEngine";
 import { Note } from "../../components/Note";
 
 async function refreshTree(): Promise<void> {
@@ -22,6 +24,19 @@ async function refreshTree(): Promise<void> {
 
 // ---------------------------------------------------------------------------------------------- add a variable
 type Domain = "values" | "range" | "uniform" | "normal" | "categorical";
+
+/** One entry of the Parameter list. */
+interface Choice {
+  value: string;
+  group: string;
+  dimension: string;
+  shown: string;
+  label: string;
+}
+const TREE_GROUPS: readonly (readonly [string, string])[] = [
+  ["parameter", "Parameters"],
+  ["quantity", "Quantities of nodes"],
+];
 
 const DOMAINS: readonly { value: Domain; label: string }[] = [
   { value: "values", label: "Values" },
@@ -45,11 +60,18 @@ function AddVariableDialog({ studyId, onClose }: { studyId: string; onClose: () 
   const units = useStore((s) => s.units);
   const system = useStore((s) => s.project?.display_units ?? "si");
   const study = findNode(tree, studyId);
-  const targets = useMemo(() => targetsOf(tree, types), [tree, types]);
+  const solves = study?.params.engine === RUN_ENGINE;
+  const inputs = useInputs(solves);
+  // A study that runs the case varies what decides the case, as the server lists it.
+  const targets = useMemo<Choice[]>(
+    () => (solves ? inputs.map((i) => ({ value: i.parameter, group: i.group, dimension: i.dimension, shown: i.display, label: i.label })) : targetsOf(tree, types).map((t) => ({ ...t, label: t.value }))),
+    [solves, inputs, tree, types],
+  );
   const varied = useMemo(() => new Set(study ? groupNodes(study, "variables").map((v) => shortParameter(String(v.params.parameter ?? ""))) : []), [study]);
-  const free = (t: Target) => !varied.has(shortParameter(t.value));
+  const free = (t: Choice) => !varied.has(shortParameter(t.value));
 
-  const [parameter, setParameter] = useState(() => targets.find(free)?.value ?? "");
+  const [picked, setParameter] = useState("");
+  const parameter = picked !== "" ? picked : (targets.find(free)?.value ?? "");
   const [domain, setDomain] = useState<Domain>("values");
   const [levels, setLevels] = useState("");
   const [labels, setLabels] = useState("");
@@ -66,9 +88,8 @@ function AddVariableDialog({ studyId, onClose }: { studyId: string; onClose: () 
   const unit = target ? displayUnitOf(units, system, target.dimension) : "";
   const chip = prettyUnit(unit);
   const q = (text: string) => quantityText(text, unit);
-  const parameters = targets.filter((t) => t.group === "parameter");
-  const quantities = targets.filter((t) => t.group === "quantity");
-  const optionLabel = (t: Target) => `${t.value}${t.shown ? `  (${t.shown})` : ""}${free(t) ? "" : "  already varied"}`;
+  const groups = (solves ? INPUT_GROUPS : TREE_GROUPS).map(([id, title]) => ({ title, items: targets.filter((t) => t.group === id) })).filter((g) => g.items.length > 0);
+  const optionLabel = (t: Choice) => `${t.label}${t.shown ? `  (${t.shown})` : ""}${free(t) ? "" : "  already varied"}`;
 
   const need = (text: string, what: string) => {
     if (!text.trim()) throw new Error(`Enter ${what}.`);
@@ -132,24 +153,15 @@ function AddVariableDialog({ studyId, onClose }: { studyId: string; onClose: () 
         <>
           <FieldRow label="Parameter" htmlFor="xf-var-parameter" hint="The quantity this variable varies. Derived parameters follow it.">
             <SelectInput id="xf-var-parameter" value={parameter} onChange={setParameter}>
-              {parameters.length > 0 && (
-                <optgroup label="Parameters">
-                  {parameters.map((t) => (
+              {groups.map((g) => (
+                <optgroup key={g.title} label={g.title}>
+                  {g.items.map((t) => (
                     <option key={t.value} value={t.value} disabled={!free(t)}>
                       {optionLabel(t)}
                     </option>
                   ))}
                 </optgroup>
-              )}
-              {quantities.length > 0 && (
-                <optgroup label="Quantities of nodes">
-                  {quantities.map((t) => (
-                    <option key={t.value} value={t.value} disabled={!free(t)}>
-                      {optionLabel(t)}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
+              ))}
             </SelectInput>
           </FieldRow>
           <FieldRow label="Domain" hint={DOMAIN_HINTS[domain]}>

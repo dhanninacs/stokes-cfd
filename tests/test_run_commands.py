@@ -187,7 +187,7 @@ def a_mesh(session: Session) -> None:
 # ---------------------------------------------------------------- the commands exist
 
 
-def test_all_twenty_run_commands_are_registered() -> None:
+def test_all_twenty_five_run_commands_are_registered() -> None:
     """**The exact set**, so a new `run.*` command cannot land unregistered or unnoticed.
 
     Eleven since `run.report` added the results report for item 5: one self-contained HTML file
@@ -199,6 +199,8 @@ def test_all_twenty_run_commands_are_registered() -> None:
     Eighteen since `run.stop` (Stop writes the iteration it is on) and `run.resume` (continue it).
     Twenty since `run.monitors_at` (a transient run's openings at the time shown) and
     `run.time_ranges` (each field's range over every written time).
+    Twenty-two since `run.compare` (runs side by side) and `run.diagnose` (why one went wrong).
+    Twenty-five since `run.queue`, `run.queue_move` and `run.queue_cancel` (runs that wait).
     **The count in the name is deliberate**: it is the thing a reader has to change when they add
     one, which is what makes this a second look rather than an edit to a set.
     """
@@ -208,6 +210,9 @@ def test_all_twenty_run_commands_are_registered() -> None:
     assert names == {
         "run.start",
         "run.cancel",
+        "run.queue",
+        "run.queue_move",
+        "run.queue_cancel",
         "run.status",
         "run.list",
         "run.log",
@@ -225,7 +230,10 @@ def test_all_twenty_run_commands_are_registered() -> None:
         "run.stop",
         "run.resume",
         "run.monitors_at",
+        "run.phase_volume",  # ADR-0059
         "run.time_ranges",
+        "run.compare",
+        "run.diagnose",
     }
 
 
@@ -253,9 +261,15 @@ def test_run_list_is_empty_at_first(session: Session) -> None:
     assert session.execute("run.list") == {"runs": []}
 
 
-def test_run_status_of_nothing_is_not_found(session: Session) -> None:
+def test_run_status_before_any_run_is_none_not_an_error(session: Session) -> None:
+    """An agent polling a fresh project needs an answer, not "no run (current)"."""
+    reply = session.execute("run.status")
+    assert reply["run"] is None and reply["state"] == "none"
+
+
+def test_run_status_of_an_unknown_id_is_not_found(session: Session) -> None:
     with pytest.raises(RunNotFound):
-        session.execute("run.status")
+        session.execute("run.status", run="r_nope")
 
 
 # ---------------------------------------------------------------- the host that cannot run
@@ -424,6 +438,9 @@ def test_a_matching_finished_run_is_reused(
     again = session.execute("run.start")
     assert again["reused"] is True
     assert again["run"] == first["run"], "the same case is the same run"
+    # Said in words, so an agent does not read an old result as a new run.
+    assert again["reused_reason"] == "basis_unchanged"
+    assert "force: true" in again["message"]
 
 
 def test_a_new_rank_count_starts_a_new_run(

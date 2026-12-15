@@ -126,6 +126,7 @@ export default function QualityPage() {
                     limit={name === "non_ortho" ? limits.max_non_ortho : name === "skewness" ? limits.max_skewness : null}
                     xMin={log ? Math.log10(Math.max(xMin, 1e-6)) : xMin}
                     xMax={log ? Math.log10(Math.max(xMax, 1e-5)) : xMax}
+                    title={titles[name] ?? name}
                     onBar={(from: number, to: number) => onBar(name, from, to, false)}
                   />
                 )}

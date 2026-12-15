@@ -26,6 +26,7 @@ describe("bulk tree menu actions", () => {
     expect(bulkTreeMenuActions(["part-a", "part-b"], true, true)).toEqual([
       { id: "show-selected", label: "Show 2 selected", kind: "visibility", value: true, nodeIds: ["part-a", "part-b"] },
       { id: "hide-selected", label: "Hide 2 selected", kind: "visibility", value: false, nodeIds: ["part-a", "part-b"] },
+      { id: "isolate-selected", label: "Isolate 2 selected", kind: "isolation", value: true, nodeIds: ["part-a", "part-b"] },
       { id: "simulate-selected", label: "Use 2 selected in simulation", kind: "simulation", value: true, nodeIds: ["part-a", "part-b"] },
       { id: "exclude-selected", label: "Leave 2 selected out of simulation", kind: "simulation", value: false, nodeIds: ["part-a", "part-b"] },
     ]);
@@ -33,7 +34,7 @@ describe("bulk tree menu actions", () => {
 
   it("omits unsupported bulk actions and returns none for a single row", () => {
     expect(bulkTreeMenuActions(["part-a", "tag-b"], false, false)).toEqual([]);
-    expect(bulkTreeMenuActions(["part-a", "part-b"], true, false).map((action) => action.id)).toEqual(["show-selected", "hide-selected"]);
+    expect(bulkTreeMenuActions(["part-a", "part-b"], true, false).map((action) => action.id)).toEqual(["show-selected", "hide-selected", "isolate-selected"]);
     expect(bulkTreeMenuActions(["part-a"], true, true)).toEqual([]);
   });
 

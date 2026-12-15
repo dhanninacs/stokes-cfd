@@ -20,6 +20,7 @@ export const PURPOSE: Record<string, string> = {
   // Mesh.
   "/mesh": "The mesh settings and the result of the last mesh.",
   "/mesh/results": "The mesh that was last built, and the patches it produced.",
+  "/mesh/refinements": "Regions meshed with smaller cells: boxes, spheres, cylinders and the cells near a boundary.",
   // Physics.
   "/physics": "What the fluid is: the materials and the parameters the model uses.",
   "/physics/parameters": "Named values and expressions the model uses.",
@@ -43,6 +44,7 @@ export const PURPOSE_WORDS: Record<string, string> = {
   "/geometry/operations": "Operations and their parts",
   "/mesh": "Mesh settings and result",
   "/mesh/results": "The last mesh",
+  "/mesh/refinements": "Regions with smaller cells",
   "/physics": "Materials and parameters",
   "/physics/parameters": "Named values",
   "/physics/materials": "Materials for regions",

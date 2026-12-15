@@ -480,3 +480,18 @@ describe("cameraUp", () => {
     expect(cameraUp(plain)).not.toBe(DEFAULT_UP);
   });
 });
+
+describe("a range saved in another unit", () => {
+  const saved = (units: string) => readRecord({ stokes: { field: { name: "p", units }, map: "viridis", range: { min: -0.1, max: 0.1, locked: true }, legend: { rangeMode: "manual" } } })!;
+
+  it("is not read as the unit of today: pressure was p/rho before it was Pa", () => {
+    const applied = applyView(saved("m2/s2"), input());
+    expect(applied.patch.results.view.lock).toBeNull();
+    expect(applied.skipped).toContain("Its range was in m2/s2, now Pa");
+  });
+
+  it("is kept when the unit is the same or the record does not say", () => {
+    expect(applyView(saved("Pa"), input()).patch.results.view.lock).toEqual({ field: "p", min: -0.1, max: 0.1 });
+    expect(applyView(saved(""), input()).patch.results.view.lock).not.toBeNull();
+  });
+});

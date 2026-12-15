@@ -125,6 +125,28 @@ def parameter_get(
     return out
 
 
+def infer_dimension(text: str) -> str | None:
+    """The named dimension of a unit written where a dimension name belongs (`m/s`, `[mm]`,
+    `2 [m/s]`), or None. **Why**: small models put the unit in `dimension` (ADR-0056)."""
+    import re
+
+    from stokes.units.dimensions import DIMENSIONS as NAMED
+    from stokes.units.dimensions import _dimensionality
+
+    found = re.search(r"\[([^\]]+)\]", text)
+    unit = (found.group(1) if found else text).strip()
+    if not unit or unit[0].isdigit():
+        return None
+    try:
+        wanted = _dimensionality(unit)
+    except (ValueError, AttributeError, TypeError, KeyError, SyntaxError):
+        return None  # not a unit pint knows: no inference, and the caller says why
+    for name, dim in NAMED.items():
+        if name != "temperature_difference" and _dimensionality(dim.si_unit) == wanted:
+            return name
+    return None
+
+
 @command(
     "parameter.define",
     params=(
@@ -143,9 +165,17 @@ def parameter_define(
     description: str = "",
     node_id: str | None = None,
 ) -> dict[str, Any]:
-    """Create a named project parameter under /physics/parameters."""
+    """Create a named project parameter under /physics/parameters. A unit given as the
+    dimension (`m/s`, `[m/s]`, `2 [m/s]`) stands for its dimension (`velocity`)."""
     if dimension not in DIMENSIONS:
-        raise ValidationError(f"unknown dimension {dimension!r}")
+        inferred = infer_dimension(dimension)
+        if inferred is None:
+            raise ValidationError(
+                f"unknown dimension {dimension!r}; use one of {', '.join(DIMENSIONS)} "
+                "(the unit goes in value, e.g. dimension velocity, value 2 [m/s])",
+                details={"parameter": "dimension"},
+            )
+        dimension = inferred
     cmd = AddNode(
         PARAMETERS_PATH,
         "parameter",
