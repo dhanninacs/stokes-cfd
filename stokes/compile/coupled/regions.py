@@ -42,6 +42,7 @@ from stokes.compile.foam import Dict, Entry, FuncInclude, Raw, render_file
 from stokes.compile.of14 import fluid as fluid_writer
 from stokes.compile.of14 import fluid_thermo, multi_region
 from stokes.compile.of14.control import stop_function
+from stokes.compile.of14.features import refuse_openfoam_only
 from stokes.compile.of14.gpu_simple import validate_patches
 from stokes.compile.parallel import decompose_par_dict
 from stokes.compile.snapshot import MULTI_REGION_ENGINE, SolveSnapshot
@@ -253,6 +254,13 @@ def _validate(snap: SolveSnapshot) -> None:
     for region in snap.regions:
         own = region.fluid
         if own is None:
+            unheld = next((w for w in region.walls if w.thermal != "fixedValue"), None)
+            if unheld is not None:
+                raise CompileUnsupported(
+                    f"the coupled solvers keep a solid's outer wall at a temperature or adiabatic; "
+                    f"{unheld.name!r} has a heat flux or convection. Use the fluid engine",
+                    details={"code": "compile.unsupported", "patch": unheld.name},
+                )
             continue
         if fluid_thermo.is_gas(own):
             raise CompileUnsupported(
@@ -264,6 +272,13 @@ def _validate(snap: SolveSnapshot) -> None:
                     "region": region.name,
                 },
             )
+        refuse_openfoam_only(
+            own.patches,
+            own.initial,
+            "the coupled solver",
+            "use the of14.fluid engine for this case",
+            snap.engine,
+        )
         if coupled_writer.is_gpu(snap):
             validate_patches(own.patches, coupled_writer.GPU_ALTERNATIVE, snap.engine, coupled=True)
         if own.turbulence not in TURBULENCE:

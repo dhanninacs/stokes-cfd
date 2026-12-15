@@ -230,6 +230,34 @@ def _piecewise_linear(definition: Definition, spec: MethodSpec) -> None:
         raise _fail(spec, "table_temperatures must be positive and increasing")
 
 
+def _limits(definition: Definition, spec: MethodSpec) -> None:
+    """The two limits of the power law and Casson, and a viscosity at rest that is not zero."""
+    low = definition.values.get("viscosity_min", 0.0)
+    if low > definition.values.get("viscosity_max", 0.0):
+        raise _fail(spec, "viscosity_min must not exceed viscosity_max")
+    thickening = spec.id == "shear_power_law" and definition.values.get("exponent", 0.0) > 1.0
+    if low == 0.0 and thickening:
+        raise _fail(
+            spec, "a thickening fluid (exponent above 1) needs a viscosity_min, its value at rest"
+        )
+
+
+def _yielding(definition: Definition, spec: MethodSpec) -> None:
+    """A thickening fluid without a yield stress has no viscosity at rest."""
+    if (
+        definition.values.get("yield_stress", 0.0) == 0.0
+        and definition.values.get("exponent", 0.0) > 1.0
+    ):
+        raise _fail(
+            spec, "an exponent above 1 needs a yield_stress above 0; else use the power law"
+        )
+
+
+def _above_infinite(definition: Definition, spec: MethodSpec) -> None:
+    if definition.values.get("viscosity_infinite", 0.0) >= definition.values.get("value", 0.0):
+        raise _fail(spec, "viscosity_infinite must be below value, the viscosity at rest")
+
+
 def _anisotropic(definition: Definition, spec: MethodSpec) -> None:
     principal = definition.arrays.get("principal_values", ())
     if len(principal) != 3 or min(principal) <= 0.0:
@@ -247,8 +275,13 @@ _SHAPES: dict[str, Callable[[Definition, MethodSpec], None]] = {
     "piecewise_polynomial": _piecewise_polynomial,
     "piecewise_linear": _piecewise_linear,
     "anisotropic": _anisotropic,
+    "shear_power_law": _limits,
+    "casson": _limits,
+    "herschel_bulkley": _yielding,
+    "carreau": _above_infinite,
+    "cross": _above_infinite,
 }
-"""The array rules of the methods that take arrays, by method id."""
+"""The rules over several parameters of one method (arrays, limits), by method id."""
 
 
 def _check_arrays(definition: Definition, spec: MethodSpec) -> None:
@@ -302,6 +335,7 @@ def evaluate_one(
     *,
     viscosity: Array | None = None,
     specific_heat: Array | None = None,
+    strain_rate: Array | None = None,
 ) -> Array:
     """One property on the grid; non-finite values are left in for the caller to judge."""
     spec = resolve(definition, state)
@@ -313,6 +347,7 @@ def evaluate_one(
         p_ref=state.p_ref,
         viscosity=viscosity,
         specific_heat=specific_heat,
+        strain_rate=strain_rate,
     )
     with np.errstate(all="ignore"):
         result = spec.evaluate(t, p, inputs)
@@ -325,9 +360,12 @@ def evaluate_all(
     kinds: Sequence[str],
     t: Array,
     p: Array,
+    *,
+    strain_rate: Array | None = None,
 ) -> dict[str, Array]:
     """Several properties of one material on one grid, each evaluated once; a property built on
-    others (the kinetic-theory conductivity) is given theirs."""
+    others (the kinetic-theory conductivity) is given theirs. ``strain_rate`` (1/s, on the grid)
+    is for a non-Newtonian viscosity; without it the fluid is at rest."""
     results: dict[str, Array] = {}
     pending: set[str] = set()
 
@@ -347,7 +385,7 @@ def evaluate_all(
         for need in ("viscosity", "specific_heat"):
             if need in spec.uses:
                 extra[need] = get(need)
-        results[kind] = evaluate_one(definition, state, t, p, **extra)
+        results[kind] = evaluate_one(definition, state, t, p, strain_rate=strain_rate, **extra)
         pending.discard(kind)
         return results[kind]
 

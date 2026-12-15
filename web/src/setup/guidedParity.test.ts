@@ -12,6 +12,7 @@ import { describe, expect, it } from "vitest";
 import { BASIC, BODY_ROLES, INLINE_VALUE, DEFAULT_CONTEXT, KIND_WORDS, namesAt, visibleFields } from "./basicSets";
 import { SWITCH_LAYERS, FINENESS } from "../guided/sizing";
 import { layersFor } from "./meshBasic";
+import { INLET_UNITS, OUTLET_UNITS, outletUnit, outletValue } from "../guided/inletUnits";
 import { BOUNDARY_NAMES, KINDS } from "./kindFixtures";
 
 function source(relative: string): string {
@@ -27,25 +28,34 @@ describe("Boundaries card ⊂ boundary Basic", () => {
   const card = source("../guided/steps/BoundariesCard.tsx");
 
   it("every kind a chip assigns is a kind Basic offers, with Kind itself a Basic field", () => {
-    const assigned = [...card.matchAll(/assign\("(\w+)"/g)].map((m) => m[1]);
-    expect(assigned.length).toBeGreaterThanOrEqual(4);
+    // The inlet chip assigns the kind of the unit chosen beside it.
+    const assigned = [...[...card.matchAll(/assign\("(\w+)"/g)].map((m) => m[1]), ...INLET_UNITS.map((u) => u.kind), ...OUTLET_UNITS.map((u) => u.kind)];
+    expect(assigned.length).toBeGreaterThanOrEqual(6);
     for (const id of assigned) {
       expect(KINDS.map((k) => k.id)).toContain(id);
-      expect(KIND_WORDS[id]).toBeDefined();
-      expect(boundaryBasic(id)).toContain("kind");
+      expect(KIND_WORDS[id ?? ""]).toBeDefined();
+      expect(boundaryBasic(id ?? "")).toContain("kind");
     }
   });
 
   it("every value an inline field sends is a Basic field of that kind", () => {
-    const sent = [...card.matchAll(/\{ (velocity|pressure): n \}/g)].map((m) => m[1]);
-    expect(sent.sort()).toEqual(["pressure", "velocity"]);
+    const sent = [
+      ["pressure_outlet", outletValue(0, outletUnit("Pa"))],
+      ["mass_flow_outlet", outletValue(1, outletUnit("kg/s"))],
+      ["mass_flow_outlet", outletValue(30, outletUnit("% inflow"))],
+    ] as const;
+    for (const [id, values] of sent) {
+      if (typeof values === "string") throw new Error(values);
+      for (const name of Object.keys(values).filter((n) => n !== "outlet_flow")) expect(boundaryBasic(id, values)).toContain(name);
+    }
+    for (const unit of INLET_UNITS) expect(boundaryBasic(unit.kind)).toContain(unit.param);
     for (const [id, inline] of Object.entries(INLINE_VALUE)) {
       expect(boundaryBasic(id)).toContain(inline.param);
     }
   });
 
   it("the list's inline edit (INLINE_VALUE) names a Basic field for each kind it covers", () => {
-    expect(Object.keys(INLINE_VALUE).sort()).toEqual(["pressure_outlet", "velocity_inlet"]);
+    expect(Object.keys(INLINE_VALUE).sort()).toEqual(["mass_flow_inlet", "mass_flow_outlet", "pressure_inlet", "pressure_outlet", "velocity_inlet", "volume_flow_inlet"]);
     expect(boundaryBasic("velocity_inlet")).toContain("velocity");
     expect(boundaryBasic("pressure_outlet")).toContain("pressure");
   });
@@ -124,6 +134,11 @@ describe("Run card ⊂ solver settings Basic", () => {
 
   it("the page adds the flow model to the card's iterations, and nothing the card lacks is Advanced-only for a first run", () => {
     expect(namesAt(steady, "basic", SOLVER_NAMES)).toEqual(["engine", "turbulence", "iterations", "residual_target", "pressure_solver"]);
+  });
+
+  it("where the run starts is one component on the card and on the page", () => {
+    expect(card).toContain("<RunStart");
+    expect(source("../panels/RunPanel.tsx")).toContain("<RunStart");
   });
 
   it("Run is the same press on the card and on the page", () => {

@@ -59,14 +59,22 @@ def results_variables(ctx: CommandContext, run: str | None = None) -> dict[str, 
     stored = stored_fields(header)
     units = {name: unit for name, (unit, _n) in stored.items()}
     kinematic = _kinematic(units)
-    density = _density(ctx, None)
+    density = _density(ctx, None, run_id)
     references = _references(ctx, run_id)
     from stokes.api.commands.results import _store
+    from stokes.run.pressure import PASCAL, pressure_density, scale_of
 
     record = _store(ctx).record(run_id)
+    # An incompressible pressure is answered in Pa when the run's density is known.
+    to_pascals = pressure_density(record)
+    stored = {
+        name: (unit if scale_of(name, unit, to_pascals) is None else PASCAL, n)
+        for name, (unit, n) in stored.items()
+    }
     # An imported case's fields are read as they are; the agent derives nothing for it.
     engine = str(getattr(record, "engine", "") or "") if record is not None else ""
     derives = engine != "of14.external"
+    from stokes.compile.two_phase import ALPHA
     from stokes.engines.catalogue import SPECIES_ENGINE
     from stokes.post.variables import KNOWN
 
@@ -77,18 +85,23 @@ def results_variables(ctx: CommandContext, run: str | None = None) -> dict[str, 
         for name, (unit, components) in stored.items()
         if engine == SPECIES_ENGINE and components == 1 and unit == "1" and name not in KNOWN
     )
+    variables = catalogue(
+        stored,
+        _functions(ctx),
+        kinematic,
+        density is not None,
+        references is not None,
+        derives=derives,
+        species=species,
+    )
+    heavier = (getattr(record, "two_fluids", None) or {}).get("heavier")
+    for entry in variables:
+        if heavier and entry["name"] == ALPHA:  # the fluid's own name (ADR-0059)
+            entry["label"] = f"Share of {str(heavier).replace('_', ' ')}"
     return {
         "run": run_id,
         "kinematic": kinematic,
         "density": density,
         "references": references,
-        "variables": catalogue(
-            stored,
-            _functions(ctx),
-            kinematic,
-            density is not None,
-            references is not None,
-            derives=derives,
-            species=species,
-        ),
+        "variables": variables,
     }

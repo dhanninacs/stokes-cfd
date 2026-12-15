@@ -204,9 +204,9 @@ def _patches_with_walls(**wall: object) -> tuple[PatchCondition, ...]:
         {"turbulence": "notAModel"},  # the models the writer knows are the engine catalogue's
         {"engine": "of14.incompressibleFluid"},
         {"energy": False},
-        {"patches": _patches_with_walls(thermal="convection")},
+        {"patches": _patches_with_walls(thermal="radiation")},
     ],
-    ids=["turbulence", "incompressible", "energy-off", "convection"],
+    ids=["turbulence", "incompressible", "energy-off", "radiation"],
 )
 def test_what_the_writer_cannot_express_is_refused(overrides: dict[str, object]) -> None:
     snap = dataclasses.replace(elbow(), **overrides)  # type: ignore[arg-type]

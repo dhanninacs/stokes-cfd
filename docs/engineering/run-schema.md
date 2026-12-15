@@ -43,8 +43,15 @@ runs.
 | `settings_id` | string | the settings node it was built from |
 | `iterations`, `converged`, `last_residuals` | int, bool, object | the report's answer |
 | `monitors` | object | `{patch: {flow_rate, p_mean}}`, plus `T_area` (area-averaged, `patchAverage(...,fields=(pT))`) and `T_bulk` (mass-flow-weighted, `patchAverage(funcName=bulkT_<patch>, ..., operation=average, weightField=phi)`; the one a duty is computed from) with the energy equation, the last value of each function object |
+| `user_monitors` | array | the user's monitors (ADR-0023 addendum): `{name, kind, label, unit, window, stop, after_run}` and where the value is (`folder, file, columns, weights, norm, offset, scale`) from the start; `value, average, averaged, spread, at` once the run has ended |
+| `converged_on` | array of string | the monitors whose criterion ended the run; empty otherwise |
+| `fluids` | object | `{region: {density, nu, p_ref}}` the run solved, "" for one region: what `results.forces` needs |
+| `two_fluids` | object | a free-surface run's `{heavier, lighter, up}`: the fluids' names and the direction against gravity; `{}` for every other run |
+| `forces` | object | `{time, walls: {name: {pressure, viscous, moment_pressure, moment_viscous, area}}}` about the origin, once `results.forces` has read them |
 | `fields` | array of string | **which fields the run has** (T-216) |
 | `slice` | bool | **whether a slice was cut** (T-216) |
+| `density` | float | kg/m³, the density the run was started with; 0 when unknown (an older run, an imported case, several fluids) |
+| `limit`, `target` | int, float | the iteration limit and residual target it was started with; 0 when unknown |
 | `timings` | object | `{"seconds": …}`, the job's own wall time |
 | `error` | string | `code: message`, or empty |
 | `created`, `updated` | string | ISO-8601 UTC |
@@ -80,9 +87,11 @@ reproducing the same project state.
 
 | command | params | mutates | result |
 |---|---|---|---|
-| `run.start` | `host?`, `wait?`, `force?`, `run_id?` | no | `{run, state, job, basis, reused, name}` |
+| `run.start` | `host?`, `wait?`, `force?`, `run_id?`, `start_from?` | no | `{run, state, job, basis, reused, name}`; with `start_from` also `started_from`, `start_mode` (`same` mesh or `map`) |
 | `run.cancel` | `run?` | no | `{cancelled}` |
-| `run.status` | `run?` | no | the record, plus the live step and fraction |
+| `run.status` | `run?` | no | the record, plus the live step and fraction, `p_mean_pa` beside an incompressible `p_mean`, and while it runs `pace: {rate, remaining, basis, iterations_left}` and `diverged` (its residuals are no longer numbers or its mass balance is lost; the solver itself goes on) |
+| `run.compare` | `runs` (2 to 4 ids) | no | `{runs, rows: [{key, label, stream, units, values, change}]}`: pressure drop, flows, temperatures, heat, iterations and time side by side |
+| `run.diagnose` | `run?` | no | `{run, loading, cause, diverged, message, evidence, fixes: [{id, label, detail, configure}]}`: why a run went wrong, with the `values` of a `solve.configure` that help |
 | `run.list` | — | no | `{runs: [...]}`, newest first |
 | `run.log` | `run?`, `lines?` (1..5000) | no | `{step, lines, truncated}` |
 | `run.residuals` | `run?`, `since?` | no | `{iterations, time, fields, continuity, loading}` |
@@ -91,7 +100,17 @@ reproducing the same project state.
 | `run.monitors` | `run?` | no | `{run, monitors: [{name, size, patch, opening, sign}]}`: the `.dat`, `.xy` and `.csv` tables under the job's `postProcessing/`; `sign` is -1 for an inlet's flow rate (times it, the flow into the domain) |
 | `run.monitors_at` | `run?`, `time` (s) | no | `{run, time, sampled, monitors: {patch: {flow_rate, flow, opening, p_mean, T_mean?}}}`: each opening at the rows written nearest `time`; `flow` in the opening's own direction (ADR-0022 16.9) |
 | `run.time_ranges` | `run?` | no | `{run, state}`: `ready`, `computing` (`run.ranges` or `run.ranges_failed` follows) or `none`; `run.fields` then gives each field `all_times: {min, max, p01?, p99?, times}` |
-| `run.monitor` | `run?`, `name` | no | `{run, name, columns, values: {column: [floats]}, truncated}` |
+| `run.monitor` | `run?`, `name` | no | `{run, name, columns, values: {column: [floats]}, units, truncated}`; `units` names the pressure columns given in Pa |
+| `results.forces` | `run?`, `walls?`, `direction?`, `centre?`, `reference_*?`, `wait?` | no | `{run, state: "reading"}`, then (`results.forces_ready` / `results.forces_failed`) `{run, state: "ready", time, walls, total, along?, coefficients?}`: N and N m on each wall |
+| `run.phase_volume` | `run?` | no | two fluids (ADR-0059): `{run, fluid, state, text, initial, volume, left, change, unaccounted, percent, time}`, m³; `state` `waiting` before the first step |
+| `results.liquid_level` | `run?`, `point` or `patch` | no | two fluids: `{run, fluid, level, depth, levels, bottom, top, at}`, m along the direction against gravity; `at` is `surface`, `full` or `dry` |
+
+The user's own monitors: `run.monitors` lists them first, as `monitor:<name>` with `label` and `unit`,
+and leaves their raw files out; `run.monitor name="monitor:<name>"` answers `Time` and `value` in that
+unit, while the run goes too; `run.monitors_at` adds `user: {name: {value, unit, at}}`. They are made
+with `monitor.create`, `monitor.set`, `monitor.remove`, `monitor.list` and `monitor.pick`
+(`stokes/api/commands/monitors.py`); `solve.configure`'s `stop_rule` (`any`, `all`) says how their stops
+combine with the residual target. `run.finished` carries `converged_on`.
 | `run.clear` | `run` | yes | `{removed}` |
 
 `run?` means the current (newest) run when omitted. **`run.start` adds no undo step and
@@ -115,7 +134,46 @@ reproducing the same project state.
 over **every patch and the slice** — for `U` over the **magnitude**, never its components, because a
 legend's ends have to describe the colour scale the browser applies. `surfaces` is `"ok"` when the
 cache file is readable and `"missing"` when it is not (a cleaned cache, or a run recorded before the
-fetch). `times` is every time the case wrote; `time` is the one the fields are from.
+fetch). `times` is every time the case wrote; `time` is the one the fields are from. `two_d` is true
+when the mesh has an `empty` patch (one cell thick), and `density` is the record's, or null.
+
+### Pressure in Pa
+
+An incompressible engine solves `p/ρ` (m²/s²). When the run's record has its `density`
+(`stokes.run.pressure`), everything a client reads is in Pa: `run.fields` (ranges, `all_times`,
+`volume`), the field route's values, `run.probe`, the pressure along streamlines, `run.iso_surface`
+(a value with the unit m²/s² is still taken), `run.monitor`, `run.monitors_at`, `results.*` and
+`results.streams`. The solver's number stays beside it under `kinematic`. The files in the cache and
+the record's own `monitors` are the solver's and are not changed. **Inside an expression `p` is
+`p/ρ`**, so a saved field function keeps its meaning; `rho * p` is pascals. A run without a density
+(recorded before 2026-12, an imported case, several fluids) stays kinematic and says so.
+
+### `results.heat_balance`
+
+A run with radiation (ADR-0058) integrates each patch every iteration
+(`postProcessing/[<region>/]heat_<patch>/`, rows `time, wallHeatFlux, qr` in W). The command reads the
+last row, or the one nearest `time`, and answers in W, **positive into the fluid**:
+
+```
+{"run", "time", "units": "W",
+ "surfaces": [{"name", "region", "kind": "wall"|"inlet"|"outlet", "convective", "radiative", "total"}],
+ "regions":  [{"region", "convective", "radiative", "given", "gained", "imbalance"}]}
+```
+
+`convective` is what conducts from the wall into the gas, `radiative` what the surface gives off less
+what it takes in. An opening has only `radiative` (the rest is null). `given` is the walls' totals and
+the openings' radiation, `gained` the stream's heat of `results.streams` (0 for a region without
+openings), `imbalance` their difference over the largest heat. Without radiation the command refuses
+(`results.no_heat_balance`). `run.fields` then also has `G` (W/m², in the volume) and
+`radiativeHeatFlux` (W/m², on the surfaces, positive into the fluid).
+
+### `pace`
+
+`rate` is iterations per second of the solver's `ExecutionTime` over the last 50 blocks. `remaining`
+(seconds) counts to `basis`: `limit` (a steady run's iteration limit), `time` (a transient run's end
+time) or `residual`, a straight line through the logarithm of each residual to the target, given only
+with 30 blocks, every unfinished residual falling with R² of 0.8, and no further ahead than ten times
+the stretch fitted (`stokes.run.pace`). Null until there is a rate.
 
 ### `run.time` and imported cases (T-310)
 
@@ -141,6 +199,32 @@ and a laminar run has no `k`, so a missing field is a missing key rather than a 
 **A reopened project holds no history in memory.** The first `run.residuals` for a finished run with
 a job reads the agent's `monitors/residuals.jsonl` back on a worker thread and answers
 `loading: true` with no blocks until it is in; the front end asks again every two seconds.
+
+### `run.report` and its figures
+
+`run.report {run?, notes?, figures?}` writes one self-contained HTML file beside the run's field cache
+and answers `{run, path, bytes, figures}`. It prints the set-up (the model's as it is now, with a
+sentence when it has changed since the run), the mesh and its quality, the pictures, the fields'
+ranges, the final residuals, the monitors' last values, the measured data and the plots, in that order.
+`figures` is `[{caption, kind: "view" | "plot", data}]`, `data` a PNG in base64: at most 40, 4 MB each
+and 10 MB together, each checked by its signature and header (`run.report_figure`). SVG is refused,
+because a report is opened in a browser and an SVG can carry a script. `GET /api/results/report/{run}`
+builds the report without pictures; `?written=1` downloads the file the command last wrote.
+
+### Measured data and wall profiles (`results.*`)
+
+`results.reference_add {name, plot, field, axis?, text | data, x_column, y_column, x_units?, y_units?,
+source?}` keeps two columns of a table as a `reference_data` node at `/reference_data/<id>`. `data` is a
+file's bytes in base64 (512 KB, UTF-8, or UTF-16 with its mark). The node stores `points: {x, y}` in SI
+(5000 at most), the units they were given in and the file's name, never its path. `plot` is `line`,
+`wall`, `wall_plus`, `xy` (with `axis`) or `history`. `reference_preview` reads a table without storing
+it, `reference_list` and `reference_remove` are what they say, and `reference_compare {reference, x, y,
+units}` answers computed minus measured: `max`, `rms`, `mean`, and `outside`, the measured points past
+the curve, which are left out.
+
+`results.wall_profile {patch, point, field, run?, length?}` cuts the fluid with one plane that holds the
+wall's normal at the point (the slice cut, cached with the others) and reads the line off the cut's
+triangles. `plus` is the profile in wall units, or null with the reason in `plus_why`.
 
 ## The executor
 
@@ -336,3 +420,43 @@ does not read as numbers is skipped, and past 20,000 rows every n-th is kept. Th
 each value column against the first. Checked on the source tree's `incompressibleFluid/boxTurb16`:
 its energy spectrum `graphs/<time>/Ek.xy` as `k` and `E(k)`.
 
+## Exports
+
+`stokes/api/commands/export.py` (and `export_results.py` for the CSV tables), the worker
+`stokes/run/exporter.py`, the parts from a host `stokes/run/export_case.py`, the agent's packing
+`agent/stokes_agent/export.py`. None changes the model; none is journaled.
+
+| Command | Parameters | Writes |
+|---|---|---|
+| `case.export` | `path`, `folder`, `run` or `case`, `times` = none \| latest \| all, `wait` | `0`, `constant` with the mesh, `system`, `README.txt` with the commands. No `run`: the set-up as it is now, with `run.start`'s refusals |
+| `mesh.export` | `path`, `folder`, `formats` of polymesh, stl, vtk, `wait` | `constant/**/polyMesh`; `boundary/<patch>.stl` (metres); `VTK/` |
+| `results.export` | `path`, `folder`, `run`, `tables` = true, `points` = false, `fields` = none \| latest \| all, `wait` | `surfaces.csv`, `streams.csv`, `residuals.csv`, `monitors/*.csv`; `points/<surface>.csv`; `VTK/results.pvd` with `.vtu` and `.vtp` files |
+| `export.status`, `export.cancel` | `export` (default: the newest, the running one) | |
+
+`path` is a new folder, or a name ending in `.zip`, inside `folder` (an existing folder; default the
+project's). A target that holds anything is refused (`export.target_exists`) and never replaced. The
+files are built in a hidden `.x_<id>.part` folder beside the target and renamed at the end, so a
+failure or a cancel leaves nothing. One export runs at a time per session (`export.busy`).
+
+The reply is `{export, kind, label, state, stage, fraction, path, files, bytes, notes, code,
+message}`. Events: `export.progress {export, kind, label, stage, fraction}` (10 Hz at most), then
+`export.done`, `export.failed` or `export.cancelled`. Codes: `export.nothing`, `export.too_large`,
+`export.agent_old`, `export.not_found`, `run.not_finished`.
+
+CSV files are UTF-8 with a byte-order mark; values are SI with the units in the header (`p_in [Pa]`);
+a missing value is an empty cell. The surface tables are at the time the results show (`notes` says
+which). Monitors keep every row up to 64 MB of file.
+
+## The queue
+
+ADR-0023, addendum 2026-12-15; `stokes/run/queue.py`.
+
+| Command | Parameters | Result |
+|---|---|---|
+| `run.start` | `queue: true` | `{run, state: "waiting", name, entry, ...}` when something solves or waits, else a start as usual. Not with `case` or `wait` |
+| `run.queue` | | `{running, waiting, done}`: `[{id, kind: run \| study, label, state, run, error}]` |
+| `run.queue_move` | `entry`, `place` (0 is next) | as `run.queue` |
+| `run.queue_cancel` | `entry` | as `run.queue` |
+
+Event: `run.queue_changed` {waiting}. Code: `run.queue`. The list is the session's: a run that has not
+started is gone when the project closes.

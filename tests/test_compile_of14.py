@@ -249,7 +249,6 @@ def test_a_pressure_outlet_is_written_as_p_over_rho() -> None:
     (
         ("cyclic", "cyclic"),
         ("interface", "patch"),
-        ("pressure_inlet", "patch"),
     ),
 )
 def test_an_unsupported_kind_is_refused(kind: str, patch_type: str) -> None:

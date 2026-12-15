@@ -53,7 +53,9 @@ from stokes.compile.parallel import (
     decompose_step,
     reconstruct_mesh_step,
 )
+from stokes.mesh.drivers.refine_entries import snappy_geometry, snappy_regions
 from stokes.mesh.errors import MeshInvalid
+from stokes.mesh.inner_zones import InnerZone
 from stokes.mesh.levels import level_for, level_pair
 from stokes.mesh.two_d import BACK as TWO_D_BACK
 from stokes.mesh.two_d import FRONT as TWO_D_FRONT
@@ -297,6 +299,8 @@ class SnappySnapshot:
     #: OF14 tutorials' 65 and is what the quality card's verdict is computed from.
     max_non_ortho: float = 65.0
     max_skewness: float = 4.0
+    #: The refinement volumes and near-face regions, as `stokes.mesh.refinements.region_records`
+    #: gives them; the basis hashes them in its `sizing` part.
     refinement_regions: tuple[dict[str, Any], ...] = field(default=())
     #: The resolved per-wall layer counts (brief M-504): surface name -> count, walls only, an
     #: override kept even at 0 (an explicit "none"), and `unassigned` present when it exists and
@@ -390,6 +394,8 @@ class SnappySnapshot:
     interfaces: tuple[tuple[str, str], ...] = ()
     #: Region name -> the patches its body's faces became (its tags, and `unassigned`).
     region_patches: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    #: The bodies laid inside the flow (ADR-0057), each a cell zone of its host's own mesh.
+    inner_zones: tuple[InnerZone, ...] = ()
 
     @property
     def bbox(self) -> tuple[float, float, float, float, float, float]:
@@ -503,6 +509,7 @@ def steps(snap: SnappySnapshot) -> list[dict[str, Any]]:
         # `constant/<region>/polyMesh`. The whole mesh stays in `constant/polyMesh`.
         if any(zone.seeds for zone in snap.zones):
             run.append({"name": "topoSet", "argv": ["topoSet"], "timeout_s": 600})
+        run.extend(_inner_zone_step(snap, "fold_zones"))
         openings = _zone_openings(snap)
         if openings:
             # **Sealed pockets leave the fluid** (`stokes_agent.zones`): a piece of a fluid zone
@@ -530,7 +537,18 @@ def steps(snap: SnappySnapshot) -> list[dict[str, Any]]:
                 "parse": "splitMeshRegions",
             }
         )
+        run.extend(_inner_zone_step(snap, "region_zones"))
     return run
+
+
+def _inner_zone_step(snap: SnappySnapshot, op: str) -> list[dict[str, Any]]:
+    """The agent's action on the inside zones of a multi-region mesh (`stokes_agent.inner_zones`),
+    by inside zone and host: folded into the host before the split, set apart again after it."""
+    hosts = {zone.name: zone.host for zone in snap.inner_zones}
+    if not hosts:
+        return []
+    name = "foldZones" if op == "fold_zones" else "regionZones"
+    return [{"name": name, "argv": [], "timeout_s": 900, "action": {"op": op, "zones": hosts}}]
 
 
 def _is_first_height(settings: dict[str, Any]) -> bool:
@@ -927,6 +945,8 @@ def _snappy_dict(snap: SnappySnapshot) -> str:
         (
             *(_geometry_entry(s) for s in snap.surfaces),
             *(_geometry_entry(_zone_surface(z)) for z in snap.zones if z.file),
+            *(_geometry_entry(Surface(name=z.name, file=z.file)) for z in snap.inner_zones),
+            *snappy_geometry(snap.refinement_regions),
         )
     )
     controls = _castellated_controls(snap)
@@ -1017,21 +1037,9 @@ def _castellated_controls(snap: SnappySnapshot) -> Dict:
             for s in snap.surfaces
         )
         + tuple(_zone_refinement(z) for z in snap.zones if z.file)
+        + tuple(_inner_refinement(z) for z in snap.inner_zones)
     )
-    regions = Dict(
-        tuple(
-            Entry(
-                str(r.get("name", "region")),
-                Dict(
-                    (
-                        Entry("mode", Word(str(r.get("mode", "inside")))),
-                        Entry("levels", Tuple_(tuple(Raw(_num(v)) for v in r.get("levels", ())))),
-                    )
-                ),
-            )
-            for r in snap.refinement_regions
-        )
-    )
+    regions = snappy_regions(snap.refinement_regions)
     return Dict(
         (
             Comment("Refinement: curvature via resolveFeatureAngle + level (min max)"),
@@ -1073,6 +1081,27 @@ def _zone_refinement(zone: Zone) -> Entry:
                 Entry("cellZone", Word(zone.name)),
                 Entry("mode", Word("insidePoint")),
                 Entry("insidePoint", _vec(zone.inside_point)),
+            )
+        ),
+    )
+
+
+def _inner_refinement(zone: InnerZone) -> Entry:
+    """An inside zone's `refinementSurfaces` entry (ADR-0057): its faces stay internal (a face zone
+    with no patch type) and its cells take the zone's name."""
+    return Entry(
+        zone.name,
+        Dict(
+            (
+                Entry("level", Tuple_((Raw(str(zone.level_min)), Raw(str(zone.level_max))))),
+                Entry("faceZone", Word(zone.name)),
+                Entry("cellZone", Word(zone.name)),
+                Entry("mode", Word(zone.mode)),
+                *(
+                    (Entry("insidePoint", _vec(zone.inside_point)),)
+                    if zone.mode == "insidePoint"
+                    else ()
+                ),
             )
         ),
     )

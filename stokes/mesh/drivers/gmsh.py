@@ -337,7 +337,19 @@ def _sizes(snap: Any, surfaces: list[Any], count: int, kept: bool = False) -> li
         "Mesh.MeshSizeMin = 0;",
         "Mesh.MeshSizeFromCurvature = 0;",
     ]
-    finer = [(i, s) for i, s in enumerate(surfaces) if 0.0 < float(s.requested) < base]
+    # Each surface's bands: its own size at the wall, and each near-face region's out to its
+    # distance. A band is one `Threshold` on the surface's `Distance`; `Min` takes the finest.
+    bands: dict[int, list[tuple[float, float]]] = {}
+    for i, s in enumerate(surfaces):
+        own = [(float(s.requested), 0.0)] if 0.0 < float(s.requested) < base else []
+        own += [
+            (float(r["size"]), float(r["distance"]))
+            for r in snap.refinement_regions
+            if r["shape"] == "near" and r["surface"] == str(s.name) and float(r["size"]) < base
+        ]
+        if own:
+            bands[i] = own
+    finer = [(i, surfaces[i]) for i in bands]
     if not finer or kept:
         return out
     out += ["Mesh.MeshSizeFromPoints = 0;", "Mesh.MeshSizeExtendFromBoundary = 0;"]
@@ -346,23 +358,29 @@ def _sizes(snap: Any, surfaces: list[Any], count: int, kept: bool = False) -> li
     thresholds: list[int] = []
     field = 0
     for index, surface in finer:
-        size = float(surface.requested)
+        size = min(band for band, _ in bands[index])
         extent = _extent(snap.stl_files.get(f"{GEOMETRY_DIR}/{surface.file}", ""))
         sampling = int(min(MAX_SAMPLING, max(MIN_SAMPLING, math.ceil(2.0 * extent / size))))
-        distance, threshold = field + 1, field + 2
-        field = threshold
-        thresholds.append(threshold)
+        distance = field + 1
         out += [
             f"Field[{distance}] = Distance;",
             f"Field[{distance}].SurfacesList = {{tag_{index}()}};",
             f"Field[{distance}].Sampling = {sampling};",
-            f"Field[{threshold}] = Threshold;",
-            f"Field[{threshold}].InField = {distance};",
-            f"Field[{threshold}].SizeMin = {_num(size)};",
-            f"Field[{threshold}].SizeMax = {_num(base)};",
-            f"Field[{threshold}].DistMin = {_num(inner)};",
-            f"Field[{threshold}].DistMax = {_num(inner + GRADING_CELLS * base)};",
         ]
+        field = distance
+        for band, reach in bands[index]:
+            threshold = field + 1
+            field = threshold
+            thresholds.append(threshold)
+            start = max(inner, reach)
+            out += [
+                f"Field[{threshold}] = Threshold;",
+                f"Field[{threshold}].InField = {distance};",
+                f"Field[{threshold}].SizeMin = {_num(band)};",
+                f"Field[{threshold}].SizeMax = {_num(base)};",
+                f"Field[{threshold}].DistMin = {_num(start)};",
+                f"Field[{threshold}].DistMax = {_num(start + GRADING_CELLS * base)};",
+            ]
     minimum = field + 1
     out += [
         f"Field[{minimum}] = Min;",
@@ -579,6 +597,13 @@ def _validate(snap: Any) -> None:
     # **The same range checks as snappy's layers** (the M-504 review's F2): a loaded project
     # skips the parameter hooks, so the writer re-checks every value it is about to emit.
     _validate_layers(snap)
+    if snap.refinement_regions and uses_tessellation(snap):
+        # The kept triangles are the wall cells and no size field is written (`_sizes`).
+        raise MeshInvalid(
+            "Gmsh keeps this part's own triangles as the wall mesh, so it cannot refine near a "
+            "boundary: remove the refinement, or choose snappyHexMesh or a cfMesh type",
+            details={"code": "mesh.refinement_unsupported", "mesher": "gmsh"},
+        )
     if layered(snap) > 0:
         _validate_layered(snap)
 

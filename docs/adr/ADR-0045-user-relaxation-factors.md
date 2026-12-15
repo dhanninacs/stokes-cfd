@@ -52,3 +52,11 @@ decision 9).
   touching the written case.
 - `ParamSpec.optional` is available for any other "leave it to the engine" number.
 - The Guided flow does not show the factors; they are an Advanced setting.
+
+## Addendum (2026-12-15): the engine's own value is shown, and smaller factors are proposed
+
+`stokes.compile.relaxation` states each engine's own factors once, checked against every writer by
+`tests/test_relaxation_defaults.py`; `solve.relaxation` answers those this set-up reads, which the
+Guided Run card shows as placeholders. After a divergence `run.diagnose` proposes the next step down:
+0.3 for pressure and 0.7 for the equations first (the classic SIMPLE pair), then 30 % lower each time,
+never under 0.1. These are starting points and are to be checked by a person.

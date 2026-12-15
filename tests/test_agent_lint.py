@@ -257,7 +257,14 @@ def test_the_allowed_lists_are_the_installs() -> None:
     provides — the brief
     called the first `flowRatePatch`, which is not a name the install has. `stopAtFile`
     (`caseDicts/functions/control/stopAtFile`) is the graceful Stop every case carries."""
-    assert {"patchAverage", "patchFlowRate", "stopAtFile", "fieldAverage"} == ALLOWED_INCLUDE_FUNC
+    monitors = {
+        *("probes", "patchIntegrate", "patchDifference", "volAverage", "cellMin", "cellMax"),
+        *("mag", "forcesIncompressible", "forcesCompressible"),
+        *("volIntegrate", "interfaceHeight"),  # ADR-0059
+    }
+    own = {"patchAverage", "patchFlowRate", "stopAtFile", "fieldAverage"}
+    own.add("wallHeatFlux")  # ADR-0058: the heat of each wall of a case with radiation
+    assert own | monitors == ALLOWED_INCLUDE_FUNC
     # ADR-0024 §1.8: two EXACT names, not a prefix a `..` can walk out of.
     assert ALLOWED_INCLUDE_ETC == (
         "caseDicts/setConstraintTypes",

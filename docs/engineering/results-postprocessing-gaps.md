@@ -27,6 +27,7 @@ Legend: **had** = in Stokes before this change; **new** = added here; **gap** = 
 | Contours, filled | `graphics.contour filled`, colour map, levels (`colormap size`) | Surface and Slice looks, smooth or 8/16 bands | had |
 | Contours, lines | `contour_lines`, filled off | Full mode's slice switch only | **new** in Guided: Lines on the slice, at the band edges, neutral colour over the fill; `results.contour_lines` for any patch or slice (API, MCP) |
 | Range | Auto range, Global Range off, Clip to Range, min/max | Auto (1–99 %), Locked, Manual | **new** Fit: area-weighted robust range of what is on screen (`results.range`). Clip to range: gap |
+| Where the minimum and maximum are | min/max location | none | **new** `results.extrema`: value, point and surface of each end, over the surfaces named and any cuts (`planes`); the Results marks use it on what is on screen. The volume between the surfaces is not searched |
 | Node vs cell values | `node_values` | point values only | gap (the field cache holds point values) |
 | Log scale, number format | `colormap log_scale`, `format` | format and digits in Full mode | log scale: gap |
 | Vectors | `graphics.vector` scale, skip, colour by | volume lattice, on a slice, scale, density | had; colour by another field: gap |
@@ -35,7 +36,9 @@ Legend: **had** = in Stokes before this change; **new** = added here; **gap** = 
 | Iso-surfaces | `iso_surface` | p and T on the host | had |
 | Planes, lines, points | `plane_surface`, `line_surface`, `rake_surface`, `point_surface` | slices, Line (two clicks), probe | had |
 | Iso-clip | `iso_clip` | none | gap |
-| XY plot along a line | `xy_plot` on a line surface | Line plot, CSV, PNG | had |
+| XY plot along a line | `xy_plot` on a line surface | Line plot, CSV, PNG, SVG | had |
+| Boundary-layer profile | `xy_plot` on a line from a wall | none | **new** `results.wall_profile`: along the wall's normal from a picked point, linear or log, y+ and u+ |
+| Measured data on a plot | `xy_plot` *Load File* | none | **new** `results.reference_*`: points on line, wall, XY and history plots, kept with the project, largest and RMS difference |
 | XY plot on a surface | `xy_plot` with `plot_direction` | none | **new** `results.surface_plot`: x, y, z or radius from the surface's own axis, several surfaces as series |
 | Histogram | `plot.histogram` | mesh quality only | **new** `results.histogram`, area-weighted |
 | Surface integrals | `report.surface_integrals`: area, area- and mass-weighted average, facet/vertex min/max/avg, flow rate, mass flow, sum, integral, standard deviation, uniformity index (area, mass) | pressure drop inlet→outlet; monitor table of flow rate and mean p | **new** `results.surface_integrals`: all of these on any patch or the slice, per surface and net, units, CSV |
@@ -47,7 +50,7 @@ Legend: **had** = in Stokes before this change; **new** = added here; **gap** = 
 | Transient results | solution animation, time step selector, `animations.playback` | `run.time` (any written time), Case card only | **new** Guided Time row: slider over written times, step, Play (waits for each frame), Loop; History labels its axis in seconds for a transient run |
 | Turbulence and mean fields | any solver field, `UMean` from `fieldAverage` | `U`, `U_mag`, `p` (`T`) only | **new** the agent reads `UMean` (+ `UMean_mag`), `pMean`, `kMean`, `nutMean`, `TMean`, `k`, `epsilon`, `omega`, `nut` when present, with units |
 | Transient write history | `purgeWrite`, autosave | `purgeWrite 2` in every writer | **gap, blocking**: a transient run keeps only its last two time directories, so playback has two frames. The compile `controlDict` must keep every written time for transient runs |
-| Animation export | `solution_animations`, `videoexport`, Discovery `SaveAnimationToFile` | PNG export of one frame | gap |
+| Animation export | `solution_animations`, `videoexport`, Discovery `SaveAnimationToFile` | PNG export of one frame | **new** the written times, an orbit, a slice sweep or a moving iso value as numbered PNGs in a ZIP and a WebM (VP9, the browser's own encoder). MP4: gap |
 | Scenes, saved views | `scene`, `views save_view` | `view.save` (camera and looks) | had |
 | Quick probe, pinned probes | Discovery (*inferred*), Fluent probe | Probe on click, one value | pinned probes: gap |
 | Charts, dashboard | Discovery `ResultCharts`, monitor dashboard | residuals, Line, now the Analyse tabs | had / new |
@@ -81,4 +84,4 @@ every patch once).
 3. Report definitions written into the case (`surfaceFieldValue`, `forces`) from a `report_definition` node, so
    any surface integral is plotted against iteration while the run goes.
 4. Volume integrals and forces/moments.
-5. Animation export (frames to PNG/MP4) from the Time row.
+5. An MP4 of an animation (H.264 needs an encoder every window has, and an MP4 writer).

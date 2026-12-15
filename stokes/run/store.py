@@ -56,9 +56,21 @@ from stokes.geometry.errors import MeshFormatError
 from stokes.log import fields
 from stokes.mesh.errors import MeshInvalid
 from stokes.model.ids import new_id
+from stokes.run.diagnose import lost
 from stokes.run.errors import RunError
 from stokes.run.fields import SLICE, SLICE_INDEX, RunFieldsInvalid, field_array, read_header
+from stokes.run.pace import FIT_WINDOW, pace
 from stokes.run.planes import MAX_CONCURRENT_CUTS
+from stokes.run.pressure import (
+    KINEMATIC_UNITS,
+    PASCAL,
+    PRESSURE_FIELDS,
+    in_pascals,
+    known_density,
+    monitors_in_pascals,
+    pressure_density,
+    scaled_range,
+)
 from stokes.run.records import (
     EXTERNAL_ENGINE,
     FIELD_STATES,
@@ -335,7 +347,7 @@ class RunStore:
         name; this is the store's own method and the call site reads better for the rename.
         """
         with self._lock:
-            return [self._records[run_id].to_dict() for run_id in reversed(self._order)]
+            return [_shown(self._records[run_id]) for run_id in reversed(self._order)]
 
     #: The brief's spelling, kept working for callers that use it.
     def list(self) -> list[dict[str, Any]]:
@@ -362,7 +374,18 @@ class RunStore:
             raise RunNotFound(f"no run {run_id or '(current)'}")
         with self._lock:
             extra = dict(self._live.get(found.id, {})) if hasattr(self, "_live") else {}
-        return {**found.to_dict(), **extra}
+            blocks = list((self._history.get(found.id, {}).get("blocks") or [])[-FIT_WINDOW:])
+        if found.state == "running":
+            extra["diverged"] = lost(blocks)
+            # How fast it goes and how long it has left (`stokes.run.pace`); null until it shows.
+            extra["pace"] = pace(
+                blocks,
+                limit=found.limit,
+                target=found.target,
+                end_time=found.end_time,
+                transient=found.transient,
+            )
+        return {**_shown(found), **extra}
 
     def residuals(self, run_id: str | None = None, since: int = 0) -> dict[str, Any]:
         """The residual history from the block after `since`.
@@ -520,11 +543,17 @@ class RunStore:
         if not record.created:
             record.created = datetime.now(UTC).isoformat(timespec="seconds")
         with self._lock:
-            if record.id not in self._records:
+            new = record.id not in self._records
+            if new:
                 self._order.append(record.id)
             self._records[record.id] = record
             self._history.setdefault(record.id, _empty_history())
         self._write(record)
+        if new:
+            # **The front end follows a run by its events** (`run.started`, then `run.residual`): a
+            # run started by anyone else - an agent through the API or MCP, another window - was
+            # never announced, so the app kept charting the previous run until it was reloaded.
+            self._emit("run.started", {"run_id": record.id})
         return record
 
     def update(self, run_id: str, **changes: Any) -> RunRecord | None:
@@ -597,6 +626,17 @@ class RunStore:
         for block in blocks[:MAX_HISTORY]:
             self.append_residual(run_id, block)
 
+    def promote(self, run_id: str) -> None:
+        """Make a finished run the current one again, so what reads "the run" reads this."""
+        from datetime import UTC, datetime
+
+        with self._lock:
+            if run_id not in self._records or self.running() is not None:
+                return
+            self._order.remove(run_id)
+            self._order.append(run_id)
+        self.update(run_id, created=datetime.now(UTC).isoformat(timespec="seconds"))
+
     def clear(self, run_id: str) -> bool:
         """Forget a record and remove its folder, **and its cached fields** (T-216).
 
@@ -630,7 +670,10 @@ class RunStore:
         with self._lock:
             for run_id in reversed(self._order):
                 found = self._records[run_id]
-                if found.basis == basis and found.successful:
+                # A transient run started from another's fields has another history than the same
+                # case started afresh, so it does not stand in for it; a steady one ends the same.
+                history = bool(found.started_from) and found.transient
+                if found.basis == basis and found.successful and not history:
                     return found
         return None
 
@@ -735,6 +778,7 @@ class RunStore:
         history: Sequence[dict[str, Any]],
         monitors: dict[str, Any],
         status: dict[str, Any],
+        user_monitors: builtins.list[dict[str, Any]] | None = None,
     ) -> None:
         """End a run: the state, the numbers, and the history from the agent's own file.
 
@@ -757,7 +801,10 @@ class RunStore:
             return
         if history:
             self.replace_history(run_id, history)
-        converged = bool(report.get("converged"))
+        # A monitor whose criterion ended the run is a convergence too (ADR-0023 addendum
+        # 2026-12-15); the record says which, so no reader takes it for the residual target.
+        converged_on = [str(name) for name in report.get("converged_on") or []]
+        converged = bool(report.get("converged")) or bool(converged_on)
         iterations = int(report.get("iterations") or 0)
         last = dict(report.get("last_residuals") or {})
         if not last:
@@ -788,7 +835,16 @@ class RunStore:
             # 2026-11-24): a time-accurate run has no convergence to reach, so "not converged"
             # said something untrue about it. A stopped one keeps `done_unconverged` (it is a
             # result to resume), and so does one that ended early.
-            simulated = found.transient and not found.stopped and _reached(sim_time, found.end_time)
+            # **The solver's own `End` too**: it stops within half a step of the end time, which a
+            # resumed run with an adaptive step does not land on (measured: 2.9970 of 3 s).
+            simulated = (
+                found.transient
+                and not found.stopped
+                and (
+                    _reached(sim_time, found.end_time)
+                    or (bool(report.get("ended")) and sim_time >= 0.99 * found.end_time)
+                )
+            )
             final = "done" if converged or ended or meshed or simulated else "done_unconverged"
             # **A SECOND finish must not downgrade a converged run.** An empty report means the read
             # raced or failed, not that the solver failed to converge — and a run already
@@ -841,6 +897,8 @@ class RunStore:
             sim_time=sim_time,
             last_residuals=last,
             monitors=monitors,
+            converged_on=converged_on,
+            **({"user_monitors": user_monitors} if user_monitors is not None else {}),
             timings={"seconds": seconds} if seconds is not None else {},
             # **A fetch failure does not change the run's state, but it does get reported.** The
             # solve worked and its fields exist on the host, so the terminal state stays `done`; the
@@ -856,6 +914,7 @@ class RunStore:
                 "state": final,
                 "seconds": seconds,
                 "converged": converged,
+                "converged_on": converged_on,
             },
         )
 
@@ -1361,9 +1420,11 @@ class RunStore:
             self._field_views[key] = (stamp, view, header)
             self._field_views.move_to_end(key)
             while len(self._field_views) > FIELD_LRU:
-                # `popitem` gives `(key, (stamp, view, header))`, so the view is `[1][1]`.
-                evicted = self._field_views.popitem(last=False)
-                self._close_view(evicted[1][1])
+                # **Dropped, not released**: another request may be reading this view now, and a
+                # release under it answered that request with a 500 ("operation forbidden on
+                # released memoryview object", measured 2026-12-15 on a slice swept through a
+                # duct). The mapping closes with its last reader, as reference counting does.
+                self._field_views.popitem(last=False)
         return view, header
 
     def _close_view(self, view: memoryview) -> None:
@@ -1387,7 +1448,9 @@ class RunStore:
         if record is None:
             return None
         try:
-            return self._load_fields(run_id)
+            data, header = self._load_fields(run_id)
+            # An incompressible run's pressure in Pa, when the run's own density is on its record.
+            return data, in_pascals(header, pressure_density(record))
         except (OSError, MeshFormatError, MeshInvalid):
             # **A missing cache file is an answer, not an error**: a reopened project whose cache
             # was cleaned up serves `surfaces: "missing"` and 404s, which is what the client shows.
@@ -1454,6 +1517,7 @@ class RunStore:
         if loaded is None:
             return None
         data, header = loaded
+        header = in_pascals(header, pressure_density(self.record(run_id)))
         index = self._patch_index(header, target)
         if index is None:
             return None
@@ -1865,8 +1929,10 @@ class RunStore:
         from stokes.run.iso import ISO_SUFFIX, check_reply
         from stokes.run.planes import iso_from_header, iso_key
 
-        key = iso_key(request.field, request.value)
-        path = self.iso_path(request.run, request.field, request.value)
+        # **The host and the cache know the solver's own number**: a pressure asked for in Pa is
+        # cut at its kinematic value, so the case on disk is read as it was written.
+        key = iso_key(request.field, request.solver_value)
+        path = self.iso_path(request.run, request.field, request.solver_value)
         loaded = self._load_slice_file(request.run, path)
         if loaded is not None:
             stored = iso_from_header(loaded[1])
@@ -1879,7 +1945,7 @@ class RunStore:
             return None
         cut_request = _CutRequest(
             "iso.cut",
-            {"field": request.field, "value": request.value},
+            {"field": request.field, "value": request.solver_value},
             f"iso-{key}",
             accept=check_reply,
             suffix=ISO_SUFFIX,
@@ -1901,7 +1967,7 @@ class RunStore:
         _data, header = loaded
         entry = header.get("slice")
         check_triangles(int(entry.get("triangles") or 0) if isinstance(entry, dict) else 0)
-        return summary(request, header, iso_key(request.field, request.value))
+        return summary(request, header, iso_key(request.field, request.solver_value))
 
     def iso_failure(self, request: IsoRequest) -> str:
         """Why the last cut of this surface failed on the host, or "" when it did not."""
@@ -1909,7 +1975,7 @@ class RunStore:
 
         with self._lock:
             return self._slice_errors.get(
-                (request.run, f"iso-{iso_key(request.field, request.value)}"), ""
+                (request.run, f"iso-{iso_key(request.field, request.solver_value)}"), ""
             )
 
     def trace_streamlines(
@@ -2093,6 +2159,7 @@ class RunStore:
                 "surfaces": "missing",
             }
         _data, header = loaded
+        density = pressure_density(found)
         ranges = self._ranges(header)
         percentiles = self._percentiles(header)
         volume = self._volume_ranges(header)
@@ -2124,7 +2191,17 @@ class RunStore:
             for entry in entries:
                 over = time_ranges.field_entry(cached, str(entry["name"]))
                 if over is not None:
-                    entry["all_times"] = over
+                    # The file holds the solver's own numbers; the entry's unit says which were
+                    # turned into pascals.
+                    entry["all_times"] = scaled_range(over, density if _in_pascals(entry) else None)
+        for entry in entries:
+            if density is not None and _in_pascals(entry):
+                # The solver's own p/rho, for a tooltip beside the pascals.
+                entry["kinematic"] = {
+                    "units": KINEMATIC_UNITS,
+                    "min": entry["min"] / density,
+                    "max": entry["max"] / density,
+                }
         return {
             "run": found.id,
             "time": time_value,
@@ -2137,6 +2214,8 @@ class RunStore:
             "slice_skipped": self._slice_skipped(header),
             "surfaces": "ok",
             "two_d": self.two_d(),
+            # kg/m3, the density the run was started with; null when it was not kept.
+            "density": known_density(found),
         }
 
     def two_d(self) -> bool:
@@ -2599,9 +2678,19 @@ class RunStore:
                 self._live_state(
                     run_id, fraction=self._fraction(data), message=str(data.get("message") or "")
                 )
+        elif name == "monitor.converged":
+            # The solver has been asked to write and end; the record's own `converged_on` comes
+            # with the report (`finish`).
+            names = ", ".join(str(n) for n in data.get("monitors") or [])
+            with self._lock:
+                self._live_state(run_id, message=f"converged on {names}")
         elif name == "monitor.residual":
-            for block in data.get("blocks") or [data]:
+            blocks = data.get("blocks") or [data]
+            for block in blocks:
                 self.append_residual(run_id, block)
+            # The live chart's feed (the front end's `run.residual`); `run.residuals` stays the
+            # catch-up for a client that joins late.
+            self._emit("run.residual", {"run_id": run_id, "blocks": list(blocks)})
             # **The count is the number of BLOCKS**, which is what the history now holds —
             # reading the
             # old `"iterations"` key returned 0 on every event, so a finished run reported no
@@ -2628,6 +2717,20 @@ class RunStore:
             self._live: dict[str, dict[str, Any]] = {}
         entry = self._live.setdefault(run_id, {})
         entry.update({key: value for key, value in fields.items() if value is not None})
+
+
+def _shown(record: RunRecord) -> dict[str, Any]:
+    """A record as `run.status` and `run.list` answer it: what is on disk, plus each opening's mean
+    pressure in Pa (`p_mean_pa`) for an incompressible run whose density is known."""
+    data = record.to_dict()
+    data["monitors"] = monitors_in_pascals(data.get("monitors"), pressure_density(record))
+    return data
+
+
+def _in_pascals(entry: dict[str, Any]) -> bool:  # Any: a `run.fields` entry
+    """Whether this is a pressure shown in Pa (for a run with a `pressure_density`, a converted
+    one: `stokes.run.pressure.in_pascals`)."""
+    return str(entry.get("name")) in PRESSURE_FIELDS and str(entry.get("units")) == PASCAL
 
 
 def _vector(value: Any) -> list[float] | None:

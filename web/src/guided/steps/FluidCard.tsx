@@ -7,8 +7,11 @@
  * its reference temperature.
  */
 import { useEffect, useMemo, useState } from "react";
+import BodyZones from "../../panels/BodyZones";
+import { zoneBodyIds } from "../../panels/zonesModel";
 import { useMaterialMenu } from "../../panels/MaterialMenu";
-import { useStore } from "../../state/store";
+import MaterialQuickEdit from "../../panels/MaterialQuickEdit";
+import { findNode, useStore } from "../../state/store";
 import { Button } from "../../components/ui";
 import GuidedCard from "../GuidedCard";
 import { Chips, ErrorLine, Note, type Choice } from "../controls";
@@ -35,7 +38,11 @@ export default function FluidCard({ step }: { step: GuidedStep }) {
     return body?.region !== undefined && first !== null && body.region.id !== first.id ? null : first;
   }, [tree, body]);
   // Every other body that is not left out: a second stream, or the wall between the streams.
-  const others = useMemo(() => bodies.filter((b) => b.id !== body?.id && b.role !== "left_out" && b.role !== "hole"), [bodies, body]);
+  // A body a zone lays inside the flow only marks a volume of it, so it has no material of its own.
+  const others = useMemo(() => {
+    const inside = zoneBodyIds(tree);
+    return bodies.filter((b) => b.id !== body?.id && b.role !== "left_out" && b.role !== "hole" && !(b.region === undefined && inside.has(b.id)));
+  }, [tree, bodies, body]);
   const action = useAction();
   const menu = useMaterialMenu();
   const [readout, setReadout] = useState("");
@@ -43,6 +50,8 @@ export default function FluidCard({ step }: { step: GuidedStep }) {
   // The density and the viscosity of the chosen material, read when the material changes.
   const materialId = region?.materialId ?? null;
   const refTemperature = region?.refTemperature ?? 300;
+  const materialNode = findNode(tree, materialId);
+  const [editing, setEditing] = useState(false);
   useEffect(() => {
     setReadout("");
     if (materialId === null) return;
@@ -53,7 +62,7 @@ export default function FluidCard({ step }: { step: GuidedStep }) {
     return () => {
       live = false;
     };
-  }, [materialId, refTemperature]);
+  }, [materialId, refTemperature, materialNode]);
 
   if (body === null) {
     return (
@@ -97,6 +106,12 @@ export default function FluidCard({ step }: { step: GuidedStep }) {
         <div className="guided-readout" data-ws="guided-material">
           <strong>{region.materialName}</strong>
           {readout !== "" && <span className="muted">{readout}</span>}
+          {materialNode !== null && (
+            <Button className="mt-1 self-start" aria-expanded={editing} onClick={() => setEditing(!editing)} data-ws="guided-edit-properties">
+              Edit properties
+            </Button>
+          )}
+          {editing && materialNode !== null && <MaterialQuickEdit key={materialNode.id} material={materialNode} refTemperature={refTemperature} />}
         </div>
       ) : (
         <Note tip={`Water and Air are one press each; Browse opens the whole library for ${body.name}.`}>Choose the fluid for {body.name}</Note>
@@ -117,6 +132,8 @@ export default function FluidCard({ step }: { step: GuidedStep }) {
         </div>
       )}
       <FlowOptions />
+      <span className="guided-cap">Heat, porous, rotating</span>
+      <BodyZones bodies={bodies} />
       <ErrorLine text={action.error} />
       {menu.menu}
       {menu.dialog}

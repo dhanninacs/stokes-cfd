@@ -23,14 +23,23 @@ from stokes.physics.conditions.catalogue import KINDS, ConditionSpec, ParamUse, 
 ADR_KINDS = [  # ADR-0022 decision 2.3: id, label, family, tag colour, glyph
     ("velocity_inlet", "Velocity inlet", "inlet", "#d64f4f", "arrow_in"),
     ("mass_flow_inlet", "Mass-flow inlet", "inlet", "#d64f4f", "arrow_in"),
+    ("volume_flow_inlet", "Volumetric-flow inlet", "inlet", "#d64f4f", "arrow_in"),
     ("pressure_inlet", "Pressure inlet", "inlet", "#d64f4f", "arrow_in"),
     ("pressure_outlet", "Pressure outlet", "outlet", "#3b82c4", "arrow_out"),
+    # ADR-0022 addendum 2026-12-15: an outlet that takes a given flow.
+    ("mass_flow_outlet", "Mass-flow outlet", "outlet", "#3b82c4", "arrow_out"),
     ("wall", "Wall", "wall", "#7f8c99", "none"),
     ("symmetry", "Symmetry", "constraint", "#a275c9", "plane"),
     ("cyclic", "Cyclic", "constraint", "#e0803a", "pair"),
     ("interface", "Fluid-solid interface", "interface", "#5aa452", "diamond"),
+    # The device pair (ADR-0022 addendum 2026-12-13): a rack, fan coil or in-row cooler.
+    ("device_intake", "Device intake", "outlet", "#3b82c4", "arrow_out"),
+    ("device_exhaust", "Device exhaust", "inlet", "#d64f4f", "arrow_in"),
 ]
 TURBULENCE = ("turbulence", "intensity", "viscosity_ratio", "length_scale")
+SHAPE = ("inlet_profile", "swirl_speed")  # ADR-0022 addendum 2026-12-15
+# ADR-0058, ADR-0052, ADR-0059
+INFLOW = ("temperature", "radiation_temperature", "composition", "phase_fraction")
 BOUNDARY = registry.get("boundary")
 
 
@@ -41,7 +50,7 @@ def names(uses: tuple[ParamUse, ...]) -> list[str]:
 # ---------------------------------------------------------------- the table
 
 
-def test_the_eight_kinds_of_the_adr_in_its_order() -> None:
+def test_the_kinds_of_the_adr_in_its_order() -> None:
     assert [(k.id, k.label, k.family, k.color, k.glyph) for k in KINDS] == ADR_KINDS
     assert list(catalogue.BY_ID) == list(catalogue.KIND_IDS) == [row[0] for row in ADR_KINDS]
     assert all(catalogue.BY_ID[spec.id] is spec for spec in KINDS)
@@ -65,29 +74,53 @@ def test_the_parameters_each_kind_uses() -> None:
             "velocity_y",
             "velocity_z",
             "direction_vector",
+            "inlet_profile",
             "temperature",
+            "radiation_temperature",  # ADR-0058
             "composition",  # ADR-0052
+            "phase_fraction",  # ADR-0059
             *TURBULENCE,
         ),
-        "mass_flow_inlet": ("mass_flow", "temperature", "composition", *TURBULENCE),
-        "pressure_inlet": ("total_pressure", "temperature", "composition", *TURBULENCE),
+        "mass_flow_inlet": ("mass_flow", *SHAPE, *INFLOW, *TURBULENCE),
+        "volume_flow_inlet": ("volume_flow", *SHAPE, *INFLOW, *TURBULENCE),
+        "pressure_inlet": ("total_pressure", *INFLOW, *TURBULENCE),
         "pressure_outlet": (
             "pressure",
             "backflow_temperature",
+            "radiation_temperature",
             "backflow_composition",
+            "backflow_phase_fraction",
             *TURBULENCE,
+        ),
+        "mass_flow_outlet": (
+            "outlet_flow",
+            "mass_flow",
+            "flow_fraction",
+            "radiation_temperature",
         ),
         "wall": (
             "shear",
+            "velocity_x",
+            "velocity_y",
+            "velocity_z",
+            "rotation_speed",
+            "rotation_axis",
+            "rotation_origin",
             "thermal",
             "temperature",
             "heat_flux",
             "heat_transfer_coefficient",
             "ambient_temperature",
+            "roughness_height",
+            "roughness_constant",
+            "emissivity",  # ADR-0058
+            "contact_angle",  # ADR-0059
         ),
         "symmetry": (),
         "cyclic": ("partner",),
         "interface": ("partner",),
+        "device_intake": ("partner",),
+        "device_exhaust": ("volume_flow", "heat", "partner"),
     }
 
 
@@ -95,8 +128,13 @@ def test_every_parameter_a_kind_uses_exists_on_boundary() -> None:
     params = [p.name for p in BOUNDARY.params]
     for spec in KINDS:
         assert set(spec.param_names) <= set(params), spec.id
-        order = [params.index(name) for name in spec.param_names if name != "temperature"]
-        assert order == sorted(order), spec.id  # the node type's order, but the wall's temperature
+        # The node type's order, but for what a wall shares with the inlets: its temperature and,
+        # when it moves, the three velocity components.
+        moving = ("velocity_x", "velocity_y", "velocity_z") if spec.id == "wall" else ()
+        order = [
+            params.index(name) for name in spec.param_names if name not in {"temperature", *moving}
+        ]
+        assert order == sorted(order), spec.id
     every = {name for spec in KINDS for name in spec.param_names}
     # `layers` and `mesh_size` are overrides no condition kind uses (briefs M-504 and M-503):
     # neither is part of any kind's parameter list, so both are exempt here like the type's own
@@ -116,11 +154,12 @@ def test_every_when_names_an_enum_parameter_and_valid_choices() -> None:
                 assert choices and set(choices) <= set(param.choices), (spec.id, use.name)
                 assert switch in spec.param_names, (spec.id, switch)  # the kind shows its switch
                 seen.add(switch)
-    assert seen == set(catalogue.SWITCHES) == {"direction", "turbulence", "thermal"}
+    assert seen == set(catalogue.SWITCHES)
+    assert seen == {"direction", "turbulence", "thermal", "shear", "outlet_flow"}
     for switch, choices in catalogue.SWITCHES.items():
         param = BOUNDARY.param(switch)
         assert param.choices == choices and param.default == choices[0], switch
-    assert BOUNDARY.param("shear").choices == SHEARS == ("no_slip", "slip")
+    assert BOUNDARY.param("shear").choices == SHEARS == ("no_slip", "slip", "moving", "rotating")
 
 
 def test_uses_follows_the_switches() -> None:
@@ -137,35 +176,55 @@ def test_uses_follows_the_switches() -> None:
     length = names(inlet.uses({"turbulence": "intensity_length", "direction": "normal"}))
     assert "length_scale" in length and "viscosity_ratio" not in length
     wall = catalogue.kind("wall")
-    assert names(wall.uses({"direction": "components"})) == ["shear", "thermal"]
-    assert names(wall.uses({"thermal": "temperature"})) == ["shear", "thermal", "temperature"]
-    assert names(wall.uses({"thermal": "heat_flux"})) == ["shear", "thermal", "heat_flux"]
+    always = ["emissivity", "contact_angle"]  # radiation, two fluids: whatever the wall does
+    rough = ["roughness_height", "roughness_constant", *always]
+    assert names(wall.uses({"direction": "components"})) == ["shear", "thermal", *rough]
+    assert names(wall.uses({"thermal": "temperature"})) == [
+        "shear",
+        "thermal",
+        "temperature",
+        *rough,
+    ]
+    assert names(wall.uses({"thermal": "heat_flux"})) == ["shear", "thermal", "heat_flux", *rough]
+    assert names(wall.uses({"shear": "slip"})) == ["shear", "thermal", *always]
+    assert "velocity_x" in names(wall.uses({"shear": "moving"}))
+    turning = names(wall.uses({"shear": "rotating"}))
+    assert {"rotation_speed", "rotation_axis", "rotation_origin"} <= set(turning)
+    assert "velocity_x" not in turning
+    outlet = catalogue.kind("mass_flow_outlet")
+    seen = "radiation_temperature"
+    assert names(outlet.uses({})) == ["outlet_flow", "mass_flow", seen]
+    share = names(outlet.uses({"outlet_flow": "fraction"}))
+    assert share == ["outlet_flow", "flow_fraction", seen]
     assert names(wall.uses({"thermal": "convection"})) == [
         "shear",
         "thermal",
         "heat_transfer_coefficient",
         "ambient_temperature",
+        *rough,
     ]
     assert catalogue.kind("symmetry").uses({"direction": "vector"}) == ()
     assert names(catalogue.kind("cyclic").uses({})) == ["partner"]
 
 
 def test_needs_name_the_physics_and_fields_name_what_a_kind_fixes() -> None:
-    for kind_id in ("velocity_inlet", "mass_flow_inlet", "pressure_inlet"):
+    for kind_id in ("velocity_inlet", "mass_flow_inlet", "volume_flow_inlet", "pressure_inlet"):
         spec = catalogue.kind(kind_id)
         assert dict(spec.needs) == {
             "energy": ("temperature",),
             "turbulence": TURBULENCE,
             "species": ("composition",),  # ADR-0052
+            "two_fluids": ("phase_fraction",),  # ADR-0059
         }
     outlet = catalogue.kind("pressure_outlet")
     assert dict(outlet.needs) == {
         "energy": ("backflow_temperature",),
         "turbulence": TURBULENCE,
         "species": ("backflow_composition",),
+        "two_fluids": ("backflow_phase_fraction",),
     }
     wall = catalogue.kind("wall")
-    assert set(wall.needs) == {"energy"}
+    assert set(wall.needs) == {"energy", "two_fluids"}
     # "thermal is not adiabatic: energy" (decision 2.3): an adiabatic wall uses nothing that
     # needs the energy equation, every other thermal choice does.
     assert not set(names(wall.uses({}))) & set(wall.needs["energy"])
@@ -202,6 +261,8 @@ def test_required_marks_the_parameters_whose_default_makes_no_condition() -> Non
             elif param.kind in ("enum", "string"):
                 # ADR-0052: an empty composition is the species engine's to refuse, not a rule's
                 assert not use.required, (spec.id, use.name)
+            elif param.optional:  # an emissivity: empty takes the solver settings' value
+                assert not use.required and param.default is None, (spec.id, use.name)
             else:
                 broken = check_rule(use, param.default) is not None
                 assert use.required == broken, (spec.id, use.name)
@@ -213,6 +274,9 @@ def test_required_marks_the_parameters_whose_default_makes_no_condition() -> Non
         "velocity_z",
         "mass_flow",
         "partner",
+        "volume_flow",
+        "flow_fraction",
+        "rotation_speed",
     }
 
 
@@ -245,7 +309,7 @@ def test_the_api_registers_boundary_without_loading_the_catalogue() -> None:
 
 
 def test_kind_refuses_an_unknown_id() -> None:
-    assert catalogue.kind("wall") is KINDS[4]
+    assert catalogue.kind("wall") is KINDS[6]
     with pytest.raises(InvalidKind) as caught:
         catalogue.kind("fan")
     assert caught.value.code == "boundary.invalid_kind"
@@ -272,14 +336,23 @@ def test_check_rule_applies_each_rule() -> None:
     assert check_rule(rule("nonzero"), 0.0) == "x must not be zero; got 0"
     assert check_rule(rule("fraction"), 0.05) is None
     assert check_rule(rule("fraction"), 0.999) is None
+    assert check_rule(rule("share"), 0.0) is None and check_rule(rule("share"), 1.0) is None
+    assert check_rule(rule("share"), 1.1) == "x must be between 0 and 1; got 1.1"
     for bad in (0.0, 1.0, 1.5, -0.1):
         message = check_rule(rule("fraction"), bad)
         assert message is not None and "between 0 and 1" in message, bad
+    assert check_rule(rule("positive_share"), 1.0) is None  # a black surface (ADR-0058)
+    for bad in (0.0, 1.01, -0.1):
+        assert (
+            check_rule(rule("positive_share"), bad)
+            == f"x must be above 0 and at most 1; got {bad:g}"
+        )
     for name in catalogue.RULES:
         for value in (math.inf, -math.inf, math.nan):
             message = check_rule(rule(name), value)
             assert message is not None and "finite" in message, (name, value)
-    assert set(catalogue.RULES) == {"any", "positive", "nonnegative", "nonzero", "fraction"}
+    rules = {"any", "positive", "nonnegative", "nonzero", "fraction", "share", "positive_share"}
+    assert set(catalogue.RULES) == rules
 
 
 def test_check_rule_judges_a_vector_by_its_length() -> None:
@@ -311,8 +384,8 @@ def test_the_messages_name_the_parameter_and_the_rule() -> None:
 def test_definitions_are_checked_when_they_are_built() -> None:
     with pytest.raises(ConditionError):
         rule("sideways")
-    with pytest.raises(ConditionError):  # shear switches nothing
-        ParamUse("x", when={"shear": ("slip",)})
+    with pytest.raises(ConditionError):  # an enum, but no switch
+        ParamUse("x", when={"inlet_profile": ("developed",)})
     with pytest.raises(ConditionError):
         ParamUse("x", when={"direction": ("diagonal",)})
     with pytest.raises(ConditionError):
@@ -379,6 +452,7 @@ def test_boundary_kinds_lists_the_catalogue_without_a_project(tmp_path: Path) ->
         "energy": ["temperature"],
         "turbulence": list(TURBULENCE),
         "species": ["composition"],
+        "two_fluids": ["phase_fraction"],
     }
     assert inlet["available"] is True and inlet["arrives"] is None
     assert "not all three" in inlet["note"]
@@ -393,9 +467,9 @@ def test_boundary_kinds_lists_the_catalogue_without_a_project(tmp_path: Path) ->
     assert params["direction"]["when"] == {}
     assert params["direction"]["schema"]["enum"] == ["normal", "components", "vector"]
     assert params["intensity"]["schema"]["default"] == 0.05
-    interface = kinds[-1]
+    interface = next(k for k in kinds if k["id"] == "interface")
     assert interface["available"] is False and interface["arrives"] == "a later release"
-    assert kinds[5]["params"] == [] and kinds[5]["glyph"] == "plane"  # symmetry
+    assert kinds[7]["params"] == [] and kinds[7]["glyph"] == "plane"  # symmetry
     assert all(k["supported"] and k["unsupported_reason"] is None for k in kinds)  # no engine
     assert json.loads(json.dumps(kinds))[0]["id"] == "velocity_inlet"
     assert not journal.exists()  # a query: nothing is journaled

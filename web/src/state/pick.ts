@@ -236,6 +236,21 @@ export function applyMany(picked: Picked, items: readonly PickManyItem[], how: P
   return { picked: result, active };
 }
 
+/**
+ * Every other face of the bodies a face pick is on, as the items of a `replace` (`selection.invert`): a body
+ * whose faces are all picked, or that carries no face ids (count 0), adds nothing.
+ */
+export function invertItems(picked: Picked, faceCountOf: (part: string) => number): { part: string; faces: number[] }[] {
+  const items: { part: string; faces: number[] }[] = [];
+  for (const [part, ids] of Object.entries(picked.faces)) {
+    if (ids.length === 0) continue;
+    const held = new Set(ids);
+    const faces = allFacesOf(faceCountOf(part)).filter((face) => !held.has(face));
+    if (faces.length > 0) items.push({ part, faces });
+  }
+  return items;
+}
+
 // ---------------------------------------------------------------------------------------------- the mode switch
 /** The face ids of a part with `count` faces: 0 up to count-1, in order. */
 export function allFacesOf(count: number): number[] {

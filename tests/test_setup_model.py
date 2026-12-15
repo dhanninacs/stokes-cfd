@@ -13,6 +13,7 @@ import pytest
 from stokes.api import Session
 from stokes.errors import ValidationError
 from stokes.geometry import model as geometry
+from stokes.geometry.two_fluids import REGION_PARAMS
 from stokes.model import NodeTypeRegistry, QuantityValue, load_project, registry, save_project
 from stokes.model.schema import register_builtin_types
 from stokes.physics.conditions import catalogue
@@ -31,23 +32,45 @@ ADR_PARAMS: list[Row] = [  # ADR-0022 decision 2.4, in its order
     ("velocity_y", "quantity", "velocity", 0.0),
     ("velocity_z", "quantity", "velocity", 0.0),
     ("direction_vector", "array", "dimensionless", (1.0, 0.0, 0.0)),
+    # An outlet that takes a given flow (ADR-0022 addendum 2026-12-15).
+    ("outlet_flow", "enum", None, "mass_flow"),
     ("mass_flow", "quantity", "mass_flow", 0.0),
+    ("flow_fraction", "number", None, 0.0),
     ("pressure", "quantity", "pressure", 0.0),
     ("total_pressure", "quantity", "pressure", 0.0),
     ("temperature", "quantity", "temperature", 300.0),
+    # The device exhaust's airflow and heat (ADR-0022 addendum 2026-12-13).
+    ("volume_flow", "quantity", "volume_flow", 0.0),
+    # A developed or a swirling inflow (ADR-0022 addendum 2026-12-15).
+    ("inlet_profile", "enum", None, "uniform"),
+    ("swirl_speed", "quantity", "angular_velocity", 0.0),
+    ("heat", "quantity", "power", 0.0),
     ("backflow_temperature", "quantity", "temperature", 300.0),
+    # What an opening sees, and below a wall's emissivity (ADR-0058).
+    ("radiation_temperature", "quantity", "temperature", 0.0),
     # The mixtures the species engine reads (ADR-0052): text, empty for none.
     ("composition", "string", None, ""),
     ("backflow_composition", "string", None, ""),
+    # Two fluids with a free surface (ADR-0059): which one comes in, and below the wall's angle.
+    ("phase_fraction", "number", None, 1.0),
+    ("backflow_phase_fraction", "number", None, 0.0),
     ("turbulence", "enum", None, "intensity_ratio"),
     ("intensity", "number", None, 0.05),
     ("viscosity_ratio", "number", None, 10.0),
     ("length_scale", "quantity", "length", 0.01),
     ("shear", "enum", None, "no_slip"),
+    # A wall that turns, and below a rough one (ADR-0022 addendum 2026-12-15).
+    ("rotation_speed", "quantity", "angular_velocity", 0.0),
+    ("rotation_axis", "array", "dimensionless", (0.0, 0.0, 1.0)),
+    ("rotation_origin", "array", "length", (0.0, 0.0, 0.0)),
     ("thermal", "enum", None, "adiabatic"),
     ("heat_flux", "quantity", "heat_flux", 0.0),
     ("heat_transfer_coefficient", "quantity", "heat_transfer_coefficient", 10.0),
     ("ambient_temperature", "quantity", "temperature", 300.0),
+    ("roughness_height", "quantity", "length", 0.0),
+    ("roughness_constant", "number", None, 0.5),
+    ("emissivity", "number", None, None),
+    ("contact_angle", "quantity", "angle", 0.0),
     ("partner", "ref", None, None),
     # The wall layer override (brief M-504): no default, so absence is the empty = inherit
     # state, and null clears it. ADR-0022's own list ends at `partner`.
@@ -123,10 +146,16 @@ def test_boundary_has_the_parameters_of_the_adr_in_its_order() -> None:
 
 def test_region_has_a_kind_a_tag_and_a_material() -> None:
     spec = registry.get("region")
-    assert [(p.name, p.kind, p.default) for p in spec.params] == [
+    own = [(p.name, p.kind, p.default) for p in spec.params]
+    assert tuple(name for name, _kind, _default in own[7:]) == REGION_PARAMS  # ADR-0059
+    assert own[:7] == [
         ("kind", "enum", "fluid"),
         ("tag", "ref", None),
         ("material", "ref", None),
+        ("start_temperature", "quantity", None),  # no default: empty is automatic
+        ("emissivity", "number", None),  # ADR-0058, these three
+        ("absorption_coefficient", "quantity", None),
+        ("radiates", "bool", True),
     ]
     assert spec.param("kind").choices == geometry.REGION_KINDS
     assert (spec.param("tag").ref_type, spec.param("material").ref_type) == ("tag", "material")
@@ -197,7 +226,7 @@ def test_kind_takes_the_catalogue_ids_and_refuses_others(prepared: Session) -> N
         prepared.execute("parameter.set", node=node_id, name="kind", value=kind_id)
     with pytest.raises(ValidationError):
         prepared.execute("parameter.set", node=node_id, name="kind", value="fan")
-    assert prepared.require_project().get(node_id).params["kind"] == "interface"
+    assert prepared.require_project().get(node_id).params["kind"] == catalogue.KIND_IDS[-1]
     with pytest.raises(ValidationError):
         add_boundary(prepared, "other", kind="porous_jump")
 

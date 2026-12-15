@@ -39,7 +39,7 @@ describe("the outline's sections", () => {
     const results = OUTLINE.Results;
     expect(results.map((r) => r.label)).toEqual(["Surfaces", "Graphics", "Plots", "Reports"]);
     expect(results.flatMap((r) => r.children?.map((c) => c.label) ?? [])).toEqual([
-      "Slice", "Contours", "Vectors", "Streamlines", "Probe", "Level of detail", "Residuals", "Monitors", "HTML report",
+      "Slice", "Contours", "Vectors", "Streamlines", "Probe", "Level of detail", "Residuals", "Monitors", "Lines and surfaces", "HTML report",
     ]);
     const pageTargets = results.flatMap((r) => r.children ?? []).filter((r) => r.open).map((r) => r.open);
     for (const target of pageTargets) expect(PAGE_ROW[target!]).toBeDefined();
@@ -112,7 +112,7 @@ describe("availableRows", () => {
   it("keeps every Solve row but the unavailable ones", () => {
     const result = availableRows(OUTLINE.Solve, () => true);
     expect(result.unavailable).toEqual([]);
-    expect(result.buildable.map((r) => r.key)).toEqual(["cases", "methods", "controls", "initialisation", "run", "runs"]);
+    expect(result.buildable.map((r) => r.key)).toEqual(["cases", "methods", "controls", "initialisation", "monitors", "run", "runs"]);
   });
 });
 
@@ -391,7 +391,20 @@ describe("revealChainFor - selecting a node from OUTSIDE the tree", () => {
     */
     const virtualPart = chain.filter((id) => id.startsWith("virtual:outline:"));
     expect(virtualPart.length).toBe(2);
-    expect(chain.indexOf("n_result")).toBeGreaterThan(chain.indexOf("virtual:outline:Mesh:global"));
+    // The "Mesh" row owns the results, not "Global size", whose group they sit in.
+    expect(virtualPart[1]).toBe("virtual:outline:Mesh:result");
+    expect(chain.indexOf("n_result")).toBeGreaterThan(1);
+  });
+
+  it("draws each node once: the results are the Mesh row's, not Global size's too", () => {
+    const at = (s: string): any => [root, mesh, results, result, patch].find((n) => n.path === s) ?? null;
+    for (const showAll of [true, false]) {
+      const ids: string[] = [];
+      const walk = (n: any) => { ids.push(n.id); (n.children ?? []).forEach(walk); };
+      buildOutline(root as never, at, [], showAll).sections.forEach((s) => s.rows.forEach(walk));
+      expect(ids.filter((id) => id === "n_result")).toHaveLength(1);
+      expect(new Set(ids).size).toBe(ids.length);
+    }
   });
 
   it("is empty for a node the outline does not show, rather than opening something random", () => {
@@ -414,8 +427,8 @@ describe("PAGE_ROW - each mapping opens the page the row CLAIMS", () => {
     const known = new Set([
       "mesh-settings", "mesh-result", "mesh-boundaries", "mesh-surface", "mesh-layers",
       "mesh-quality", "mesh-fidelity", "solver-settings", "flow-model", "run", "fields",
-      "field", "slice", "residuals", "monitors", "result-vectors", "result-streamlines",
-      "result-probe", "result-report", "result-lod",
+      "field", "slice", "residuals", "monitors", "user-monitors", "result-vectors", "result-streamlines",
+      "result-probe", "result-plots", "result-report", "result-lod",
       "explore-optimise", "explore-table", "explore-plots",
     ]);
     for (const kind of Object.values(PAGE_ROW)) expect(known.has(kind)).toBe(true);
@@ -524,7 +537,7 @@ describe("Results outline sources", () => {
     const last = rows.findIndex((r) => r.node.name === "Explore");
     expect(rows.slice(first, last).map((r) => r.node.name)).toEqual([
       "Results", "Surfaces", "Slice", "Graphics", "Contours", "|U|", "Vectors", "Streamlines", "Probe", "Level of detail",
-      "Plots", "Residuals", "Monitors", "Reports", "HTML report",
+      "Plots", "Residuals", "Monitors", "Lines and surfaces", "Reports", "HTML report",
     ]);
     expect(rows.find((r) => r.node.name === "Slice")?.node.id).toBe("virtual:slice");
     expect(rows.find((r) => r.node.name === "Residuals")?.node.id).toBe("virtual:residuals");
@@ -767,7 +780,7 @@ describe("the Basic tree: only the rows a first run needs", () => {
     expect(flagged("Mesh")).toEqual(["capping:true", "meshers:true"]);
     expect(flagged("Geometry")).toEqual(["operations:whenEmpty"]);
     expect(flagged("Physics")).toEqual(["parameters:whenEmpty", "reference:true"]);
-    expect(flagged("Solve")).toEqual(["controls:true", "initialisation:true", "run:true"]);
+    expect(flagged("Solve")).toEqual(["controls:true", "initialisation:true", "monitors:whenEmpty", "run:true"]);
     expect(OUTLINE.Solve.filter((r) => r.advanced === undefined).map((r) => r.label)).toEqual(["OpenFOAM cases", "Settings", "Runs"]);
   });
 

@@ -22,7 +22,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from stokes.compile.snapshot import COUPLED_KINDS
 from stokes.compile.snapshot import KINDS as WRITER_KINDS
+from stokes.engines.free_surface import ENGINE_SPEC as _FREE_SURFACE
+from stokes.engines.free_surface import FREE_SURFACE_ENGINE, FREE_SURFACE_KINDS
 from stokes.engines.turbulence import names_for
 from stokes.run.errors import SolveInvalid
 
@@ -105,6 +108,15 @@ ENGINES: tuple[EngineSpec, ...] = (
         "Results. Always solves energy; no gravity. Chemistry dominates the run time: use "
         "several cores.",
     ),
+    # ADR-0059: two fluids that do not mix, and the surface between them.
+    EngineSpec(
+        FREE_SURFACE_ENGINE,
+        _FREE_SURFACE["label"],
+        True,
+        names_for(FREE_SURFACE_ENGINE),
+        why=_FREE_SURFACE["why"],
+        kinds=FREE_SURFACE_KINDS,
+    ),
     # ADR-0038: Foundation 14's adjointShapeOptimisationFoam with its porosity off, for the wall
     # sensitivity of the pressure loss. Stable for laminar flow only (measured), so laminar only.
     # ADR-0041: the flow split's adjoint is adjointFoam; the objective picks the program.
@@ -115,6 +127,7 @@ ENGINES: tuple[EngineSpec, ...] = (
         ("laminar",),
         kinds=(
             "velocity_inlet",
+            "volume_flow_inlet",
             "pressure_outlet",
             "wall",
             "symmetry",
@@ -135,6 +148,7 @@ ENGINES: tuple[EngineSpec, ...] = (
         "(4-15x foamMultiRun on OpenFOAM's heatedDuct). Parallel runs need its PETSc build: a "
         "Linux or WSL host, or a FoamWin with the PETSc build of coupledSimpleFoam and "
         "Microsoft MPI installed; otherwise FoamWin runs it on one core (serial, Eigen backend).",
+        kinds=COUPLED_KINDS,
     ),
     EngineSpec(
         GPU_ENGINE,
@@ -149,6 +163,7 @@ ENGINES: tuple[EngineSpec, ...] = (
         "cells) converged in 713 s against 1110 s on 8 CPU cores. Needs FoamWin "
         "v14.0.0-win.18 or later (bin/amgx/gpuSimpleFoam.exe) or gpuSimpleFoam on Linux, and "
         "the CUDA 12 runtime.",
+        kinds=COUPLED_KINDS,
     ),
     EngineSpec(
         GPU_SIMPLE_ENGINE,
@@ -168,6 +183,7 @@ ENGINES: tuple[EngineSpec, ...] = (
         ),
         kinds=(
             "velocity_inlet",
+            "volume_flow_inlet",
             "pressure_outlet",
             "wall",
             "slip_wall",

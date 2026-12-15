@@ -7,6 +7,7 @@ import contextlib
 import hashlib
 import inspect
 import math
+import re
 import secrets
 import threading
 import time
@@ -148,7 +149,7 @@ def _token_bytes(value: object) -> bytes:
 
 
 class AgentServer:
-    def __init__(
+    def __init__(  # noqa: PLR0915 - one register line per method
         self,
         host: str = "127.0.0.1",
         port: int = 0,
@@ -244,6 +245,7 @@ class AgentServer:
         self.register("job.read", self._job_read)
         self.register("job.sensitivity", self._job_sensitivity)
         self.register("job.outputs", self._job_outputs)
+        self.register("job.forces", self._job_forces)
         self.register("log.tail", self._log_tail)
         self.register("extract.surfaces", self._extract_surfaces)
         self.register("mesh.fidelity", self._mesh_fidelity)
@@ -253,7 +255,16 @@ class AgentServer:
         self.register("stream.trace", self._stream_trace)
         self.register("vector.sample", self._vector_sample)
         self.register("mesh.cut", self._mesh_cut)
+        self._register_artifacts()
+
+    def _register_artifacts(self) -> None:
+        """How a job's files leave the host: an artifact in chunks, and an export packed as one."""
+        #: The exports being packed, by the client's token, so a cancel can reach one.
+        self._exports: dict[str, threading.Event] = {}
         self.register("artifact.get", self._artifact_get)
+        self.register("job.export", self._job_export)
+        self.register("job.export_cancel", self._job_export_cancel)
+        self.register("job.export_drop", self._job_export_drop)
 
     # ------------------------------------------------------------------ extraction
 
@@ -349,6 +360,83 @@ class AgentServer:
             raise AgentNotFound(str(exc), details={"job": job, "name": name}) from exc
         except ValueError as exc:
             raise AgentBadParams(str(exc), details={"job": job, "name": name}) from exc
+
+    async def _job_export(
+        self, job: str, token: str, include: list[str], times: str = "none"
+    ) -> dict[str, Any]:
+        """Pack parts of a finished job into one zip artifact (`stokes_agent.export`).
+
+        ``token`` is the client's id for this export: `job.export_cancel` names it while this call
+        is still running, and `job.export_drop` removes the zip once it has been fetched.
+        ``export.progress`` events carry `{job, token, stage, fraction}`, at most ten a second.
+        A job that failed or was cancelled still gives up its case; a mesh or fields need a job that
+        is done.
+        """
+        from stokes_agent import export
+        from stokes_agent.jobs import TERMINAL_STATES
+
+        if not isinstance(include, list) or not all(isinstance(item, str) for item in include):
+            raise AgentBadParams("include must be a list of names", details={"job": job})
+        try:
+            export.artifact_name(token)
+        except ValueError as exc:
+            raise AgentBadParams(str(exc), details={"job": job}) from exc
+        stop = threading.Event()
+        if self._exports.setdefault(token, stop) is not stop:
+            raise AgentBusy(f"export {token} is already running", details={"job": job})
+        last = 0.0
+
+        def progress(stage: str, fraction: float) -> None:
+            nonlocal last
+            now = time.monotonic()
+            if now - last < 0.1:
+                return
+            last = now
+            data = {"job": job, "token": token, "stage": stage, "fraction": round(fraction, 4)}
+            self._job_event("export.progress", data)
+
+        def work() -> dict[str, Any]:
+            store = self._job_store()
+            state = str(store.status(job).get("state"))
+            whole = include == ["case"]
+            if state != "done" and not (whole and state in TERMINAL_STATES):
+                raise AgentNotReady(
+                    f"the job is {state!r}; it can be exported once it is done",
+                    details={"job": job, "state": state},
+                )
+            return export.pack(store.job_dir(job), token, include, times, progress, stop.is_set)
+
+        try:
+            return await asyncio.to_thread(work)
+        except JobError as exc:
+            raise _translate(exc) from exc
+        except ValueError as exc:
+            raise AgentBadParams(str(exc), details={"job": job}) from exc
+        except OSError as exc:
+            raise AgentBadParams(f"the export could not be written: {exc}") from exc
+        finally:
+            self._exports.pop(token, None)
+
+    def _job_export_cancel(self, token: str) -> dict[str, Any]:
+        """Stop a running export; false when there is none by that id."""
+        stop = self._exports.get(token) if isinstance(token, str) else None
+        if stop is not None:
+            stop.set()
+        return {"cancelled": stop is not None}
+
+    async def _job_export_drop(self, job: str, token: str) -> dict[str, Any]:
+        """Remove a fetched export's zip from the job."""
+        from stokes_agent import export
+
+        try:
+            dropped = await asyncio.to_thread(
+                lambda: export.drop(self._job_store().job_dir(job), token)
+            )
+        except JobError as exc:
+            raise _translate(exc) from exc
+        except (ValueError, OSError) as exc:
+            raise AgentBadParams(str(exc), details={"job": job}) from exc
+        return {"dropped": dropped}
 
     async def _slice_cut(
         self,
@@ -462,7 +550,8 @@ class AgentServer:
         is_number = isinstance(value, (int, float)) and not isinstance(value, bool)
         if not is_number or not math.isfinite(value):
             raise AgentBadParams("the iso value must be a finite number", details={"job": job})
-        if not (isinstance(field, str) and field.replace("_", "").isalnum()):
+        # One dot, as a phase's field has (`alpha.heavy`); the name never reaches a path.
+        if not (isinstance(field, str) and field.replace("_", "").replace(".", "", 1).isalnum()):
             raise AgentBadParams("the iso field must be a field name", details={"job": job})
 
         def work() -> dict[str, Any]:
@@ -1263,6 +1352,52 @@ class AgentServer:
         except JobBadParams as exc:
             raise _translate(exc) from exc
         except JobError as exc:
+            raise _translate(exc) from exc
+
+    async def _job_forces(
+        self,
+        job: str,
+        nu: float,
+        density: float,
+        p_ref: float = 0.0,
+        region: str = "",
+        time: str = "latest",
+    ) -> dict[str, Any]:
+        """The pressure and viscous force and moment (about the origin) on every wall of a finished
+        job, from its last written fields (`stokes_agent.forces`): ``{time, walls: {name: {...}}}``.
+        Read only. ``region`` names one region of a multi-region case."""
+        from stokes_agent.foamascii import FoamReadError
+        from stokes_agent.forces import wall_forces
+        from stokes_agent.sensitivity import latest_time
+
+        numbers = (nu, density, p_ref)
+        if not all(isinstance(v, int | float) and math.isfinite(v) for v in numbers):
+            raise _translate(JobBadParams("nu, density and p_ref are finite numbers"))
+        if not (nu >= 0 and density > 0):
+            raise _translate(JobBadParams("nu must not be negative and density must be positive"))
+        if region and not region.isidentifier():
+            raise _translate(JobBadParams("region is a region's name"))
+
+        def work() -> dict[str, Any]:
+            case = self._job_store().job_dir(job)
+            at = latest_time(case) if time == "latest" else time
+            if not re.fullmatch(r"[0-9]+(\.[0-9]+)?(e-?[0-9]+)?", at):
+                raise JobBadParams("time is a written time or 'latest'")
+            found = wall_forces(
+                case,
+                at,
+                nu=float(nu),
+                density=float(density),
+                p_ref=float(p_ref),
+                region=region,
+            )
+            return {"time": at, "walls": found}
+
+        try:
+            return await asyncio.to_thread(work)
+        except FoamReadError as exc:
+            raise _translate(JobBadParams(exc.message)) from exc
+        except (JobBadParams, JobError) as exc:
             raise _translate(exc) from exc
 
     async def _job_outputs(self, job: str) -> dict[str, Any]:

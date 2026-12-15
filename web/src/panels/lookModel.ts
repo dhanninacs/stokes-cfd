@@ -276,7 +276,7 @@ export function lookSliceOf(state: LookState, ctx: LookContext): { axis: Section
 
 // ---------------------------------------------------------------------------------------------- actions
 /** The server-side seeds a stream can start from. */
-export type SeedKind = "line" | "plane" | "rake" | "sphere" | "inlet";
+export type SeedKind = "line" | "plane" | "rake" | "sphere" | "inlet" | "volume";
 
 /**
  * What the card says about an ask, as a word or two (`text`) and the sentence for its tooltip (`tip`): the house
@@ -517,8 +517,8 @@ export interface FirstShowInput {
    */
   bodies?: readonly { id: string; role: string }[];
   /**
-   * The mesh is one cell thick: the server's `run.fields` `two_d` (`RunFields.twoD`), which the card passes. Only
-   * `true` is acted on: absent or false leaves the box to decide, as before the server could say.
+   * The mesh is one cell thick: the server's `run.fields` `two_d` (`RunFields.twoD`), which the card passes. Both
+   * answers are the server's word (a flat duct is not a 2-D case); absent, the box decides.
    */
   oneCellThick?: boolean;
 }
@@ -538,7 +538,7 @@ export interface FirstShowInput {
 export function firstShowDefaults(input: FirstShowInput): LookAction[] {
   const { state, ctx } = input;
   const out: LookAction[] = [];
-  const sheet = input.oneCellThick === true || (ctx.bounds !== null && flatness(ctx.bounds) < THIN_RATIO);
+  const sheet = input.oneCellThick ?? (ctx.bounds !== null && flatness(ctx.bounds) < THIN_RATIO);
   const look: LookId = sheet ? "surface" : "slice";
   const activation = activationActions(look, state, ctx);
   // The look may already be showing (nothing to activate), but a section left from before is still not asked for.
@@ -798,7 +798,7 @@ export function controlsOf(look: LookId, state: LookState, ctx: LookContext, pre
           kind: "choice",
           id: "seed",
           label: "Seeds",
-          tip: "Where the lines start: a line across the flow, a grid across it, a ring in the middle, or on every inlet",
+          tip: "Where the lines start: a line across the flow, a grid across it, a ring in the middle, on every inlet, or spread through the whole volume",
           value: seedKindFor(prefs.streamSeeds, ctx.hasInlet),
           options: [
             { value: "line", label: "Line" },
@@ -806,6 +806,7 @@ export function controlsOf(look: LookId, state: LookState, ctx: LookContext, pre
             { value: "rake", label: "Rake", ...(ctx.hasRake ? {} : { disabled: "Pick two points with Line first" }) },
             { value: "sphere", label: "Sphere" },
             { value: "inlet", label: "Inlet", ...(ctx.hasInlet ? {} : { disabled: "No inlet found in the mesh" }) },
+            { value: "volume", label: "Volume" },
           ],
         },
         {
@@ -934,7 +935,7 @@ export function controlActions(look: LookId, id: string, value: string, state: L
     }
     case "stream": {
       let next = prefs;
-      if (id === "seed" && (value === "line" || value === "plane" || value === "rake" || value === "sphere" || value === "inlet")) next = { ...prefs, streamSeeds: value };
+      if (id === "seed" && (value === "line" || value === "plane" || value === "rake" || value === "sphere" || value === "inlet" || value === "volume")) next = { ...prefs, streamSeeds: value };
       else if (id === "count" && STREAM_COUNTS.includes(number)) next = { ...prefs, streamCount: number };
       else if (id === "style" && (value === "lines" || value === "tubes")) next = { ...prefs, streamTubes: value === "tubes" };
       else if (id === "direction" && (value === "forward" || value === "both" || value === "backward")) next = { ...prefs, streamDirection: value };
@@ -1128,6 +1129,7 @@ export function streamSeeds(kind: SeedKind, geometry: SeedGeometry, count: numbe
     }
     return rake;
   }
+  if (kind === "volume") return volumeSeeds(box, n);
   const { flow, across } = planeAxes(box, normal);
   const point = (f: number, a: number): [number, number, number] => {
     const p: [number, number, number] = [0, 0, 0];
@@ -1187,6 +1189,41 @@ export function streamSeeds(kind: SeedKind, geometry: SeedGeometry, count: numbe
     const t = (i + 0.5) / n;
     if (thinFlow && faceFlow !== null) out.push(point(faceFlow + (centre >= faceFlow ? nudge : -nudge), inlet.min[across] + t * inAcross));
     else if (faceAcross !== null) out.push(point(inlet.min[flow] + t * inFlow, faceAcross + (centre >= faceAcross ? nudge : -nudge)));
+  }
+  return out;
+}
+
+/**
+ * **Seeds through the whole volume**: an even 3-D grid over the model's box, at cell centres of the grid so no seed
+ * sits on the boundary. A room's flow is not one stream from one end: measured on a data hall, the `plane` grid near
+ * one end put every line in that corner, and the inlet rows only showed the supply jets. The grid has more points
+ * along the longer sides, as near `count` as whole numbers allow without exceeding it; seeds that fall inside a solid
+ * (a rack, a building) are dropped by the volume trace, and the caller reports how many lines it drew.
+ */
+export function volumeSeeds(box: { min: readonly number[]; max: readonly number[] }, count: number): [number, number, number][] {
+  const span = [0, 1, 2].map((k) => Math.max(box.max[k]! - box.min[k]!, 0));
+  const volume = span.reduce((a, b) => a * Math.max(b, 1e-12), 1);
+  let scale = Math.cbrt(count / volume);
+  const dims = (s: number) => span.map((l) => Math.max(1, Math.floor(l * s)));
+  let n = dims(scale);
+  // Grow the grid while it still fits the count: the floor above can leave it well short.
+  for (let i = 0; i < 40 && n[0]! * n[1]! * n[2]! < count; i++) {
+    const next = dims(scale * 1.05);
+    if (next[0]! * next[1]! * next[2]! > count) break;
+    scale *= 1.05;
+    n = next;
+  }
+  const out: [number, number, number][] = [];
+  for (let i = 0; i < n[0]!; i++) {
+    for (let j = 0; j < n[1]!; j++) {
+      for (let k = 0; k < n[2]!; k++) {
+        out.push([
+          box.min[0]! + ((i + 0.5) / n[0]!) * span[0]!,
+          box.min[1]! + ((j + 0.5) / n[1]!) * span[1]!,
+          box.min[2]! + ((k + 0.5) / n[2]!) * span[2]!,
+        ]);
+      }
+    }
   }
   return out;
 }

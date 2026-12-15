@@ -24,7 +24,7 @@ function schemaNames(file: string, from: string, to?: string): string[] {
   return [...body.matchAll(/ParamSpec\(\s*"(\w+)"/g)].map((m) => m[1]);
 }
 /** Solver parameters the schema marks hidden (`x-hidden`): the shape optimiser sets them, the property grid never shows them. */
-const HIDDEN_SOLVER = ["adjoint_objective", "adjoint_outlets"];
+const HIDDEN_SOLVER = ["adjoint_objective", "adjoint_outlets", "stop_rule"];
 const SOLVER_NAMES = schemaNames("stokes/engines/model.py", '"Solver settings"', "def settings_summary").filter((name) => !HIDDEN_SOLVER.includes(name ?? ""));
 const MESH_NAMES = schemaNames("stokes/mesh/model.py", '"mesh_settings",', '"mesh_result"');
 /** The solver fields as the schema offers them once the transient and turbulence fields exist (the grouping rules do not read the server). */
@@ -55,19 +55,31 @@ describe("settings presentation taxonomy", () => {
 
   it("places every solver setting in its intended group", () => {
     expect(SOLVER_SETTINGS_SECTIONS.map((section) => [section.title, section.fields])).toEqual([
-      ["Model", ["engine", "turbulence", "energy", "density_model", "molar_mass", "transient"]],
-      ["Species and combustion", ["mechanism", "mechanism_file", "reactions", "combustion_model", "chemistry_solver", "inert_specie", "composition_basis", "initial_composition", "initial_temperature"]],
-      ["Transient", ["delta_t", "end_time", "adjustable_time_step", "max_courant", "write_time", "time_average", "average_start"]],
+      ["Model", ["engine", "turbulence", "energy", "density_model", "molar_mass", "radiation", "absorption_coefficient", "wall_emissivity", "radiation_azimuthal", "radiation_polar", "radiation_interval", "transient"]],
+      ["Species and combustion", ["mechanism", "mechanism_file", "reactions", "combustion_model", "chemistry_solver", "inert_specie", "composition_basis", "initial_composition"]],
+      ["Starting fields", ["initial_fields", "start_velocity_x", "start_velocity_y", "start_velocity_z", "start_pressure", "initial_temperature"]],
+      ["Transient", ["delta_t", "end_time", "adjustable_time_step", "max_courant", "max_surface_courant", "write_time", "time_average", "average_start"]],
       ["Initial turbulence", ["initial_velocity", "initial_intensity", "initial_length_scale", "initial_viscosity_ratio"]],
       ["Reference conditions", ["gravity", "operating_pressure"]],
       ["Run limits", ["iterations", "residual_target"]],
-      ["Relaxation", ["relax_pressure", "relax_velocity", "relax_turbulence", "relax_energy"]],
+      ["Relaxation", ["relax_pressure", "relax_velocity", "relax_turbulence", "relax_energy", "relax_radiation"]],
       ["Output", ["write_interval"]],
       ["Execution", ["host", "cores", "pressure_solver"]],
       ["Result slice", ["slice_origin", "slice_normal"]],
     ]);
     expect(fieldsOf(SOLVER_SETTINGS_SECTIONS)).toHaveLength(new Set(fieldsOf(SOLVER_SETTINGS_SECTIONS)).size);
     expect(solverSettingIncluded("extension_field", STEADY)).toBe(true);
+  });
+
+  it("asks for starting values only when the run starts from them", () => {
+    for (const name of ["start_velocity_x", "start_pressure"]) {
+      expect(solverSettingIncluded(name, STEADY)).toBe(false);
+      expect(solverSettingIncluded(name, { ...STEADY, start: "inlets" })).toBe(false);
+      expect(solverSettingIncluded(name, { ...STEADY, start: "values" })).toBe(true);
+    }
+    expect(solverSettingIncluded("initial_fields", STEADY)).toBe(true);
+    expect(solverSettingIncluded("initial_temperature", { ...STEADY, start: "values" })).toBe(false);
+    expect(solverSettingIncluded("initial_temperature", { ...STEADY, start: "values", energy: true })).toBe(true);
   });
 
   it("puts every solver schema field in a section, none left for Other settings", () => {

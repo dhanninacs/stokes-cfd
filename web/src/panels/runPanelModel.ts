@@ -75,6 +75,12 @@ export function transientEnd(run: Pick<RunSummary, "transient" | "endTime" | "si
   return reached > 0 ? `${simSeconds(reached)} simulated in ${steps}` : `${steps} taken`;
 }
 
+/** " on pressure_drop" when a monitor's criterion ended the run (ADR-0023 addendum 2026-12-15), else "". */
+export function onMonitors(run: Pick<RunSummary, "convergedOn">): string {
+  const names = run.convergedOn ?? [];
+  return names.length === 0 ? "" : ` on ${names.length > 2 ? `${names[0]} and ${names.length - 1} more` : names.join(" and ")}`;
+}
+
 // ---------------------------------------------------------------------------------------------- the live state
 /** What a run's end tells the user, once: a `seq` that grows with every end, so a subscriber toasts each exactly once. */
 export interface RunNotice {
@@ -395,7 +401,7 @@ export function runReadout(run: RunSummary | null, check: SolveCheck | null, lat
           ? { text: `Run · ${simSeconds(run.simTime || run.endTime || 0)} · finished`, state: "done", detail: `Finished: ${timed}.` }
           : { text: `Run · ${simSeconds(run.simTime ?? 0)} of ${simSeconds(run.endTime ?? 0)}`, state: "unconverged", detail: `Ended before its end time: ${timed}.` };
       }
-      if (run.state === "done") return { text: `Run · ${it} · converged`, state: "done", detail: `Converged in ${plural(run.iterations, "iteration")}.` };
+      if (run.state === "done") return { text: `Run · ${it} · converged`, state: "done", detail: `Converged${onMonitors(run)} in ${plural(run.iterations, "iteration")}.` };
       return run.stopped === true
         ? { text: `Run · ${it} · stopped`, state: "unconverged", detail: `Stopped at ${plural(run.iterations, "iteration")}; that iteration was saved, so its fields can be shown and the run resumed.` }
         : { text: `Run · ${it} · not converged`, state: "unconverged", detail: `Finished at ${plural(run.iterations, "iteration")} without reaching the target. The residuals may still be falling.` };
@@ -439,7 +445,9 @@ export function stateLine(run: RunSummary | null, limit: number | null): { text:
       return { text: "Stopping", tone: "busy" };
     case "done":
       if (run.transient === true) return { text: `Finished: ${transientEnd(run)}${inTime}${run.stale ? ". Out of date" : ""}`, tone: run.stale ? "warn" : "ok" };
-      return run.stale ? { text: `Finished: converged in ${plural(run.iterations, "iteration")}${inTime}. Out of date`, tone: "warn" } : { text: `Finished: converged in ${plural(run.iterations, "iteration")}${inTime}`, tone: "ok" };
+      return run.stale
+        ? { text: `Finished: converged${onMonitors(run)} in ${plural(run.iterations, "iteration")}${inTime}. Out of date`, tone: "warn" }
+        : { text: `Finished: converged${onMonitors(run)} in ${plural(run.iterations, "iteration")}${inTime}`, tone: "ok" };
     case "done_unconverged":
       if (run.stopped === true) return { text: `Stopped and saved at ${run.transient === true ? "step" : "iteration"} ${run.iterations}: results can be shown, or Resume${run.stale ? ". Out of date" : ""}`, tone: "warn" };
       if (run.transient === true) return { text: `Ended before its end time (${simSeconds(run.endTime ?? 0)}): ${transientEnd(run)}${inTime}${run.stale ? ". Out of date" : ""}`, tone: "warn" };
@@ -463,6 +471,34 @@ export function progressFraction(run: RunSummary | null, limit: number | null): 
   if (run.fraction !== null && run.fraction > 0) return run.fraction;
   if (limit !== null && limit > 0 && run.iterations > 0) return Math.min(1, run.iterations / limit);
   return run.state === "queued" ? 0 : null;
+}
+
+/** A duration to come, rounded as an estimate is: "under 10 s", "about 40 s", "about 12 min", "about 3 h 10 min". */
+export function aboutSeconds(seconds: number): string {
+  if (seconds < 10) return "under 10 s";
+  if (seconds < 60) return `about ${Math.round(seconds / 10) * 10} s`;
+  if (seconds < 3600) return `about ${Math.round(seconds / 60)} min`;
+  const minutes = Math.round(seconds / 600) * 10;
+  const rest = minutes % 60;
+  return `about ${Math.floor(minutes / 60)} h${rest === 0 ? "" : ` ${rest} min`}`;
+}
+
+/**
+ * The line under a running solve: how fast it goes and how long it has left, from the server's `pace`. What the
+ * time counts to is said (the limit, the end time, the target), and the target's is called an estimate, because
+ * it is a line drawn through the residuals. "" while the server has no rate.
+ */
+export function paceLine(run: RunSummary | null): { text: string; tip: string } | null {
+  const pace = run?.pace ?? null;
+  if (run?.state === "running" && run.diverged === true && run.stopped !== true) return { text: "Diverged: press Stop", tip: "The solution has blown up. The solver goes on by itself, but the result is lost; stop it to see what helps." };
+  if (run === null || pace === null || run.state !== "running" || run.stopped === true) return null;
+  const unit = run.transient === true ? "steps/s" : "it/s";
+  const rate = `${Number(pace.rate.toPrecision(pace.rate >= 1 ? 2 : 1))} ${unit}`;
+  if (pace.remaining === null || pace.basis === null) return { text: rate, tip: "How fast the solver goes, over its last iterations." };
+  const left = aboutSeconds(pace.remaining);
+  if (pace.basis === "residual") return { text: `${rate} · ${left} to the target (estimate)`, tip: "A line through the falling residuals, carried on to the target. A run that stalls takes longer." };
+  if (pace.basis === "time") return { text: `${rate} · ${left} left`, tip: "At this rate, the time to the run's end time." };
+  return { text: `${rate} · ${left}${pace.remaining < 10 ? " left" : " at most"}`, tip: "At this rate, the time to the iteration limit. The run ends sooner if it converges." };
 }
 
 // ---------------------------------------------------------------------------------------------- the toast

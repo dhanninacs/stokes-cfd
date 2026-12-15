@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +44,7 @@ def fetch_artifact(
     expected_sha256: str | None,
     expected_size: int | None,
     chunk: int = CHUNK_BYTES,
+    on_bytes: Callable[[int, int], None] | None = None,
 ) -> Path:
     """Fetch ``name`` of ``job`` into ``target`` and return ``target``.
 
@@ -52,6 +54,9 @@ def fetch_artifact(
     agent reported. Raises :class:`ArtifactError` (code ``run.artifact``) on any mismatch; the
     ``.part`` file is removed on every failure, an error from the runner included, and ``target``
     is never touched until the end.
+
+    ``on_bytes(received, total)`` is told after each chunk, for a progress line; an exception it
+    raises stops the fetch like any other failure, which is how a cancel ends one.
     """
     if chunk < 1:
         raise ArtifactError(f"chunk must be positive, got {chunk}")
@@ -64,7 +69,7 @@ def fetch_artifact(
         part.unlink()
     try:
         with part.open("xb") as handle:
-            _receive(runner, job, name, handle, expected_sha256, expected_size, chunk)
+            _receive(runner, job, name, handle, expected_sha256, expected_size, chunk, on_bytes)
         part.replace(target)
     except BaseException:
         with contextlib.suppress(OSError):
@@ -81,6 +86,7 @@ def _receive(
     expected_sha256: str | None,
     expected_size: int | None,
     chunk: int,
+    on_bytes: Callable[[int, int], None] | None = None,
 ) -> None:
     """Write every chunk to ``handle`` and verify the whole."""
     hasher = hashlib.sha256()
@@ -116,6 +122,8 @@ def _receive(
         handle.write(data)
         hasher.update(data)
         offset += len(data)
+        if on_bytes is not None:
+            on_bytes(offset, size)
     if size is None or offset != size:
         raise ArtifactError(f"artifact {name!r}: received {offset} bytes of {size}")
     actual = hasher.hexdigest()

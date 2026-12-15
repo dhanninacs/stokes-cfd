@@ -1,0 +1,38 @@
+/* The monitors' form, plot and rows (ADR-0023 addendum 2026-12-15): layout only, every colour is an existing class. */
+.monitor-xyz {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  min-width: 0;
+}
+
+.monitor-xyz .field {
+  width: 100%;
+  min-width: 0;
+}
+
+.monitor-boundaries {
+  flex-wrap: wrap;
+  max-height: 120px;
+  overflow-y: auto;
+  margin: 4px 0;
+}
+
+.monitor-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.monitor-row > .monitor-row-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.monitor-plot .looks-row {
+  justify-content: space-between;
+}

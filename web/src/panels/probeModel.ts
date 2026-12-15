@@ -23,6 +23,16 @@ export interface ProbeState {
   field: string | null;
   /** What went wrong, in words, or "". */
   message: string;
+  /** An incompressible pressure answered in Pa: the solver's own p/rho, for the tooltip. */
+  detail?: string;
+}
+
+/** The tooltip of a pressure probed in Pa: the solver's number and the density, or "" when nothing was converted. */
+export function probeDetail(reply: unknown): string {
+  const r = reply as { density?: unknown; kinematic?: { units?: unknown; values?: unknown } } | null;
+  const own = Array.isArray(r?.kinematic?.values) ? (r.kinematic.values as unknown[])[0] : undefined;
+  if (typeof own !== "number" || typeof r?.density !== "number") return "";
+  return `The solver's p/ρ: ${Number(own.toPrecision(5))} ${String(r.kinematic?.units ?? "")}, times ρ = ${Number(r.density.toPrecision(5))} kg/m3`;
 }
 
 export const NO_PROBE: ProbeState = { phase: "idle", points: [], values: [], field: null, message: "" };

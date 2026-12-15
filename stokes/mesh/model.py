@@ -5,6 +5,7 @@ Three types under the existing structural group ``/mesh``:
     /mesh/settings                 mesh_settings   the mesher, the domain and the sizes
     /mesh/results/<mesher>         mesh_result     one finished (or running) meshing job
     /mesh/results/<mesher>/<patch> mesh_patch      one patch of that result
+    /mesh/refinements/<name>       mesh_refinement smaller cells in a volume or near some faces
 
 ## Sizes are lengths, never "levels"
 
@@ -108,6 +109,11 @@ RESULT_STATES: tuple[str, ...] = (
 
 SETTINGS_PATH = "/mesh/settings"
 RESULTS_PATH = "/mesh/results"
+REFINEMENTS_PATH = "/mesh/refinements"
+
+#: A refinement's shape: a volume, or `near` - the cells within a distance of a tag's faces.
+REFINEMENT_SHAPES: tuple[str, ...] = ("box", "sphere", "cylinder", "near")
+REFINEMENT_AXES: tuple[str, ...] = ("x", "y", "z")
 
 
 def result_nodes(group: Any) -> list[Any]:
@@ -488,7 +494,62 @@ def mesh_specs() -> tuple[NodeSpec, ...]:
             ParamSpec("opacity", "number", label="Opacity", default=1.0),
         ),
     )
-    return (settings, result, patch)
+    return (settings, result, patch, _refinement_spec())
+
+
+def _refinement_spec() -> NodeSpec:
+    """`mesh_refinement`: one type for the three volumes and the near-face band, carrying the union
+    of their parameters (the shape says which are read, as a boundary's kind does)."""
+    from stokes.model.schema import NodeSpec, ParamSpec
+
+    def length(name: str, label: str, default: float, doc: str) -> ParamSpec:
+        return ParamSpec(
+            name, "quantity", label=label, dimension="length", default=default, doc=doc
+        )
+
+    def vector(name: str, label: str, default: float, doc: str) -> ParamSpec:
+        return ParamSpec(
+            name, "vector", label=label, dimension="length", default=(default,) * 3, doc=doc
+        )
+
+    return NodeSpec(
+        "mesh_refinement",
+        "Refinement region",
+        params=(
+            ParamSpec(
+                "shape",
+                "enum",
+                label="Shape",
+                default="box",
+                choices=REFINEMENT_SHAPES,
+                doc="box, sphere or cylinder: cells inside it. near: cells within a distance of a "
+                "boundary's faces.",
+            ),
+            length("cell_size", "Cell size", 0.001, "The cell size wanted there."),
+            vector("centre", "Centre", 0.0, "The centre of a box, sphere or cylinder."),
+            vector("size", "Size", 0.01, "Box: its edge lengths along x, y and z."),
+            length("radius", "Radius", 0.005, "Sphere and cylinder: the radius."),
+            ParamSpec(
+                "axis",
+                "enum",
+                label="Axis",
+                default="z",
+                choices=REFINEMENT_AXES,
+                doc="Cylinder: the axis it lies along.",
+            ),
+            length("length", "Length", 0.01, "Cylinder: the length along its axis."),
+            ParamSpec(
+                "tag",
+                "ref",
+                label="Boundary",
+                ref_type="tag",
+                default=None,
+                doc="Near: the tag whose faces the cells are refined near.",
+            ),
+            length("distance", "Distance", 0.001, "Near: how far from the faces it reaches."),
+        ),
+        doc="Smaller cells in one place. Added with mesh.refine_add; lives in /mesh/refinements.",
+    )
 
 
 def register_mesh_types(target: NodeTypeRegistry) -> None:

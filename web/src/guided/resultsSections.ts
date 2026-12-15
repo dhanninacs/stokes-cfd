@@ -12,6 +12,7 @@ export const SECTION_DEFAULTS = {
   display: true,
   colour: false,
   analyse: false,
+  compare: false,
 } as const;
 
 export type SectionId = keyof typeof SECTION_DEFAULTS;

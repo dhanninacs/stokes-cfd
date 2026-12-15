@@ -8,9 +8,21 @@ into a document.
 
 from __future__ import annotations
 
+import base64
 from types import SimpleNamespace
 
-from stokes.post.report import Report, ReportField, ReportImage, report_from_run, report_html
+import pytest
+
+from stokes.post import report_figures
+from stokes.post.report import (
+    Report,
+    ReportField,
+    ReportImage,
+    ReportSection,
+    report_from_run,
+    report_html,
+)
+from stokes.post.report_figures import FigureInvalid, read_figures
 
 
 def _record(state: str = "done") -> SimpleNamespace:
@@ -120,3 +132,69 @@ def test_the_log_is_the_fallback_when_the_record_has_no_count() -> None:
         residuals={"iterations": [1, 2, 3]},
     )
     assert report.iterations == 3
+
+
+def tiny_png(width: int = 1, height: int = 1) -> str:
+    """The start of a PNG (signature and header), in base64: what a figure is checked by."""
+    head = b"\x89PNG\r\n\x1a\n" + (13).to_bytes(4, "big") + b"IHDR"
+    raw = head + width.to_bytes(4, "big") + height.to_bytes(4, "big") + b"\x08\x06\x00\x00\x00"
+    return base64.b64encode(raw).decode("ascii")
+
+
+def test_sections_and_figures_are_printed_in_a_readers_order() -> None:
+    """Set-up and mesh, the pictures of the model, the numbers, then the plots; empty ones never."""
+    report = Report(
+        title="t",
+        project="p",
+        run="r",
+        state="done",
+        iterations=1,
+        converged=True,
+        fields=(ReportField(name="p", units="Pa", min=0.0, max=1.0),),
+        images=(
+            ReportImage(caption="a plot", data=b"x", kind="plot"),
+            ReportImage(caption="a view", data=b"y"),
+        ),
+        sections=(
+            ReportSection("Set-up", (), (("Turbulence", "laminar <b>"),), "changed since"),
+            ReportSection("Materials", ("Region", "Material"), ()),
+            ReportSection("Monitors", ("Surface", "Last"), (("inlet", "1"),)),
+        ),
+    )
+    html = report_html(report)
+    marks = ["<h2>Set-up", "<h2>Views", "<h2>Fields", "<h2>Monitors", "<h2>Plots"]
+    places = [html.index(mark) for mark in marks]
+    assert places == sorted(places)
+    assert "Materials" not in html and "laminar &lt;b&gt;" in html and "changed since" in html
+    assert "@media print" in html and "http" not in html  # prints, and loads nothing
+
+
+@pytest.mark.parametrize(
+    "figure",
+    [
+        {"kind": "view", "data": "not base64!"},
+        {"kind": "view", "data": base64.b64encode(b"<svg onload=alert(1)>").decode()},
+        {"kind": "view", "data": tiny_png(0, 5)},
+        {"kind": "movie", "data": tiny_png()},
+        {"kind": "view", "caption": "x" * 301, "data": tiny_png()},
+        {"kind": "view"},
+        "a string",
+    ],
+)
+def test_a_picture_that_is_not_one_is_refused(figure: object) -> None:
+    with pytest.raises(FigureInvalid) as caught:
+        read_figures([figure])
+    assert caught.value.code == "run.report_figure"
+
+
+def test_the_pictures_are_capped_in_number_and_in_size(monkeypatch: pytest.MonkeyPatch) -> None:
+    good = {"caption": "c", "kind": "plot", "data": tiny_png()}
+    assert read_figures([good])[0].kind == "plot"
+    with pytest.raises(FigureInvalid):
+        read_figures([good] * (report_figures.MAX_FIGURES + 1))
+    monkeypatch.setattr(report_figures, "MAX_TOTAL_BYTES", 40)
+    with pytest.raises(FigureInvalid, match="together"):
+        read_figures([good, good])
+    monkeypatch.setattr(report_figures, "MAX_FIGURE_BYTES", 8)
+    with pytest.raises(FigureInvalid, match="smaller"):
+        read_figures([good])

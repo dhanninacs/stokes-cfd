@@ -11,6 +11,8 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CircleAlert } from "lucide-react";
+import MeshStudy from "../MeshStudy";
+import RefineRegions from "../RefineRegions";
 import SchemaFields from "../SchemaFields.tsx";
 import { useStore } from "../../state/store";
 import { useMeshContext } from "../meshRun";
@@ -147,6 +149,8 @@ export default function SizingPage() {
           <BoundariesTable tree={tree} baseSize={baseSize} surfaceSize={surfaceSize} disabled={locked} />
         </>
       )}
+      <div className="section-title">Refinement regions</div>
+      <RefineRegions mesher={mesher} disabled={locked} />
       {estimate !== null && (
         <p
           className={`task-note${estimate.over ? " task-warning" : ""}`}
@@ -157,6 +161,8 @@ export default function SizingPage() {
           {estimate.over && ` — ${OVER_LIMIT_ADVICE}`}
         </p>
       )}
+      <div className="section-title">Mesh independence</div>
+      <MeshStudy disabled={locked} />
       {/* The achieved levels the estimate resolved, as the read-only columns feed from. */}
       <span hidden data-ws="sizing-levels" data-count={String(levels.length)} />
       {levelOf("walls") === undefined && levels.length > 0 ? null : null}

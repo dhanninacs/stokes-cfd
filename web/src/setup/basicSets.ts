@@ -15,16 +15,20 @@
  * Import rule: no React, no store, no DOM.
  */
 import type { ConditionKind, NodeSummary, ParamSchema } from "../api/types";
-import { boundaryFieldSplit, formFields, switchesFor, type PhysicsContext } from "../panels/conditions";
+import { boundaryFieldSplit, formFields, hiddenByPhysics, switchesFor, type PhysicsContext } from "../panels/conditions";
+import { FREE_SURFACE_ENGINE, regionBasics, regionFieldApplies } from "../panels/freeSurfaceModel";
 import type { Role } from "../panels/meshTaskPages/bodiesModel";
+import { radiationOn } from "../panels/radiationModel";
 import { BASIC_MESH, BASIC_SOLVER, SPECIES_BASIC, SPECIES_ENGINE, meshSettingIncluded, solverSettingIncluded } from "../panels/settingsPresentation";
 
 /** The boundary kinds the guided card offers and the Details pane names, by the catalogue's id. */
 export const KIND_WORDS: Readonly<Record<string, string>> = {
   velocity_inlet: "Inlet",
-  mass_flow_inlet: "Inlet (mass flow)",
+  mass_flow_inlet: "Mass inlet",
+  volume_flow_inlet: "Flow inlet",
   pressure_inlet: "Inlet (pressure)",
   pressure_outlet: "Outlet",
+  mass_flow_outlet: "Outlet (mass flow)",
   wall: "Wall",
   symmetry: "Symmetry",
   cyclic: "Cyclic",
@@ -33,15 +37,42 @@ export const KIND_WORDS: Readonly<Record<string, string>> = {
 
 /** The one parameter a kind's row edits in place, with its unit. */
 export interface InlineValue {
-  param: "velocity" | "pressure";
+  param: "velocity" | "pressure" | "total_pressure" | "mass_flow" | "volume_flow" | "flow_fraction";
   unit: string;
+  /** When the row shows another unit than SI: SI per one of it, and the unit as the server writes it. */
+  shown?: { si: number; unit: string };
 }
 
-/** The kinds that carry one inline value: an inlet's speed, an outlet's pressure. */
+/** The kinds that carry one inline value: an inlet's speed, flow or total pressure, an outlet's pressure or flow. */
 export const INLINE_VALUE: Readonly<Record<string, InlineValue>> = {
   velocity_inlet: { param: "velocity", unit: "m/s" },
+  mass_flow_inlet: { param: "mass_flow", unit: "kg/s" },
+  volume_flow_inlet: { param: "volume_flow", unit: "m³/h", shown: { si: 1 / 3600, unit: "m**3/h" } },
+  pressure_inlet: { param: "total_pressure", unit: "Pa" },
   pressure_outlet: { param: "pressure", unit: "Pa" },
+  mass_flow_outlet: { param: "mass_flow", unit: "kg/s" },
 };
+
+const FRACTION: InlineValue = { param: "flow_fraction", unit: "%", shown: { si: 0.01, unit: "" } };
+
+/**
+ * The one value a boundary's row edits, with its own switches: an outlet given as a share of the inflow edits the
+ * share, and a velocity inlet given by components has no one number to edit.
+ */
+export function inlineValueOf(kind: string, params: Record<string, unknown>): InlineValue | null {
+  if (kind === "mass_flow_outlet" && params.outlet_flow === "fraction") return FRACTION;
+  if (kind === "velocity_inlet" && params.direction === "components") return null;
+  return INLINE_VALUE[kind] ?? null;
+}
+
+/** What a row says of a boundary with no one value: how a wall moves, or that an inlet is given by components. */
+export function rowWords(kind: string, params: Record<string, unknown>): string {
+  if (kind === "velocity_inlet" && params.direction === "components") return "by components";
+  if (kind !== "wall") return "";
+  if (params.shear === "moving") return "moving";
+  if (params.shear === "rotating") return "rotating";
+  return params.shear === "slip" ? "slip" : "";
+}
 
 /** The roles a body can take, in the words both modes use. The Geometry card offers the first, second and last. */
 export const BODY_ROLES: readonly { value: Role; label: string }[] = [
@@ -58,7 +89,7 @@ export interface SetupContext extends PhysicsContext {
 }
 
 /** The solver settings' defaults: steady, laminar, no energy equation. */
-export const DEFAULT_CONTEXT: SetupContext = { energy: false, species: false, turbulence: "laminar", transient: false };
+export const DEFAULT_CONTEXT: SetupContext = { energy: false, species: false, radiation: false, turbulence: "laminar", transient: false };
 
 function child(node: NodeSummary | null | undefined, path: string): NodeSummary | null {
   return node?.children?.find((c) => c.path === path) ?? null;
@@ -68,9 +99,11 @@ function child(node: NodeSummary | null | undefined, path: string): NodeSummary 
 export function setupContextOf(params: Record<string, unknown>): SetupContext {
   const species = params.engine === SPECIES_ENGINE;
   return {
+    ...(params.engine === FREE_SURFACE_ENGINE ? { twoFluids: true } : {}),
     // The species engine always solves the energy equation (`solve.configure` sets it).
     energy: params.energy === true || species,
     species,
+    radiation: radiationOn(params.radiation),
     turbulence: typeof params.turbulence === "string" && params.turbulence !== "" ? params.turbulence : DEFAULT_CONTEXT.turbulence,
     transient: params.transient === true,
   };
@@ -141,6 +174,7 @@ function boundaryBasic(kind: ConditionKind, values: Record<string, unknown>, ctx
   if (ctx.energy && kind.family === "inlet" && kind.params.some((p) => p.name === "temperature")) out.add("temperature");
   // With species, what an inlet brings in is a lead value as much as its speed (ADR-0052).
   if (ctx.species === true && kind.family === "inlet" && kind.params.some((p) => p.name === "composition")) out.add("composition");
+  if (ctx.twoFluids === true && kind.family === "inlet" && kind.params.some((p) => p.name === "phase_fraction")) out.add("phase_fraction");
   return out;
 }
 
@@ -188,6 +222,7 @@ export function visibleFields(
   // The species engine's essentials are Basic while it is chosen (ADR-0052): without them the run
   // page showed only the iteration limit, and the mechanism and initial mixture hid under Advanced.
   if (type === "solver_settings" && params.engine === SPECIES_ENGINE) for (const name of SPECIES_BASIC) basic.add(name);
+  if (type === "region" && ctx.twoFluids === true) for (const name of regionBasics(params)) basic.add(name);
   const applies = appliesFor(type, params, ctx);
   for (const name of names) out[name] = !applies(name) ? "hidden" : basic.has(name) ? "basic" : "advanced";
   return out;
@@ -200,6 +235,8 @@ function appliesFor(type: string, params: Record<string, unknown>, ctx: SetupCon
       ...ctx,
       engine: typeof params.engine === "string" ? params.engine : undefined,
       mechanism: typeof params.mechanism === "string" ? params.mechanism : undefined,
+      start: typeof params.initial_fields === "string" ? params.initial_fields : undefined,
+      radiation: typeof params.radiation === "string" ? params.radiation : undefined,
     };
     return (name) => solverSettingIncluded(name, context);
   }
@@ -210,6 +247,11 @@ function appliesFor(type: string, params: Record<string, unknown>, ctx: SetupCon
       layerMode: typeof params.layer_mode === "string" ? params.layer_mode : "final_ratio",
     };
     return (name) => meshSettingIncluded(name, context);
+  }
+  // A region's radiation values: a solid has an emissivity, a fluid what it absorbs and whether it takes part.
+  if (type === "region") {
+    const other = params.kind === "solid" ? ["absorption_coefficient", "radiates"] : ["emissivity"];
+    return (name) => !hiddenByPhysics(name, ctx) && !other.includes(name) && regionFieldApplies(name, params, ctx.twoFluids === true);
   }
   return () => true;
 }

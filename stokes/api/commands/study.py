@@ -12,10 +12,12 @@ files under ``<name>.stokes/studies/<study_id>/`` (``stokes.explore.study_table`
 journaled, and ``history.undo`` does not revert them (ADR-0016 point 9). The study's ``status``
 parameter follows its table and is set outside the undo stack.
 
-``study.update`` evaluates points with the ``function`` engine, the only engine until M3, and
-returns when every point has finished. It runs as one batch with a cancel token and per-point
-callbacks (``stokes.explore.evaluate``), so a run-queue evaluator can take the engine's place on a
-worker thread without changing these commands or their events.
+``study.update`` evaluates points with the study's engine, as one batch with a cancel token and
+per-point callbacks (``stokes.explore.evaluate``). The ``function`` and ``geometry`` engines return
+when every point has finished. The ``run`` engine meshes and solves each point
+(``stokes.api.design_runs``), which takes minutes: on the server it works on a thread and the
+command returns at once. ``study.update`` and ``study.cancel`` are in ``study_update.py``, the
+``run`` engine's own commands in ``study_run.py``.
 
 Events::
 
@@ -25,6 +27,8 @@ Events::
     study.point {study, index, status, outputs, error}
         one point changed: pending (added or cleared), running, done (outputs: SI values by
         response name) or failed (error says why)
+    study.step {study, index, step}
+        the run engine only: wait, shape, mesh, solve, results
     study.updated {study, path, evaluated, done, failed, pending, cancelled, status}
     study.cleared {study, path, points, removed}
 
@@ -42,6 +46,7 @@ with the node types.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import threading
 from pathlib import Path
@@ -123,20 +128,20 @@ def _set_status(session: Session, project: Project, study: Node, status: str) ->
         session.emit("node.changed", node_id=study.id, path=study.path, param="status")
 
 
-def _sync(ctx: CommandContext, study: Node) -> str:
+def sync_status(ctx: CommandContext, study: Node) -> str:
     status = store_of(ctx.session).status(study.id)
     _set_status(ctx.session, ctx.session.require_project(), study, status)
     return status
 
 
-def _study(ctx: CommandContext, ref: str) -> tuple[Project, Node]:
+def study_node(ctx: CommandContext, ref: str) -> tuple[Project, Node]:
     from stokes.explore.definition import find_study
 
     project = ctx.session.require_project()
     return project, find_study(project, ref)
 
 
-def _meta(study: Node) -> TableMeta:
+def table_meta(study: Node) -> TableMeta:
     """Table metadata carrying the columns the tree defines now."""
     from stokes.explore.definition import columns_of
     from stokes.explore.study_table import TableMeta
@@ -145,7 +150,7 @@ def _meta(study: Node) -> TableMeta:
     return TableMeta(type=str(study.params.get("type")), variables=variables, responses=responses)
 
 
-def _indices(points: Any, what: str = "points") -> list[int] | None:  # Any: JSON value
+def indices(points: Any, what: str = "points") -> list[int] | None:  # Any: JSON value
     """``"all"`` (None) or a list of point indices."""
     if points is None or points == "all":
         return None
@@ -177,6 +182,27 @@ def _add(
     return dict(summary)
 
 
+def _resolver(session: Session, project: Project) -> Any:  # Any: RunResolver
+    """Names against the base case, what only a run measures included (by its dimension)."""
+    from stokes.api.design_outputs import measures
+    from stokes.explore.engine_run import RunResolver
+
+    return RunResolver(project, measures(session))
+
+
+def study_folder(ctx: CommandContext, ref: str) -> Path | None:
+    """The folder of a study's table; None for a project without one."""
+    from stokes.explore.study_table import table_dir
+
+    _, node = study_node(ctx, ref)
+    home = ctx.session.project_path
+    return None if home is None else table_dir(Path(home), node.id)
+
+
+def solves(study: Node) -> bool:
+    return study.params.get("engine") == "run"
+
+
 def _taken(study: Node, name: str | None) -> None:
     from stokes.explore.authoring import taken_names
     from stokes.explore.definition import StudyDefinitionError
@@ -188,7 +214,7 @@ def _taken(study: Node, name: str | None) -> None:
         )
 
 
-def _point_event(ctx: CommandContext, study: Node, row: PointRow) -> None:
+def point_event(ctx: CommandContext, study: Node, row: PointRow) -> None:
     ctx.session.emit(
         "study.point",
         study=study.id,
@@ -258,8 +284,8 @@ def _results(project: Project, study: Node, table: StudyTable, status: str) -> d
             "string",
             required=False,
             default="function",
-            description="function (expressions alone) or geometry (each point rebuilds and "
-            "measures the parts made with Create).",
+            description="function (expressions alone), geometry (each point rebuilds and "
+            "measures the parts made with Create) or run (each point is meshed and solved).",
         ),
         NODE_ID,
     ),
@@ -370,7 +396,7 @@ def study_add_variable(
     from stokes.explore import authoring as a
     from stokes.explore import definition as d
 
-    project, node = _study(ctx, study)
+    project, node = study_node(ctx, study)
     target, pname = d.resolve_target(project, parameter)
     dim = d.quantity_dimension(project, target, pname)
     for other in d.members(node, "variables", "variable"):
@@ -451,16 +477,22 @@ def study_add_response(
     """Record a scalar for every design point; the expression is checked against the base case
     now, unit-checked against the dimension when one is given."""
     from stokes.explore import authoring as a
+    from stokes.explore import definition as d
+    from stokes.explore.engine_run import measures_in
     from stokes.units import dimension as named_dimension
 
-    project, node = _study(ctx, study)
+    project, node = study_node(ctx, study)
     text = expression.strip()
     if not text:
         raise ValidationError("a response needs an expression")
-    from stokes.explore.engine_geometry import base_resolver
-
-    # A part's measure (geometry.parts.duct.volume) is checked by measuring the base case.
-    resolve = base_resolver(project)
+    # A part's measure (geometry.parts.duct.volume) is checked by measuring the base case; what
+    # only a run measures (run.pressure_drop) by its dimension.
+    resolve = _resolver(ctx.session, project)
+    if measures_in(text) and node.params.get("engine") != "run":
+        raise d.StudyDefinitionError(
+            f"{text!r} is measured by a run: set the study's engine to run first",
+            details={"study": node.path, "engine": node.params.get("engine")},
+        )
     if dimension is not None:
         dim = named_dimension(dimension)
         a.evaluate_text(text, resolve, dim)
@@ -505,7 +537,7 @@ def study_set_objective(
     from stokes.explore import authoring as a
     from stokes.explore import definition as d
 
-    project, node = _study(ctx, study)
+    project, node = study_node(ctx, study)
     direction = _DIRECTION_ALIASES.get(direction.lower(), direction.lower())
     if direction not in DIRECTIONS:
         raise ValidationError(f"direction must be one of {', '.join(DIRECTIONS)}")
@@ -566,13 +598,13 @@ def study_add_constraint(
     from stokes.explore import authoring as a
     from stokes.units import dimension as named_dimension
 
-    project, node = _study(ctx, study)
+    project, node = study_node(ctx, study)
     if operator not in OPERATORS:
         raise ValidationError(f"operator must be one of {', '.join(OPERATORS)}; got {operator!r}")
     text = expression.strip()
     if not text:
         raise ValidationError("a constraint needs an expression")
-    resolver = a.response_resolver(project, node)
+    resolver = a.response_resolver(project, node, _resolver(ctx.session, project))
     if dimension is not None:
         dim = named_dimension(dimension)
         a.evaluate_text(text, resolver, dim)
@@ -600,11 +632,11 @@ def study_generate(ctx: CommandContext, study: str) -> dict[str, Any]:
     from stokes.explore.study_numerics import design_points
     from stokes.explore.study_table import MAX_POINTS, PointRow, utc_now
 
-    project, node = _study(ctx, study)
+    project, node = study_node(ctx, study)
     store = store_of(ctx.session)
     definition = read_definition(project, node, base=False)
     points, design = design_points(definition, max_points=MAX_POINTS)
-    meta = _meta(node)
+    meta = table_meta(node)
     meta.sampler = str(design.get("sampler") or definition.sampler)
     seed = design.get("seed")
     meta.seed = seed if isinstance(seed, int) else None
@@ -612,7 +644,7 @@ def study_generate(ctx: CommandContext, study: str) -> dict[str, Any]:
     meta.design = dict(design)
     meta.generated = utc_now()
     store.replace(node.id, meta, [PointRow(i, p) for i, p in enumerate(points)])
-    status = _sync(ctx, node)
+    status = sync_status(ctx, node)
     ctx.session.emit("study.generated", study=node.id, path=node.path, points=len(points))
     return {
         "study": node.id,
@@ -641,119 +673,44 @@ def study_add_point(
     ctx: CommandContext, study: str, inputs: dict[str, Any] | None = None
 ) -> dict[str, Any]:  # Any: JSON
     """Add a design point by hand (a hand-edited sweep); it starts pending."""
+    return add_rows(ctx, study, [inputs or {}])[0]
+
+
+def add_rows(
+    ctx: CommandContext, study: str, given: list[dict[str, Any]]
+) -> list[dict[str, Any]]:  # Any: JSON
+    """Append points, all read before the first is added; the new rows."""
     from stokes.explore import authoring as a
     from stokes.explore import definition as d
     from stokes.units import dimension as named_dimension
     from stokes.units import to_si
 
-    project, node = _study(ctx, study)
+    project, node = study_node(ctx, study)
     definition = d.read_definition(project, node, base=False)
     if not definition.variables:
         raise d.StudyDefinitionError(f"study {node.name} has no variables")
-    given = dict(inputs or {})
-    unknown = sorted(set(given) - {v.name for v in definition.variables})
-    if unknown:
-        raise ValidationError(f"study {node.name} has no variables {unknown}")
-    values: dict[str, float] = {}
-    for variable in definition.variables:
-        dim = named_dimension(variable.dimension)
-        if variable.name in given:
-            values[variable.name] = a.si_value(project, given[variable.name], dim, variable.name)
-        else:
-            base = project.value_of(variable.target_id, variable.target_param)
-            values[variable.name] = to_si(base, dim)
-    row = store_of(ctx.session).add_point(node.id, values, _meta(node))
-    _sync(ctx, node)
-    _point_event(ctx, node, row)
-    return row.to_json()
-
-
-@command(
-    "study.update",
-    params=(
-        STUDY,
-        ParamDef("points", "any", required=False, default="all", description=POINTS_HELP),
-    ),
-)
-def study_update(
-    ctx: CommandContext, study: str, points: Any = "all"
-) -> dict[str, Any]:  # Any: JSON
-    """Evaluate points with the study's engine (function, or geometry, which rebuilds and
-    measures the parts made with Create): with "all", every point not yet done (or lacking a
-    response); streams study.point events, then study.updated."""
-    from stokes.explore.definition import StudyDefinitionError, read_definition
-    from stokes.explore.engine_function import FunctionEngine
-    from stokes.explore.engine_geometry import GeometryEngine
-    from stokes.explore.evaluate import PointRequest, PointResult
-
-    selection = _indices(points)
-    project, node = _study(ctx, study)
-    store = store_of(ctx.session)
-    definition = read_definition(project, node)
-    if not definition.responses:
-        raise StudyDefinitionError(
-            f"study {node.name} has no responses; add one with study.add_response"
-        )
-    rows = store.select(node.id, selection, [r.name for r in definition.responses])
-    token = store.begin(node.id)
-    engine: FunctionEngine | GeometryEngine = (
-        GeometryEngine() if node.params.get("engine") == "geometry" else FunctionEngine()
-    )
-    finished: list[dict[str, Any]] = []  # Any: JSON rows
-
-    def started(index: int) -> None:
-        store.start_point(node.id, index)
-        ctx.session.emit(
-            "study.point", study=node.id, index=index, status="running", outputs={}, error=None
-        )
-
-    def ended(result: PointResult) -> None:
-        row = store.record(node.id, result)
-        finished.append(row.to_json())
-        _point_event(ctx, node, row)
-
-    try:
-        _sync(ctx, node)
-        engine.evaluate(
-            definition,
-            [PointRequest(r.index, r.inputs) for r in rows],
-            cancel=token,
-            on_start=started,
-            on_result=ended,
-        )
-    finally:
-        table = store.end(node.id, _meta(node), engine.name)
-        status = _sync(ctx, node)
-        summary = {
-            "study": node.id,
-            "path": node.path,
-            "evaluated": len(finished),
-            "done": sum(1 for r in finished if r["status"] == "done"),
-            "failed": sum(1 for r in finished if r["status"] == "failed"),
-            "pending": table.counts()["pending"],
-            "cancelled": token.cancelled,
-            "status": status,
-        }
-        ctx.session.emit("study.updated", **summary)
-    return {**summary, "points": finished}
-
-
-@command(
-    "study.cancel",
-    params=(
-        ParamDef(
-            "study", "string", required=False, description="Study to stop; default: every one."
-        ),
-    ),
-    mutates=False,
-)
-def study_cancel(ctx: CommandContext, study: str | None = None) -> dict[str, Any]:
-    """Stop running updates after their current point; the points not reached stay pending."""
-    store = store_of(ctx.session)
-    if study is None:
-        return {"cancelled": store.cancel()}
-    _, node = _study(ctx, study)
-    return {"cancelled": store.cancel(node.id)}
+    ready: list[dict[str, float]] = []
+    for number, inputs in enumerate(given, start=1):
+        where = f"row {number}: " if len(given) > 1 else ""
+        unknown = sorted(set(inputs) - {v.name for v in definition.variables})
+        if unknown:
+            raise ValidationError(f"{where}study {node.name} has no variables {unknown}")
+        values: dict[str, float] = {}
+        for variable in definition.variables:
+            dim = named_dimension(variable.dimension)
+            if variable.name in inputs:
+                what = f"{where}{variable.name}"
+                values[variable.name] = a.si_value(project, inputs[variable.name], dim, what)
+            else:
+                base = project.value_of(variable.target_id, variable.target_param)
+                values[variable.name] = to_si(base, dim)
+        ready.append(values)
+    store, meta = store_of(ctx.session), table_meta(node)
+    rows = [store.add_point(node.id, values, meta) for values in ready]
+    sync_status(ctx, node)
+    for row in rows:
+        point_event(ctx, node, row)
+    return [row.to_json() for row in rows]
 
 
 @command(
@@ -773,11 +730,17 @@ def study_cancel(ctx: CommandContext, study: str | None = None) -> dict[str, Any
 def study_clear(
     ctx: CommandContext, study: str, points: Any = None, remove: bool = False
 ) -> dict[str, Any]:  # Any: JSON
-    """Reset points to pending, dropping their outputs (or remove them); not undoable."""
-    selection = _indices(points)
-    _, node = _study(ctx, study)
-    touched = store_of(ctx.session).clear(node.id, selection, remove=remove, meta=_meta(node))
-    status = _sync(ctx, node)
+    """Reset points to pending, dropping their outputs (or remove them), and their runs with them;
+    not undoable."""
+    selection = indices(points)
+    _, node = study_node(ctx, study)
+    touched = store_of(ctx.session).clear(node.id, selection, remove=remove, meta=table_meta(node))
+    folder = study_folder(ctx, study)
+    if solves(node) and folder is not None:
+        from stokes.api.design_notes import forget_points
+
+        forget_points(ctx.session, folder, selection)
+    status = sync_status(ctx, node)
     ctx.session.emit("study.cleared", study=node.id, path=node.path, points=touched, removed=remove)
     return {
         "study": node.id,
@@ -810,14 +773,23 @@ def study_results(
 
     if format not in ("json", "csv"):
         raise ValidationError(f"format must be json or csv; got {format!r}")
-    project, node = _study(ctx, study)
+    project, node = study_node(ctx, study)
     store = store_of(ctx.session)
     table = store.snapshot(node.id)
     if format == "csv":
         variables, responses = columns_of(node)
         text = csv_text(table.rows, variables, responses)
         return {"study": node.id, "path": node.path, "format": "csv", "text": text}
-    return _results(project, node, table, store.status(node.id))
+    reply = _results(project, node, table, store.status(node.id))
+    folder = study_folder(ctx, study)
+    if solves(node) and folder is not None:
+        from stokes.api.commands.study_run import run_details
+        from stokes.explore.definition import StudyDefinitionError, read_definition
+
+        # A broken definition still lists its table; the card says what to fix.
+        with contextlib.suppress(StudyDefinitionError):
+            reply.update(run_details(folder, read_definition(project, node), table))
+    return reply
 
 
 @command("study.pareto", params=(STUDY,), mutates=False)
@@ -829,7 +801,7 @@ def study_pareto(ctx: CommandContext, study: str) -> dict[str, Any]:
     from stokes.explore.evaluate import PointRequest
     from stokes.explore.study_numerics import pareto
 
-    project, node = _study(ctx, study)
+    project, node = study_node(ctx, study)
     probe = read_definition(project, node, base=False)
     definition = read_definition(project, node) if probe.constraints else probe
     table = store_of(ctx.session).snapshot(node.id)

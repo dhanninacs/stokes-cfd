@@ -15,6 +15,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from stokes.compile.two_phase import TwoPhaseCase
+from stokes.compile.zone_case import ZoneCase
 from stokes.physics.conditions.profiles import TimeProfile
 
 #: The condition kinds this writer can express (docs/05 §2). Anything else is `compile.unsupported`,
@@ -22,16 +24,37 @@ from stokes.physics.conditions.profiles import TimeProfile
 KINDS: tuple[str, ...] = (
     "velocity_inlet",
     "mass_flow_inlet",
+    # Written as the velocity inlet of the same mean speed (`stokes.run.snapshot._patches`), so
+    # every writer that takes a velocity inlet takes it.
+    "volume_flow_inlet",
+    # The total pressure upstream (ADR-0022 addendum 2026-12-15).
+    "pressure_inlet",
     "pressure_outlet",
+    # An outlet that takes a given mass flow, or a fraction of what comes in (the same addendum).
+    "mass_flow_outlet",
     "wall",
     "slip_wall",
     "symmetry",
     "unassigned",
+    # A device that moves air through itself and heats it (ADR-0022 addendum 2026-12-13).
+    "device_intake",
+    "device_exhaust",
     # The 2D front/back patches (ADR-0031): the mesher makes them and the solve snapshot gives
     # them their own kind whatever boundary names them, so a user cannot reassign them.
     "empty",
     "wedge",
 )
+
+#: The kinds only OpenFOAM's own solvers are given: the coupled and GPU solvers have no condition
+#: for them (`COUPLED_KINDS`).
+OF14_ONLY_KINDS: tuple[str, ...] = ("pressure_inlet", "mass_flow_outlet")
+
+#: What the coupled writer expresses: the shared list without `OF14_ONLY_KINDS`.
+COUPLED_KINDS: tuple[str, ...] = tuple(kind for kind in KINDS if kind not in OF14_ONLY_KINDS)
+
+#: A device that moves air through itself (ADR-0022 addendum 2026-12-13): the intake draws the
+#: airflow out of the region and the exhaust blows the same airflow back in.
+DEVICE_KINDS: tuple[str, ...] = ("device_intake", "device_exhaust")
 
 #: The 2D patch types (ADR-0031): a patch of one of these mesh types takes the kind of the same
 #: name. `empty` is the planar front/back (and an axisymmetric case's collapsed axis), `wedge` the
@@ -113,11 +136,62 @@ class PatchCondition:
     #: The species engine's mixture (ADR-0052): mass fractions in the mechanism's order, zero
     #: fractions dropped. An inlet's inflow or an outlet's backflow; `None` for every other case.
     composition: tuple[tuple[str, float], ...] | None = None
+    #: A device intake or exhaust (ADR-0022 addendum 2026-12-13): m³/s through the device (both
+    #: halves carry the exhaust's value), the other half's patch name, and the heat the device adds
+    #: to the air, W (the exhaust only). `None` for every other kind.
+    volume_flow: float | None = None
+    partner_patch: str | None = None
+    heat: float | None = None
+    # ---- ADR-0022 addendum 2026-12-15 (flow conditions); `None` means "not asked for", and then
+    # the field is out of the run basis (`CONDITION_FIELDS`).
+    #: m³/s varying in time, for a volumetric-flow inlet on a transient run.
+    volume_flow_profile: TimeProfile | None = None
+    #: Pa, gauge: a pressure inlet's total pressure.
+    total_pressure: float | None = None
+    #: m/s: the speed the inflow turbulence is made from, for an inlet whose velocity is not given
+    #: (a mass flow's mean speed; a pressure inlet's loss-free speed, which also sizes the value its
+    #: iterations start from: `velocity` is then that starting value, not a condition).
+    reference_speed: float | None = None
+    #: The shape of an inlet's speed across its faces, one of `INLET_PROFILES`; None is uniform.
+    inlet_profile: str | None = None
+    #: rad/s about the inflow direction through the opening's centre: a flow-rate inlet's swirl.
+    swirl: float | None = None
+    #: m/s: a wall that slides along itself.
+    wall_velocity: tuple[float, float, float] | None = None
+    #: A wall that turns: rad/s, right-handed about the axis through the origin (m).
+    rotation_speed: float | None = None
+    rotation_axis: tuple[float, float, float] | None = None
+    rotation_origin: tuple[float, float, float] | None = None
+    #: m: the sand-grain roughness height of a wall, and the roughness constant beside it.
+    roughness_height: float | None = None
+    roughness_constant: float | None = None
+    #: W/(m²·K) and K, for a `convection` wall.
+    heat_transfer_coefficient: float | None = None
+    ambient_temperature: float | None = None
+    # ---- ADR-0058 (radiation); filled only with it on, else out of the basis.
+    #: The emissivity of a wall, 0 < e <= 1; None takes `RadiationCase.emissivity`.
+    emissivity: float | None = None
+    #: K: the temperature an opening radiates at (the surroundings seen through it); None is the
+    #: opening's own gas temperature.
+    radiation_temperature: float | None = None
+    #: A `coupled` wall whose other side is a radiating fluid as well.
+    neighbour_radiates: bool | None = None
+    #: The under-relaxation the wall's temperature needs to settle (`stokes.run.radiation`).
+    radiation_relaxation: float | None = None
+    # ---- ADR-0059 (two fluids with a free surface); out of the basis when `None`.
+    #: The heavier fluid's share of what flows in: an inlet's inflow or an outlet's backflow.
+    phase_fraction: float | None = None
+    #: rad: a wall's contact angle, measured through the heavier fluid.
+    contact_angle: float | None = None
+    #: The rotating zone a no-slip wall turns with (ADR-0057), by its name.
+    mrf_zone: str | None = None
 
 
-#: The temperature conditions the snapshot can carry (ADR-0027 step 2). Convection walls are not
-#: here on purpose: the snapshot refuses them with `solve.thermal_unsupported` until the writer can
-#: express one.
+#: The shapes of an inlet's developed profile, chosen by the flow model: the parabola of a laminar
+#: flow or the 1/7 power law of a turbulent one, in the distance to the nearest wall.
+INLET_PROFILES: tuple[str, ...] = ("laminar", "turbulent")
+
+#: The temperature conditions the snapshot can carry (ADR-0027 step 2).
 #: `coupled` is the wall a region shares with another (ADR-0042): the temperature and the heat
 #: flux are continuous across it. The snapshot sets it on interface patches; no boundary asks
 #: for it.
@@ -126,7 +200,12 @@ THERMAL_KINDS: tuple[str, ...] = (
     "zeroGradient",
     "inletOutlet",
     "heatFlux",
+    # A wall that loses heat to its surroundings: q = h (T_ambient - T_wall).
+    "convection",
     "coupled",
+    # A device exhaust (ADR-0022 addendum 2026-12-13): the air leaves at its intake's mean
+    # temperature, and the device's heat is a source in the cells it blows into.
+    "deviceExhaust",
 )
 
 #: The engine id of a multi-region case (ADR-0042). Not one a user picks: the snapshot takes it
@@ -152,6 +231,31 @@ PROFILE_FIELDS: tuple[str, ...] = (
 
 #: The patch fields that only the energy equation fills, dropped from the basis when `None`.
 THERMAL_FIELDS: tuple[str, ...] = ("thermal", "temperature", "heat_flux", "centroid")
+
+#: The patch fields of ADR-0022's 2026-12-15 addendum, dropped from the basis when `None` so a
+#: project that uses none of them keeps its basis.
+CONDITION_FIELDS: tuple[str, ...] = (
+    "volume_flow_profile",
+    "total_pressure",
+    "reference_speed",
+    "inlet_profile",
+    "swirl",
+    "wall_velocity",
+    "rotation_speed",
+    "rotation_axis",
+    "rotation_origin",
+    "roughness_height",
+    "roughness_constant",
+    "heat_transfer_coefficient",
+    "ambient_temperature",
+    "emissivity",
+    "radiation_temperature",
+    "neighbour_radiates",
+    "radiation_relaxation",
+    "phase_fraction",
+    "contact_angle",
+    "mrf_zone",
+)
 
 #: The turbulence-group fields of a patch, dropped from the basis when `None` (ADR-0028), so a
 #: laminar project's basis does not move.
@@ -180,6 +284,99 @@ ADJOINT_OBJECTIVES: tuple[str, ...] = ("pressure_loss", "flow_split")
 
 #: The inflow turbulence modes the model offers (`geometry.model.TURBULENCE_INPUTS`).
 TURBULENCE_MODES: tuple[str, ...] = ("intensity_ratio", "intensity_length")
+
+
+@dataclass(frozen=True)
+class ViscosityLaw:
+    """A viscosity that follows the strain rate (ADR-0018 slice 5), **divided by the density**.
+
+    ``name`` is the material catalogue's method (``carreau``, ...); ``parameters`` are its numbers
+    in SI, every viscosity, consistency and yield stress over the material's density at `T_ref`.
+    """
+
+    name: str
+    parameters: tuple[tuple[str, float], ...]
+
+    @property
+    def values(self) -> dict[str, float]:
+        return dict(self.parameters)
+
+
+@dataclass(frozen=True)
+class MonitorSpec:
+    """One user-defined monitor (ADR-0023 addendum 2026-12-15), as `stokes.compile.monitors`
+    writes it: what is measured, where, and how the solver's number becomes the user's."""
+
+    name: str
+    #: `point`, `surface`, `volume` or `force`.
+    kind: str
+    #: The field: `p`, `T`, `U_mag`, `U_x`... Empty for a force and a flow rate.
+    field: str = ""
+    #: `compile.monitors.SURFACE_OPERATIONS` or `VOLUME_OPERATIONS`.
+    operation: str = ""
+    #: The mesh patches measured, and the ones subtracted from them (a `difference`).
+    patches: tuple[str, ...] = ()
+    against: tuple[str, ...] = ()
+    #: Metres.
+    position: tuple[float, float, float] | None = None
+    #: The mesh region of a multi-region case; empty for one region.
+    region: str = ""
+    #: A force monitor: `force` or `moment`, its part (`total`, `pressure`, `viscous`), the unit
+    #: direction it is taken along (a moment's axis) and the point moments are about, metres.
+    quantity: str = "force"
+    part: str = "total"
+    direction: tuple[float, float, float] = (1.0, 0.0, 0.0)
+    centre: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    #: kg/m³ for an engine whose pressure is kinematic; 0 when the solver's forces are in N.
+    density: float = 0.0
+    #: The user's value is the solver's times this, in `unit`: the density turns a kinematic
+    #: pressure into Pa, -1 makes an inlet's flow positive, and a coefficient divides by its
+    #: reference force.
+    scale: float = 1.0
+    unit: str = ""
+    #: Taken off the solver's value first: the operating pressure an absolute pressure carries, so
+    #: the user reads a gauge pressure and "moved by 0.1 %" is of the pressure, not of 101325 Pa.
+    offset: float = 0.0
+    #: What the value is, in words ("Average p on inlet").
+    label: str = ""
+    #: The run may end once the value moves by less than `tolerance` of itself over `window`
+    #: iterations; 0 and 0 for a monitor that only watches.
+    tolerance: float = 0.0
+    window: int = 0
+
+
+@dataclass(frozen=True)
+class InitialFields:
+    """What the solve starts from, in SI (ADR-0022 addendum 2026-12-15): one value everywhere, or
+    the potential flow through the openings."""
+
+    velocity: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    #: Gauge, Pa.
+    pressure: float = 0.0
+    #: K; None leaves the writer's own start (the material's reference temperature).
+    temperature: float | None = None
+    #: Run `potentialFoam` first; `velocity` is then what it starts from.
+    potential: bool = False
+
+
+@dataclass(frozen=True)
+class RadiationCase:
+    """Thermal radiation in a fluid (ADR-0058), as `stokes.compile.of14.radiation` writes it."""
+
+    #: `P1` or `fvDOM`.
+    model: str
+    #: Flow iterations (time steps) per radiation solve.
+    interval: int = 1
+    #: 1/m: the gas's grey absorption (and emission) coefficient; 0 is a transparent gas.
+    absorption: float = 0.0
+    #: fvDOM's azimuthal angles per quarter turn and polar angles per half turn.
+    azimuthal: int = 3
+    polar: int = 6
+    #: The emissivity of a wall with none of its own.
+    emissivity: float = 0.9
+    #: The patches whose heat is measured; empty is every one. A region of several is written with
+    #: an entry for every patch of the mesh, and a function naming one it lacks stops the solver.
+    measured: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -285,6 +482,23 @@ class SolveSnapshot:
     #: The species engine's mixture and mechanism (ADR-0052); `None` for every other engine, and
     #: then out of the basis.
     species: SpeciesCase | None = None
+    #: The strain-rate law of a non-Newtonian fluid; None for a constant viscosity, and then out
+    #: of the basis. `nu` and `mu` are then its viscosity at rest.
+    viscosity_law: ViscosityLaw | None = None
+    #: The user's monitors (ADR-0023 addendum 2026-12-15); empty, they are out of the basis.
+    user_monitors: tuple[MonitorSpec, ...] = ()
+    #: How a monitor's stop combines with the residual target and the other monitors': the run ends
+    #: at the first of them (`any`) or once every one is met (`all`). In the basis only with a stop.
+    stop_rule: str = "any"
+    #: The starting fields; `None` (at rest, zero gauge pressure) is out of the basis.
+    initial: InitialFields | None = None
+    #: Thermal radiation (ADR-0058); `None` (none) is out of the basis.
+    radiation: RadiationCase | None = None
+    #: The two fluids of a free-surface case (ADR-0059); `None` for every other engine, and then out
+    #: of the basis. `rho` and `nu` are then the heavier fluid's.
+    two_phase: TwoPhaseCase | None = None
+    #: The body zones of this fluid (ADR-0057); empty, they are out of the basis.
+    zones: tuple[ZoneCase, ...] = ()
 
     def patch(self, name: str) -> PatchCondition:
         """One patch by name, or `KeyError` — the writer validates before it gets here."""
@@ -347,6 +561,10 @@ class RegionCase:
     patches: tuple[str, ...] = ()
     #: The regions it shares a wall with.
     neighbours: tuple[str, ...] = ()
+    #: A solid's heat sources (ADR-0057); a fluid's zones are in its own snapshot.
+    zones: tuple[ZoneCase, ...] = ()
+    #: A solid's outer walls that are not adiabatic (`stokes.run.solid_walls`).
+    walls: tuple[PatchCondition, ...] = ()
 
 
 def laplacian_scheme(snap: SolveSnapshot) -> str:

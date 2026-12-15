@@ -163,7 +163,7 @@ describe("readSetupContext: the solver settings", () => {
   it("reads energy, turbulence and transient from /solver/settings", () => {
     const settings = node("/solver/settings", "solver_settings", { energy: true, turbulence: "kOmegaSST", transient: true });
     const tree = node("/", "project", {}, [node("/solver", "group", {}, [settings])]);
-    expect(readSetupContext(tree)).toEqual({ energy: true, species: false, turbulence: "kOmegaSST", transient: true });
+    expect(readSetupContext(tree)).toEqual({ energy: true, species: false, radiation: false, turbulence: "kOmegaSST", transient: true });
   });
 });
 
@@ -247,7 +247,7 @@ describe("the solver page: Basic is the flow model and the iterations", () => {
 
   it("reads the context from the node's own params, with the defaults for what they leave out", () => {
     expect(setupContextOf({})).toEqual(DEFAULT_CONTEXT);
-    expect(setupContextOf({ energy: true, turbulence: "kEpsilon", transient: true })).toEqual({ energy: true, species: false, turbulence: "kEpsilon", transient: true });
+    expect(setupContextOf({ energy: true, turbulence: "kEpsilon", transient: true })).toEqual({ energy: true, species: false, radiation: false, turbulence: "kEpsilon", transient: true });
   });
 });
 

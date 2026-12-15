@@ -77,6 +77,7 @@ export const DEFAULT_SHORTCUTS: Record<string, string | string[]> = {
   "mesh.task.previous": "Alt+ArrowUp",
   "pick.mode.cycle": "B",
   "selection.grow": "G",
+  "selection.invert": "Shift+I",
   "selection.lasso": "L",
   "selection.isolate": "I",
   "selection.hide": "H",

@@ -1,5 +1,6 @@
 """Property providers (ADR-0018 decision 6): the built-in catalogue, CoolProp (HEOS and INCOMP),
-Cantera and REFPROP through CoolProp, all behind the :class:`~.base.Provider` protocol.
+the user's saved materials, Cantera and REFPROP through CoolProp, all behind the
+:class:`~.base.Provider` protocol.
 
 :func:`get_provider` imports each lazily, so none of them loads with the API. The library
 providers are :class:`~.remote.RemoteProvider` proxies of the materials worker process, which
@@ -19,7 +20,14 @@ from stokes.errors import ValidationError
 if TYPE_CHECKING:
     from stokes.physics.materials.providers.base import Provider
 
-PROVIDER_NAMES: tuple[str, ...] = ("builtin", "coolprop", "coolprop_incomp", "cantera", "refprop")
+PROVIDER_NAMES: tuple[str, ...] = (
+    "builtin",
+    "user_library",
+    "coolprop",
+    "coolprop_incomp",
+    "cantera",
+    "refprop",
+)
 """Every provider of v1, in the order searches list them."""
 LIBRARY: tuple[str, ...] = ("coolprop", "coolprop_incomp", "cantera", "refprop")
 
@@ -36,6 +44,10 @@ def get_provider(name: str) -> Provider:
     installed, ``materials.refprop_missing`` when REFPROP cannot be found or loaded."""
     if name == "builtin":
         return _builtin()
+    if name == "user_library":
+        from stokes.physics.materials.providers.user_library import UserLibraryProvider
+
+        return UserLibraryProvider()
     if name in LIBRARY:
         from stokes.physics.materials.providers import remote
 
@@ -58,7 +70,7 @@ def available_providers() -> list[str]:
     """Names of the providers that can answer here (REFPROP once it has been detected)."""
     from stokes.physics.materials.providers import remote
 
-    names = ["builtin"]
+    names = ["builtin", "user_library"]
     for name in LIBRARY:
         if not remote.installed(name):
             continue

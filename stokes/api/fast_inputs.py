@@ -43,8 +43,22 @@ from stokes.fast.ports import (
 )
 
 #: The boundary kinds Fast mode models, and how: a port, or a wall (decision 4).
-PORT_KINDS = {"velocity_inlet": INLET, "pressure_outlet": OUTLET}
+PORT_KINDS = {"velocity_inlet": INLET, "volume_flow_inlet": INLET, "pressure_outlet": OUTLET}
 WALL_KINDS = frozenset({"wall"})
+
+
+def _refuse_zones(project: Any) -> None:  # Any: Project
+    """The lattice has no heat source, porous drag or turning frame (ADR-0057): a preview without
+    one would show another flow, so it is refused by name."""
+    from stokes.physics.zones.placement import placed_zones
+    from stokes.physics.zones.support import WORDS
+
+    for zone in placed_zones(project):
+        raise FastInvalid(
+            f"Fast mode cannot preview {WORDS[zone.node.type]} ({zone.node.name!r}): use Run, or "
+            "delete the zone",
+            details={"code": "fast.zone_unsupported", "zone": str(zone.node.id)},
+        )
 
 
 def case_from_session(session: Session) -> tuple[FastCase, float]:  # noqa: PLR0915 - one reading
@@ -53,9 +67,11 @@ def case_from_session(session: Session) -> tuple[FastCase, float]:  # noqa: PLR0
     from stokes.geometry.opplan import implicit_recipe
     from stokes.implicit.graph import to_text
     from stokes.mesh.conjugate import region_bodies
-    from stokes.run.snapshot import _evaluate
+    from stokes.run.snapshot import _evaluate, material_of_part
+    from stokes.run.viscosity import viscosity_law
 
     project = session.require_project()
+    _refuse_zones(project)
     held = region_bodies(project)
     if not held or held[0][1] == "solid":
         raise FastInvalid(
@@ -93,6 +109,12 @@ def case_from_session(session: Session) -> tuple[FastCase, float]:  # noqa: PLR0
             )
         else:
             rho, mu = _evaluate(session, project, part.id)
+            if viscosity_law(material_of_part(project, part.id), rho) is not None:
+                raise FastInvalid(
+                    f"Fast mode solves one constant viscosity; the fluid in {part.name!r} has one "
+                    "that follows the strain rate. Use Run, or give it a constant viscosity",
+                    details={"part": part.id},
+                )
             if rho <= 0.0:
                 raise FastInvalid(f"the fluid's density is {rho}; Fast mode needs a positive one")
             cp, kappa = _fluid_thermal(session, project, part.id) if thermal else (0.0, 0.0)
@@ -337,7 +359,7 @@ def _boundary(
     opening whose faces lie in several planes** (four tangential swirl ports under one boundary)
     is one port per plane, named ``boundary#1``, ``#2``...; a ``normal`` inlet's velocity is then
     along each plane's own normal."""
-    from stokes.run.snapshot import _along_normal, _number, _unit
+    from stokes.run.snapshot import _along_normal, _number, _unit, mean_speed
 
     kind = str(node.params.get("kind") or "wall")
     params = node.params
@@ -345,6 +367,12 @@ def _boundary(
         if str(params.get("shear") or "no_slip") == "slip":
             raise FastUnsupportedBoundary(
                 f"{node.name} is a slip wall; Fast mode models no-slip walls only for now",
+                details={"boundary": node.id, "kind": kind},
+            )
+        if str(params.get("shear")) in ("moving", "rotating"):
+            raise FastUnsupportedBoundary(
+                f"{node.name} is a {params.get('shear')} wall; Fast mode models walls that stand "
+                "still only for now",
                 details={"boundary": node.id, "kind": kind},
             )
         return _thermal_wall(session, node, tag, triangles, index, zone) if thermal else None
@@ -370,9 +398,12 @@ def _boundary(
         return out
     # A value that varies in time is held at its time-mean: the preview is steady.
     means = _means(session.require_project(), node)
-    if kind == "velocity_inlet":
-        direction = str(params.get("direction") or "normal")
-        speed = means.get("velocity", _number(params.get("velocity")))
+    if kind in ("velocity_inlet", "volume_flow_inlet"):
+        if kind == "volume_flow_inlet":
+            direction, speed = "normal", mean_speed(session, node, str(node.name))
+        else:
+            direction = str(params.get("direction") or "normal")
+            speed = means.get("velocity", _number(params.get("velocity")))
         if direction == "components":
             velocity = (
                 _number(params.get("velocity_x")),
@@ -461,7 +492,7 @@ def _boundary_piece(
     """One plane of an opening that has several."""
     import numpy as np
 
-    from stokes.run.snapshot import _number, _unit
+    from stokes.run.snapshot import _number, _unit, mean_speed
 
     params = node.params
     means = _means(session.require_project(), node)
@@ -469,9 +500,12 @@ def _boundary_piece(
     outward = cross / max(float(np.linalg.norm(cross)), 1e-30)
     out = (float(outward[0]), float(outward[1]), float(outward[2]))
     name = f"{node.name}#{number}"
-    if kind == "velocity_inlet":
-        direction = str(params.get("direction") or "normal")
-        speed = means.get("velocity", _number(params.get("velocity")))
+    if kind in ("velocity_inlet", "volume_flow_inlet"):
+        if kind == "volume_flow_inlet":
+            direction, speed = "normal", mean_speed(session, node, str(node.name))
+        else:
+            direction = str(params.get("direction") or "normal")
+            speed = means.get("velocity", _number(params.get("velocity")))
         if direction == "components":
             velocity = (
                 _number(params.get("velocity_x")),

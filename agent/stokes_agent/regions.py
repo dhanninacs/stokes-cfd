@@ -45,6 +45,8 @@ FIELDS: tuple[tuple[str, int, str, str, str], ...] = (
     ("U", 3, "[0 1 -1 0 0 0 0]", "volVectorField", "zero"),
     ("p", 1, "[1 -1 -2 0 0 0 0]", "volScalarField", "lowest"),
     ("p_rgh", 1, "[1 -1 -2 0 0 0 0]", "volScalarField", "lowest"),
+    # The incident radiation, where a fluid takes part in it (ADR-0058).
+    ("G", 1, "[1 0 -3 0 0 0 0]", "volScalarField", "zero"),
 )
 
 _TIME = re.compile(r"^\d+(\.\d+)?([eE][-+]?\d+)?$")

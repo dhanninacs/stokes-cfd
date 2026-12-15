@@ -10,6 +10,9 @@ import Toasts from "./app/Toasts";
 import FirstRunHint from "./app/FirstRunHint";
 import RecoveryCard from "./app/RecoveryCard";
 import { useAutosave } from "./app/autosave";
+import { useAgentViews } from "./assistant/agentView";
+import AssistantDock, { useAgentFollow } from "./assistant/AssistantDock";
+import { toggleDock } from "./assistant/dockStore";
 import StartScreen from "./app/StartScreen";
 import ImportDrop from "./app/ImportDrop";
 import ContextToolbar from "./app/ContextToolbar";
@@ -43,6 +46,8 @@ import BoundariesPage from "./panels/meshTaskPages/BoundariesPage";
 import RunPanel from "./panels/RunPanel";
 import FieldsPanel from "./panels/FieldsPanel";
 import ExportImageDialog from "./panels/ExportImageDialog";
+import AnimationDialog from "./panels/AnimationDialog";
+import ReportDialog from "./panels/ReportDialog";
 import { editBody } from "./app/editOperation";
 import { ChartLine, Cpu, Grid3x3, ListChecks, PanelRight, ShieldQuestion, Users, Tag as TagIcon } from "lucide-react";
 
@@ -232,6 +237,9 @@ export default function App() {
   const cardOpen = useStore((s) => s.operationCard !== null);
   const sketchOpen = useStore((s) => s.sketch !== null);
   useAutosave();
+  useAgentViews();
+  useAgentFollow();
+  useEffect(() => registerAction("assistant.toggle", toggleDock), []);
   // Double-click a body in the viewport opens what made it (review finding B3): the first click
   // picks the body, the second opens its sketch or its operation's page.
   useEffect(() => {
@@ -318,7 +326,9 @@ export default function App() {
     <div className="app-shell flex h-full flex-col" data-start-screen={startScreen}>
       <MemoTopBar hosted={hosted} />
       {ribbon && <MemoRibbon />}
-      <main className="relative min-h-0 flex-1" style={layout.vars}>
+      {/* The workspace and, beside it, the assistant's own column (ADR-0056): the viewport narrows for it. */}
+      <div className="flex min-h-0 flex-1">
+      <main className="relative min-h-0 min-w-0 flex-1" style={layout.vars}>
         {/*
           **The Start screen, when no project is open** (the menu spec). It is a sibling of the
           workspace. Workspace preferences persist in the workspace store, while the viewport
@@ -368,11 +378,15 @@ export default function App() {
         </div>
         <MemoPalette />
       </main>
+      {!startScreen && <AssistantDock />}
+      </div>
       {!startScreen && <MemoBottom />}
       {hosted && <ResizeEdges />}
       <DisplaySettings />
       <SettingsDialog />
       <ExportImageDialog />
+      <AnimationDialog />
+      <ReportDialog />
       <ThemeEditor />
       <CustomiseOverlay />
     </div>

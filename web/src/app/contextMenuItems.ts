@@ -58,7 +58,7 @@ export interface MenuDeps {
 export const SAMPLE_REASON = "The sample part has no node";
 export const ASSIGN_REASON = "Pick faces or bodies first, or select a patch";
 export const MATERIAL_REASON = "Pick bodies first";
-export const RELATED_REASON = "Pick faces first";
+export const RELATED_REASON = "Pick faces or bodies first";
 /**
  * Why an entry cannot be used yet, **in words a user can act on** - never a ticket number.
  *
@@ -115,7 +115,7 @@ function chained(deps: MenuDeps, which: ChainedMenu): MenuEntry {
     assign: sample ? SAMPLE_REASON : ASSIGN_REASON,
     material: sample ? SAMPLE_REASON : MATERIAL_REASON,
     prepare: deps.prepareWhy,
-    related: RELATED_REASON,
+    related: sample ? SAMPLE_REASON : RELATED_REASON,
   };
   const entry: MenuEntry = { id: `chain.${which}`, label: CHAIN_LABEL[which], popup: true, onSelect: () => deps.chain(which) };
   if (!deps.ready[which]) {
@@ -185,6 +185,7 @@ function bodyGroups(deps: MenuDeps): MenuItemSpec[][] {
       chained(deps, "assign"),
       chained(deps, "material"),
       chained(deps, "prepare"),
+      chained(deps, "related"),
       act(deps, "selection.siblings"),
       act(deps, "selection.allFaces"),
     ],
@@ -206,6 +207,7 @@ function faceGroups(deps: MenuDeps): MenuItemSpec[][] {
       chained(deps, "assign"),
       chained(deps, "related"),
       act(deps, "selection.grow", { label: "Grow" }),
+      act(deps, "selection.invert", { label: "Invert" }),
       chained(deps, "prepare"),
       act(deps, "selection.allFaces", { label: "All faces of the body" }),
       act(deps, "selection.clearPick", { label: "Clear" }),
@@ -217,13 +219,17 @@ function faceGroups(deps: MenuDeps): MenuItemSpec[][] {
 
 function pickGroups(deps: MenuDeps): MenuItemSpec[][] {
   const { ctx } = deps;
+  // On the pick as a whole these act on every body of it, through the actions the keys run.
+  const view = [act(deps, "selection.isolate"), act(deps, "selection.hide")];
+  if (ctx.pickMode === "body") view.push(act(deps, "selection.simulate"));
   const middle: MenuEntry[] = [act(deps, "selection.name", { label: "Tag selection…" }), chained(deps, "assign")];
   if (ctx.pickMode === "body") middle.push(chained(deps, "material"));
   middle.push(chained(deps, "prepare"));
-  if (ctx.pickMode === "face") middle.push(chained(deps, "related"));
+  middle.push(chained(deps, "related"));
+  if (ctx.pickMode === "face") middle.push(act(deps, "selection.invert", { label: "Invert" }));
   middle.push(act(deps, "selection.previous"), act(deps, "selection.clearPick", { label: "Clear" }));
   // `view.fitSelection` removed here too - see `bodyGroups` for why, and for what it would take.
-  return [middle, [viewList(deps)]];
+  return [view, middle, [viewList(deps)]];
 }
 
 function emptyGroups(deps: MenuDeps): MenuItemSpec[][] {

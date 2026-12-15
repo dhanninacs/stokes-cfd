@@ -329,8 +329,34 @@ DOLLAR_REFUSED_KEYWORDS: frozenset[str] = frozenset(
 #: (`job.stop` creates it). It runs no command and loads only the install's own utility library.
 #: `fieldAverage` (`caseDicts/functions/fields/fieldAverage`) writes the time averages a transient
 #: run asks for; it reads fields and writes `<field>Mean`, nothing else.
+#:
+#: The rest are the user's monitors (`stokes.compile.monitors`): `probes`, `patchIntegrate`,
+#: `patchDifference`, `volAverage`, `cellMin`, `cellMax`, `mag` and the two `forces*`. Each was read
+#: in the install: it loads one of the install's own libraries, reads the solver's fields and
+#: writes numbers under `postProcessing/` (`mag`: a field); none runs a command or takes a path.
+#: `volIntegrate` (a fluid's volume) and `interfaceHeight` (a liquid's depth at a point) are read
+#: the same way for a free surface (ADR-0059).
 ALLOWED_INCLUDE_FUNC: frozenset[str] = frozenset(
-    {"patchAverage", "patchFlowRate", "stopAtFile", "fieldAverage"}
+    {
+        "patchAverage",
+        "patchFlowRate",
+        "stopAtFile",
+        "fieldAverage",
+        "probes",
+        "patchIntegrate",
+        "patchDifference",
+        "volAverage",
+        "cellMin",
+        "cellMax",
+        "mag",
+        "forcesIncompressible",
+        "forcesCompressible",
+        # A case with radiation (ADR-0058) integrates each wall's heat: the install's own
+        # configuration names the function and its library, and takes no path.
+        "wallHeatFlux",
+        "volIntegrate",
+        "interfaceHeight",
+    }
 )
 
 #: The `#includeEtc` arguments allowed: **exact names**, relative to the OpenFOAM `etc` directory

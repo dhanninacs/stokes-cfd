@@ -269,9 +269,10 @@ export interface DropReadout {
  * The drop as the legend shows it.
  *
  * - A solver that reports a pressure (`units` is `Pa`, the energy engine) is read as it is: `Δp`.
- * - An incompressible solver reports `p/ρ` (m2/s2). **With the material's density the drop is shown in Pa**,
- *   `Δp = ρ · Δp/ρ`, and the kinematic value stays in `detail`, so nothing is hidden. Without a density the
- *   kinematic value is kept and says so with its symbol: a pressure is never made up from a guessed density.
+ * - An incompressible solver reports `p/ρ` (m2/s2). **With the density the run was started with (the server's,
+ *   from the run's record) the drop is shown in Pa**, `Δp = ρ · Δp/ρ`, and the kinematic value stays in `detail`,
+ *   so nothing is hidden. Without a density the kinematic value is kept and says so with its symbol: a pressure
+ *   is never made up from a guessed density.
  * - A density that is not a positive number is no density.
  */
 export function dropReadout(dropValueKinematic: number, units: string, density: number | null): DropReadout {
@@ -287,4 +288,11 @@ export function dropReadout(dropValueKinematic: number, units: string, density: 
     units: "Pa",
     detail: `Δp/ρ = ${formatMonitor(dropValueKinematic)} ${unit}, ρ = ${formatMonitor(density)} kg/m3`,
   };
+}
+
+/** What an incompressible pressure shown in Pa was made from, for the legend's tooltip; "" for any other field. */
+export function kinematicNote(data: RunFields | null, field: string): string {
+  const own = data?.fields.find((f) => f.name === field)?.kinematic;
+  if (own === undefined || data?.density === undefined) return "";
+  return `The solver's p/ρ: ${formatTick(own.min)} to ${formatTick(own.max)} ${own.units}, times ρ = ${formatMonitor(data.density)} kg/m3`;
 }

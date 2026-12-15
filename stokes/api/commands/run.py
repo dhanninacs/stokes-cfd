@@ -24,6 +24,7 @@ replayed.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from stokes.api.registry import CommandContext, ParamDef, command
@@ -95,6 +96,28 @@ def _time_fields(snap: Any) -> dict[str, Any]:  # Any: a SolveSnapshot
     return {"transient": True, "end_time": float(snap.end_time)}
 
 
+def _run_header(store: RunStore, run_id: str, data: memoryview) -> dict[str, Any]:  # Any: JSON
+    """A run's field header with an incompressible pressure in Pa (`stokes.run.pressure`), so a
+    probe reads the number the legend shows."""
+    from stokes.run.fields import read_header
+    from stokes.run.pressure import in_pascals, pressure_density
+
+    return in_pascals(read_header(data), pressure_density(store.record(run_id)))
+
+
+def _start_fields(snap: Any) -> dict[str, Any]:  # Any: a SolveSnapshot
+    """What the run starts with and is read by later, kept on its record: the density that shows an
+    incompressible pressure in Pa must be the run's own, not the material's as it is when someone
+    looks, and so must the limit and the target the time left counts to."""
+    from stokes.run.pressure import density_used
+
+    return {
+        "density": density_used(snap),
+        "limit": int(snap.iterations),
+        "target": float(snap.residual_target),
+    }
+
+
 @command(
     "run.start",
     params=(
@@ -120,6 +143,21 @@ def _time_fields(snap: Any) -> dict[str, Any]:  # Any: a SolveSnapshot
             required=False,
             description="With case: run only the case's mesh steps (Generate in the Mesh step).",
         ),
+        ParamDef(
+            "start_from",
+            "string",
+            required=False,
+            description="A finished run (run.list) whose last fields this one starts from, in "
+            "place of the settings' starting fields: continue on a changed set-up (another inlet "
+            "value, turbulence model, scheme or mesh). It always runs, as force does.",
+        ),
+        ParamDef(
+            "queue",
+            "boolean",
+            required=False,
+            description="When something is solving, wait behind it (run.queue) instead of stopping "
+            "it. The run takes the model as it is now. Replies state waiting.",
+        ),
     ),
 )
 def run_start(
@@ -130,6 +168,8 @@ def run_start(
     run_id: str | None = None,
     case: str | None = None,
     mesh_only: bool = False,
+    start_from: str | None = None,
+    queue: bool = False,
 ) -> dict[str, Any]:
     """Start a solve of the current mesh, or return the run that already matches.
 
@@ -141,6 +181,17 @@ def run_start(
     from stokes.api.commands.compute import default_host
     from stokes.run.hosts import HostRegistry
 
+    if start_from is not None and case is not None:
+        raise SolveInvalid(
+            "start_from is for a model's run; an imported case starts from its own files",
+            code="run.invalid",
+        )
+    if queue and (case is not None or wait):
+        raise SolveInvalid(
+            "queue is for a run of the model that is not waited for; run an imported case on its "
+            "own",
+            code="run.invalid",
+        )
     if case is not None:
         return _start_case(ctx, case, host, wait, force, run_id, mesh_only=mesh_only)
     if mesh_only:
@@ -202,71 +253,110 @@ def run_start(
         }
 
     _require_adjoint_program(snap, record, chosen)
+    source = None
+    if start_from is not None:
+        from stokes.run.start_from import start_source, without_start
 
-    if not force:
+        source = start_source(store, start_from, chosen, mesh_job, snap)
+        snap = without_start(snap)
+
+    if not force and source is None:
         reusable = store.reusable(earned)
         if reusable is not None:
-            return {
-                "run": reusable.id,
-                "state": reusable.state,
-                "job": reusable.job,
-                "basis": reusable.basis,
-                "reused": True,
-                "name": reusable.name,
-            }
+            return _reused_reply(reusable)
 
+    made = RunRecord(
+        id=run_id or store.new_id(),
+        name=store.name_for(ctx.session.require_project()),
+        state="queued",
+        engine=str(settings.params.get("engine") or ""),
+        host=chosen,
+        basis=earned,
+        settings_id=str(settings.id),
+        mesh_result=mesh_result,
+        mesh_basis=str(mesh_status.get("basis") or ""),
+        mesh_job=mesh_job,
+        started_from=source.run if source is not None else "",
+        **_time_fields(snap),
+        **_start_fields(snap),
+    )
+    ctx.record(run_id=made.id)
+
+    case_for_host = {
+        "run": made,
+        "snap": snap,
+        "runner": runner,
+        "host": chosen,
+        "engine": str(install),
+        "mesh_job": mesh_job,
+        **({} if source is None else {"start_job": source.job, "start_mode": source.mode}),
+    }
+
+    def launch() -> dict[str, Any]:
+        return _launch(ctx, store, case_for_host)
+
+    waiting = _wait_in_line(ctx, made, launch) if queue else None
+    if waiting is not None:
+        return waiting
     # **One run at a time.** A second solve would fight the first for the mesh and the host, so the
     # running one is stopped first — the same rule `mesh.generate` follows for its result.
     running = store.running()
     if running is not None:
         store.cancel_run(running.id)
+    started = launch()
+    if wait:
+        _refuse_wait_on_the_session_thread(ctx)
+        store.settle(WAIT_LIMIT_S)
+    current = store.record(made.id)
+    return {
+        "run": made.id,
+        "state": current.state if current is not None else "queued",
+        "job": started["job"],
+        "basis": earned,
+        "reused": False,
+        "name": made.name,
+        **({} if source is None else {"started_from": source.run, "start_mode": source.mode}),
+    }
 
-    record = store.add(
-        RunRecord(
-            id=run_id or store.new_id(),
-            name=store.name_for(ctx.session.require_project()),
-            state="queued",
-            engine=str(settings.params.get("engine") or ""),
-            host=chosen,
-            basis=earned,
-            settings_id=str(settings.id),
-            mesh_result=mesh_result,
-            mesh_basis=str(mesh_status.get("basis") or ""),
-            mesh_job=mesh_job,
-            **_time_fields(snap),
-        )
-    )
-    ctx.record(run_id=record.id)
 
+def _launch(ctx: CommandContext, store: RunStore, case: dict[str, Any]) -> dict[str, Any]:
+    """Put the run's record in and start its job: now, or when its turn in the queue comes.
+    ``case`` is what the executor's ``start`` takes."""
     from stokes.run.executors import FoamRunExecutor
 
-    executor = FoamRunExecutor(ctx.session, store)
+    record = store.add(case["run"])
     try:
-        started = executor.start(
-            run=record,
-            snap=snap,
-            runner=runner,
-            host=chosen,
-            engine=str(install),
-            mesh_job=mesh_job,
-        )
+        return FoamRunExecutor(ctx.session, store).start(**case)
     except StokesError as exc:
         # **A refused start ends the run.** The agent refusing the staged case (its lint, a bad
         # flag) raised past a record already written as `queued`; nothing ever finished it, so the
         # project reopened on "Run · starting" with a Stop button for a run that never existed.
         _fail_unstarted(store, record.id, exc)
         raise
-    if wait:
-        _refuse_wait_on_the_session_thread(ctx)
-        store.settle(WAIT_LIMIT_S)
-    current = store.record(record.id)
+
+
+def _wait_in_line(
+    ctx: CommandContext, record: RunRecord, launch: Callable[[], Any]
+) -> dict[str, Any] | None:
+    """Put a run behind what solves or waits now; None when nothing does, so it starts at once."""
+    from stokes.run.queue import RunQueue
+
+    line = RunQueue.of(ctx.session)
+    if not line.busy() and not line.waiting():
+        return None
+    queued = {e["label"] for kind in ("running", "waiting") for e in line.listing()[kind]}
+    base, number = record.name, 2
+    while record.name in queued:
+        record.name, number = f"{base} ({number})", number + 1
+    entry = line.add(record.name, record.id, launch)
     return {
         "run": record.id,
-        "state": current.state if current is not None else "queued",
-        "job": started["job"],
-        "basis": earned,
+        "state": "waiting",
+        "job": "",
+        "basis": record.basis,
         "reused": False,
         "name": record.name,
+        "entry": entry.id,
     }
 
 
@@ -347,14 +437,7 @@ def _start_case(
     if not force:
         reusable = store.reusable(earned)
         if reusable is not None:
-            return {
-                "run": reusable.id,
-                "state": reusable.state,
-                "job": reusable.job,
-                "basis": reusable.basis,
-                "reused": True,
-                "name": reusable.name,
-            }
+            return _reused_reply(reusable)
     running = store.running()
     if running is not None:
         store.cancel_run(running.id)
@@ -538,6 +621,7 @@ def run_resume(
             mesh_job=mesh_job,
             resumed_from=previous.id,
             **_time_fields(snap),
+            **_start_fields(snap),
         )
     )
     ctx.record(run_id=record.id)
@@ -567,6 +651,26 @@ def run_resume(
     }
 
 
+def _reused_reply(record: Any) -> dict[str, Any]:  # Any: a RunRecord
+    """The reply when the inputs match a finished run, so nothing is started.
+
+    **Said in words, not only as a flag**: an agent that asked for a run and got an old one back
+    read `reused: true` as "it ran" (2026-12-13, a data-hall demo): the reason and the way to run
+    again are spelled out.
+    """
+    return {
+        "run": record.id,
+        "state": record.state,
+        "job": record.job,
+        "basis": record.basis,
+        "reused": True,
+        "reused_reason": "basis_unchanged",
+        "message": f"nothing changed since run {record.name or record.id}, so its result is "
+        "reused; pass force: true to run again",
+        "name": record.name,
+    }
+
+
 @command(
     "run.status",
     params=(
@@ -575,8 +679,16 @@ def run_resume(
     mutates=False,
 )
 def run_status(ctx: CommandContext, run: str | None = None) -> dict[str, Any]:
-    """One run's record, plus the step and fraction the record itself does not hold."""
-    return _store(ctx).status(run)
+    """One run's record, plus the step and fraction the record itself does not hold.
+
+    **No run yet is an answer, not an error**: asked without an id in a project that has never run,
+    the reply is `{run: null, state: "none"}` (an agent polling a fresh project stopped at "no run
+    (current)"). An id that names no run still raises `run.not_found`.
+    """
+    store = _store(ctx)
+    if run is None and not store.all_records():
+        return {"run": None, "id": None, "state": "none", "iterations": 0}
+    return store.status(run)
 
 
 @command("run.list", params=(), mutates=False)
@@ -694,20 +806,31 @@ def run_monitors(ctx: CommandContext, run: str | None = None) -> dict[str, Any]:
     opening, sign}]}`. `sign` is -1 for an inlet's flow-rate table: times it, the flow is the flow
     INTO the domain, the convention `results.streams` states.
 
+    The user's monitors (`monitor.create`) come first, as `monitor:<name>`, with `label`, `unit`
+    and their `value`, `average` (over the last `averaged` iterations) and `spread` once the run
+    has ended, or `after_run: true` while a run whose engine cannot evaluate them is going.
+
     Each name is a file under the job's `postProcessing/` (forces, probes, flow rates, residuals
     written by the case itself); `run.monitor` reads one. Asks the host, so it answers what the
     job holds now, including while the run is going.
     """
     from stokes.api.commands.results_streams import monitor_patch, monitor_sign, opening_of
-    from stokes.run.monitors import is_table, monitor_name
+    from stokes.run.monitors import is_table, is_user_table, monitor_name
 
     found, runner = _run_host(ctx, run)
     reply = runner.call("job.outputs", job=found.job, timeout=60.0)
     files = reply.get("files") if isinstance(reply, dict) else None
     openings = opening_of(ctx.session.require_project())
-    monitors = []
+    sizes = {
+        str(item.get("path") or ""): int(item.get("size") or 0)
+        for item in files or []
+        if isinstance(item, dict)
+    }
+    monitors = [_user_entry(record, sizes) for record in found.user_monitors]
     for item in files or []:
         if not (isinstance(item, dict) and is_table(str(item.get("path") or ""))):
+            continue
+        if is_user_table(str(item["path"])):
             continue
         name = monitor_name(str(item["path"]))
         patch = monitor_patch(name)
@@ -723,6 +846,25 @@ def run_monitors(ctx: CommandContext, run: str | None = None) -> dict[str, Any]:
     return {"run": found.id, "monitors": monitors}
 
 
+def _user_entry(record: dict[str, Any], sizes: dict[str, int]) -> dict[str, Any]:
+    """A user's monitor as `run.monitors` lists it: its record less where its file is."""
+    from stokes.run.monitors import USER_PREFIX, files_of
+
+    own = {
+        key: value
+        for key, value in record.items()
+        if key not in ("folder", "file", "columns", "weights", "norm", "scale", "offset")
+    }
+    return {
+        **own,
+        "name": f"{USER_PREFIX}{record['name']}",
+        "size": sum(sizes[path] for path in files_of(record, list(sizes))),
+        "patch": "",
+        "opening": "",
+        "sign": 1,
+    }
+
+
 @command(
     "run.monitor",
     params=(
@@ -736,11 +878,19 @@ def run_monitor(ctx: CommandContext, name: str, run: str | None = None) -> dict[
 
     The first column is the time (or iteration) the function object wrote. A vector is one
     column per component (`U_x`, `U_y`, `U_z`). At most the first MiB of the file is read and at
-    most 20,000 rows are kept, every n-th past that.
+    most 20,000 rows are kept, every n-th past that. `units` names the columns turned into Pa: an
+    incompressible run's pressures, with the density the run was started with.
+
+    A user's monitor (`monitor:<name>`) is answered in its own unit, `unit` and `label` beside the
+    table, with the columns `Time` and `value`, from its latest rows; it answers while the run is
+    going.
     """
-    from stokes.run.monitors import MAX_TABLE_BYTES, is_table, parse_table
+    from stokes.run.monitors import MAX_TABLE_BYTES, USER_PREFIX, is_table, parse_table
+    from stokes.run.pressure import pressure_density, table_in_pascals
 
     found, runner = _run_host(ctx, run)
+    if name.startswith(USER_PREFIX):
+        return _user_monitor(found, runner, name)
     if not is_table(name) or name.startswith(("/", "\\")) or ".." in name.split("/"):
         raise SolveInvalid(f"{name!r} is not a monitor of this run", code="run.no_monitor")
     reply = runner.call(
@@ -752,8 +902,33 @@ def run_monitor(ctx: CommandContext, name: str, run: str | None = None) -> dict[
     )
     table = parse_table(str(reply.get("text") or "") if isinstance(reply, dict) else "")
     out: dict[str, Any] = {"run": found.id, "name": name, **table.to_json()}
+    columns = dict(zip(table.columns, table.values, strict=True))
+    out["values"], out["units"] = table_in_pascals(columns, pressure_density(found))
     out["truncated"] = bool(table.truncated or (isinstance(reply, dict) and reply.get("truncated")))
     return out
+
+
+def _user_monitor(found: Any, runner: Any, name: str) -> dict[str, Any]:  # Any: record, runner
+    """`run.monitor` for a user's monitor: the number it is defined as, at every iteration."""
+    from stokes.run.executors import output_paths, user_series
+    from stokes.run.monitors import MAX_ROWS, USER_PREFIX, summary, thinned
+
+    wanted = name.removeprefix(USER_PREFIX)
+    record = next((r for r in found.user_monitors if r["name"] == wanted), None)
+    if record is None:
+        raise SolveInvalid(f"run {found.id} measured no {wanted!r}", code="run.no_monitor")
+    rows = user_series(runner, found.job, record, output_paths(runner, found.job))
+    kept = thinned(rows, MAX_ROWS)
+    return {
+        "run": found.id,
+        "name": name,
+        "label": record["label"],
+        "unit": record["unit"],
+        "columns": ["Time", "value"],
+        "values": {"Time": [at for at, _v in kept], "value": [v for _at, v in kept]},
+        "truncated": len(kept) < len(rows),
+        **summary(record, rows),
+    }
 
 
 @command(
@@ -876,7 +1051,7 @@ def _slice_cut(
     (`SLICE_INDEX`, -1).
     """
     from stokes.post.probe import ProbeInvalid
-    from stokes.run.fields import SLICE_INDEX, field_array, read_header, slice_arrays
+    from stokes.run.fields import SLICE_INDEX, field_array, slice_arrays
 
     store = _store(ctx)
     status = store.fields_status(run)
@@ -885,7 +1060,7 @@ def _slice_cut(
     if not status.get("slice"):
         raise ProbeInvalid("this run has no slice; add one in the Slices section first")
     data = memoryview(store.fields_path(str(status["run"])).read_bytes())
-    header = read_header(data)
+    header = _run_header(store, str(status["run"]), data)
     positions, triangles, _edges = slice_arrays(data, header)
     values = field_array(data, header, SLICE_INDEX, field)
     if positions.shape[0] != values.shape[0]:
@@ -941,14 +1116,14 @@ def _patch_field(
     from stokes.mesh.service import MeshService
     from stokes.mesh.surfaces import patch_arrays
     from stokes.post.probe import ProbeInvalid
-    from stokes.run.fields import field_array, read_header
+    from stokes.run.fields import field_array
 
     store = _store(ctx)
     status = store.fields_status(run)
     if status.get("surfaces") != "ok":
         raise ProbeInvalid("this run has no field data; press Show results first")
     data = memoryview(store.fields_path(str(status["run"])).read_bytes())
-    header = read_header(data)
+    header = _run_header(store, str(status["run"]), data)
     project = ctx.session.require_project()
     node = project.find(patch)
     if node is None or node.type != "mesh_patch":
@@ -1065,7 +1240,7 @@ def run_probe(
         "patch": patch,
         "field": field,
         "values": answers,
-        "units": "",
+        **_probe_units(ctx, run, field, answers),
     }
     if sampled:
         steps = np.linalg.norm(np.diff(asked, axis=0), axis=1)
@@ -1339,6 +1514,37 @@ def _tracing(follow_walls: Any, terminal_fraction: Any, max_steps: Any) -> dict[
     return out
 
 
+def _probe_units(
+    ctx: CommandContext, run: str | None, field: str, values: list[float]
+) -> dict[str, Any]:  # Any: JSON
+    """The probed field's unit and, for an incompressible pressure shown in Pa, the solver's own
+    p/rho beside it. A run whose fields cannot be listed answers no unit."""
+    status = _store(ctx).fields_status(run)
+    listed: list[dict[str, Any]] = status.get("fields") or []
+    entry = next((f for f in listed if f.get("name") == field), {})
+    out: dict[str, Any] = {"units": str(entry.get("units") or "")}
+    density = status.get("density")
+    if isinstance(entry.get("kinematic"), dict) and density:
+        out["density"] = density
+        out["kinematic"] = {
+            "units": entry["kinematic"]["units"],
+            "values": [v / float(density) for v in values],
+        }
+    return out
+
+
+def _lines_in_pascals(
+    ctx: CommandContext, run: str | None, carried: dict[str, np.ndarray]
+) -> dict[str, np.ndarray]:
+    """The scalars along the lines with an incompressible pressure in Pa, as the legend shows it."""
+    from stokes.run.pressure import PRESSURE_FIELDS, pressure_density
+
+    density = pressure_density(_store(ctx).record(run))
+    if density is None:
+        return carried
+    return {n: v * density if n in PRESSURE_FIELDS else v for n, v in carried.items()}
+
+
 def _volume_streamlines(
     ctx: CommandContext,
     run: str | None,
@@ -1387,6 +1593,7 @@ def _volume_streamlines(
         for name, raw in (reply.get("values") or {}).items()
         if isinstance(raw, (bytes, bytearray)) and len(raw) == 4 * len(speeds)
     }
+    carried = _lines_in_pascals(ctx, run, carried)
     lines = [
         {
             "points": points[offsets[i] : offsets[i + 1]].tolist(),
@@ -1513,7 +1720,7 @@ def run_iso_surface(
             "units": request.units,
             "state": "cutting",
             "range": {"min": request.low, "max": request.high},
-            "key": iso_key(request.field, request.value),
+            "key": iso_key(request.field, request.solver_value),
             "result": result_reference(request),
         }
     _refuse_wait_on_the_session_thread(ctx)
@@ -1536,46 +1743,45 @@ def run_iso_surface(
             required=False,
             description="A sentence for the report's head - the set-up, an author, a caveat.",
         ),
+        ParamDef(
+            "figures",
+            "array",
+            required=False,
+            description="Pictures to print, in order: [{caption, kind: 'view' or 'plot', data: a "
+            "PNG in base64}]; at most 40, 4 MB each and 10 MB together.",
+        ),
     ),
     mutates=False,
 )
-def run_report(ctx: CommandContext, run: str | None = None, notes: str = "") -> dict[str, Any]:
+def run_report(
+    ctx: CommandContext,
+    run: str | None = None,
+    notes: str = "",
+    figures: list[Any] | None = None,  # Any: JSON, checked by read_figures
+) -> dict[str, Any]:
     """Write the run's results report as one self-contained HTML file, and answer where it is.
 
-    **The report's facts are the API's own**: the field table is what `run.fields` answers, the
-    iteration count is `run.residuals`', and the state is the run's record - so a report cannot
-    disagree with the panel a user is looking at (`stokes/post/report.py`).
+    It holds the set-up, the mesh and its quality, the pictures given, the fields' ranges, the final
+    residuals, the monitors' last values and the measured data, in that order, and prints to PDF
+    from a browser. **The report's facts are the API's own** (`results_report.py`), so it cannot
+    disagree with the panel a user is looking at.
 
     **The file goes beside the run's field cache**, not a temporary one: a report is about the run,
-    and a user who finds one expects the other. It is regenerated on every call - a report describes
-    the run as it is now, and a stale report is worse than none.
+    and a user who finds one expects the other. It is written again on every call;
+    `GET /api/results/report/{run}?written=1` downloads it. Codes: `run.not_found`,
+    `run.report_figure` (a picture that is not a PNG, or too large).
     """
-    from stokes.post.report import report_from_run, report_html
-    from stokes.run.errors import RunNotFound
+    from stokes.api.commands.results_report import build_report
+    from stokes.post.report_figures import read_figures
 
     store = _store(ctx)
-    found = store.record(run)
-    if found is None:
-        raise RunNotFound(f"no run {run}")
-    run_id = found.id
-    # **`fields_status` is the same answer `run.fields` gives**, so the table is the panel's.
-    status = store.fields_status(run_id)
-    fields = {"fields": status.get("fields") or []}
-    residuals = store.residuals(run_id)
-    project = ctx.session.require_project()
-    report = report_from_run(
-        project=project.name,
-        run_id=run_id,
-        record=found,
-        fields=fields,
-        residuals=residuals,
-        notes=notes,
-    )
-    html = report_html(report)
+    images = read_figures(figures)
+    run_id, html = build_report(ctx.session, store, run, notes, images)
+    data = html.encode("utf-8")
     # **Beside the run's field cache**, which is where its other derived data already lives.
     path = store.fields_path(run_id).with_suffix(".report.html")
-    path.write_text(html, encoding="utf-8")
-    return {"run": run_id, "path": str(path), "bytes": len(html.encode("utf-8"))}
+    path.write_bytes(data)
+    return {"run": run_id, "path": str(path), "bytes": len(data), "figures": len(images)}
 
 
 def _fail_unstarted(store: RunStore, run_id: str, exc: StokesError) -> None:

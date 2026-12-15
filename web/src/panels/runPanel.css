@@ -13,6 +13,30 @@
 .run-chart-box.in-panel {
   height: 190px;
 }
+.run-chart-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+/* A plot's CSV, PNG and SVG beside its legend: words the size of the legend's. */
+.plot-save.compact {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+.plot-save.compact .btn {
+  height: 20px;
+  padding: 0 4px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 10.5px;
+}
+.plot-save.compact .btn:hover {
+  background: var(--hover);
+  color: var(--text);
+}
 .run-legend {
   display: flex;
   flex-wrap: wrap;
@@ -207,4 +231,50 @@
 /* Three readouts share the strip: the set-up one keeps its width, these two take less. */
 .setup-readout.compact {
   max-width: min(240px, 22vw);
+}
+
+/* Why a run went wrong, with its fixes: the same spacing as the findings above it. */
+.run-rescue {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.run-rescue .guided-actions {
+  flex-wrap: wrap;
+}
+/* The starting values under "Start from", in both modes. */
+.run-start-values {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+/* Two runs side by side: the table scrolls in a narrow panel rather than squeezing its numbers. */
+.run-compare {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.run-compare .guided-field > span,
+[data-ws="mesh-basic"] .guided-field > span {
+  white-space: nowrap;
+}
+.run-compare .guided-field .select-wrap,
+[data-ws="mesh-basic"] .guided-field .select-wrap {
+  flex: 1;
+  min-width: 0;
+}
+.run-compare .guided-field .select-wrap select.field,
+[data-ws="mesh-basic"] .guided-field .select-wrap select.field {
+  width: 100%;
+}
+.run-compare .run-legend .run-swatch {
+  display: inline-block;
+  margin-right: 4px;
+  vertical-align: middle;
+}
+.run-compare-scroll {
+  overflow-x: auto;
+}
+.run-compare .mesh-quality td {
+  white-space: nowrap;
 }

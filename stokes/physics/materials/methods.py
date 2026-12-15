@@ -53,6 +53,8 @@ class Inputs:
     p_ref: float = 101325.0
     viscosity: Array | None = None
     specific_heat: Array | None = None
+    strain_rate: Array | None = None
+    """1/s, for the non-Newtonian laws; None is a fluid at rest."""
 
     def number(self, name: str) -> float:
         return float(self.values.get(name, 0.0))
@@ -222,6 +224,56 @@ def kinetic_theory_viscosity(t: Array, p: Array, inp: Inputs) -> Array:
     return CHAPMAN_ENSKOG * np.sqrt(inp.molar_mass * 1e3 * t) / (sigma**2 * omega) + 0.0 * p
 
 
+# The non-Newtonian laws take the strain rate g = sqrt(2 S:S), 1/s, which in a simple shear is
+# |du/dy|. The formulas are the textbook ones (Bird, Armstrong and Hassager, Dynamics of Polymeric
+# Liquids, vol. 1) in the form the solver's own models use, limits included; each was compared with
+# a solved channel (`tests/engine/test_non_newtonian_channel_engine.py`).
+
+
+def _rate(t: Array, p: Array, inp: Inputs) -> Array:
+    """The strain rate on the grid's shape; a fluid at rest when none was given."""
+    return _like(t, p, 0.0) if inp.strain_rate is None else inp.strain_rate + 0.0 * t + 0.0 * p
+
+
+def shear_power_law(t: Array, p: Array, inp: Inputs) -> Array:
+    with np.errstate(divide="ignore"):
+        free = inp.number("consistency") * _rate(t, p, inp) ** (inp.number("exponent") - 1.0)
+    return np.clip(free, inp.number("viscosity_min"), inp.number("viscosity_max"))
+
+
+def carreau(t: Array, p: Array, inp: Inputs) -> Array:
+    a = inp.number("transition_exponent")
+    low = inp.number("viscosity_infinite")
+    factor = 1.0 + (inp.number("time_constant") * _rate(t, p, inp)) ** a
+    return low + (inp.number("value") - low) * factor ** ((inp.number("exponent") - 1.0) / a)
+
+
+def cross(t: Array, p: Array, inp: Inputs) -> Array:
+    low = inp.number("viscosity_infinite")
+    ratio = (inp.number("time_constant") * _rate(t, p, inp)) ** inp.number("exponent")
+    return low + (inp.number("value") - low) / (1.0 + ratio)
+
+
+def herschel_bulkley(t: Array, p: Array, inp: Inputs) -> Array:
+    """At rest the two terms are infinite, or 0/0 without a yield stress: the cap mu0 holds."""
+    rate = _rate(t, p, inp)
+    top = inp.number("value")
+    stress = inp.number("yield_stress") + inp.number("consistency") * rate ** inp.number("exponent")
+    free = np.divide(stress, rate, out=np.full_like(rate, top), where=rate > 0.0)
+    return np.minimum(free, top)
+
+
+def casson(t: Array, p: Array, inp: Inputs) -> Array:
+    rate = _rate(t, p, inp)
+    top = inp.number("viscosity_max")
+    yielded = np.divide(
+        inp.number("yield_stress"), rate, out=np.full_like(rate, np.inf), where=rate > 0.0
+    )
+    free = (np.sqrt(yielded) + np.sqrt(inp.number("consistency"))) ** 2
+    clipped: Array = np.clip(free, inp.number("viscosity_min"), top)
+    return clipped
+
+
 # ---------------------------------------------------------------- specific heat
 
 
@@ -298,6 +350,11 @@ EVALUATORS: dict[str, Evaluator] = {
         andrade,
         wlf,
         kinetic_theory_viscosity,
+        shear_power_law,
+        carreau,
+        cross,
+        herschel_bulkley,
+        casson,
         janaf,
         nasa9_polynomial,
         kinetic_theory_specific_heat,

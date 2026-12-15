@@ -3,8 +3,8 @@
  * the defensive reader of the command's reply and the byte fetch. When the server's contract changes this is
  * the only file that has to.
  *
- * * `run.fields {run?}` answers `{run, time, fields: [{name, units, min, max}], slice: bool, slice_skipped?: int,
- *   surfaces: "ok" | "missing", two_d?: bool}` from the server's cache only (it never reads the solver's files);
+ * * `run.fields {run?}` answers `{run, time, fields: [{name, units, min, max, p01, p99, kinematic?}], slice: bool,
+ *   slice_skipped?: int, surfaces: "ok" | "missing", two_d: bool, density: number | null}` from the server's cache only (it never reads the solver's files);
  * * `GET /api/results/field/{run}/{target}?field=<name>`: one field on one surface, `target` a `mesh_patch`
  *   node id or the word `slice` (the codec is `state/fieldCodec.ts`); 404 for an unknown run, patch or no
  *   cache, 400 for an unknown field;
@@ -48,11 +48,13 @@ export interface FieldInfo {
   min: number;
   max: number;
   /**
-   * The 1st and 99th percentile of the field, when the server sends them. TODO(server): `run.fields` does not
-   * send these yet (`agent/stokes_agent/extract.py` header); until it does, auto range is min..max.
+   * The 1st and 99th percentile of the field, measured by the agent; absent from a cache written before it
+   * measured them, and auto range is then min..max.
    */
   p01?: number;
   p99?: number;
+  /** An incompressible pressure given in Pa: the solver's own p/rho, for a tooltip. */
+  kinematic?: { units: string; min: number; max: number };
   /**
    * The field's range over EVERY time a transient run wrote (`run.time_ranges`, ADR-0022 addendum 2026-11-24), once
    * the server has worked it out: the legend's default for a run with several times, so a playback's frames share
@@ -76,15 +78,23 @@ export interface RunFields {
   /** The mesh surfaces the fields are drawn on exist on the server. */
   surfaces: "ok" | "missing";
   /**
-   * The mesh is one cell thick (an `empty` patch, or one cell along an axis): the case is 2-D. Absent when the
-   * server does not say (an older one); the front end then guesses from the model's box.
-   * TODO(server): `run.fields` does not send `two_d` yet.
+   * The mesh is one cell thick (it has an `empty` patch): the case is 2-D. Absent only from an older server; the
+   * front end then guesses from the model's box.
    */
   twoD?: boolean;
+  /** kg/m3, the density the run was started with: what its pressure in Pa was made from. Absent when not known. */
+  density?: number;
   /** Every time the run wrote fields at, ascending (a transient run's steps); absent from an older server. */
   times?: number[];
   /** Whether the ranges over every written time are there (`ready`), being worked out (`computing`) or not asked (`none`). */
   timeRanges?: "ready" | "computing" | "none";
+}
+
+function kinematicOf(raw: unknown): Pick<FieldInfo, "kinematic"> {
+  if (!isRecord(raw)) return {};
+  const min = num(raw.min);
+  const max = num(raw.max);
+  return min === null || max === null ? {} : { kinematic: { units: text(raw.units), min, max } };
 }
 
 /** `run.fields`' reply, or null for a payload that is not one (no run id). */
@@ -110,7 +120,7 @@ export function readRunFields(payload: unknown): RunFields | null {
         aMin !== null && aMax !== null && aMin <= aMax
           ? { allTimes: { min: aMin, max: aMax, times: Math.max(0, Math.round(num(all?.times) ?? 0)), ...(aLow !== null && aHigh !== null ? { p01: aLow, p99: aHigh } : {}) } }
           : {};
-      fields.push({ name: text(f.name), units: text(f.units), min, max, ...(p01 !== null && p99 !== null ? { p01, p99 } : {}), ...allTimes });
+      fields.push({ name: text(f.name), units: text(f.units), min, max, ...(p01 !== null && p99 !== null ? { p01, p99 } : {}), ...kinematicOf(f.kinematic), ...allTimes });
     }
   }
   return {
@@ -121,6 +131,7 @@ export function readRunFields(payload: unknown): RunFields | null {
     ...((num(payload.slice_skipped) ?? 0) >= 1 ? { sliceSkipped: Math.floor(num(payload.slice_skipped) ?? 0) } : {}),
     surfaces: payload.surfaces === "missing" ? "missing" : "ok",
     ...(typeof payload.two_d === "boolean" ? { twoD: payload.two_d } : {}),
+    ...((num(payload.density) ?? 0) > 0 ? { density: num(payload.density) ?? 0 } : {}),
     ...(Array.isArray(payload.times) ? { times: payload.times.map(num).filter((t): t is number => t !== null) } : {}),
     ...(payload.time_ranges === "ready" || payload.time_ranges === "computing" || payload.time_ranges === "none" ? { timeRanges: payload.time_ranges } : {}),
   };

@@ -786,3 +786,21 @@ Tests: `tests/test_mesh_preparing.py` (an emulated server loop: preparing at onc
 cancel during the probe and between staging chunks, a worker refusal, `wait=true` and replay of a
 journal recorded through the server). Front end: `web/src/panels/MeshPreparing.tsx` names the step
 and enables Cancel; `meshRun.ts` follows the events and keeps the press busy until `mesh.prepared`.
+
+## Addendum (2026-12-15): a job's case leaves its host as one packed artifact
+
+Exports need whole folders (a case, a mesh, the fields as VTK), which `job.read` and the fixed
+artifacts do not give. Three agent methods are added; the rule that the desktop never reads a case
+folder itself (decision 5, ADR-0005) stands for every host, the local one included.
+
+- `job.export {job, token, include: [mesh | case | vtk], times: none | latest | all}` packs into
+  `artifacts/export-<token>.zip` and answers `{artifact, size, sha256, files, bytes, times}`; the
+  desktop fetches it with `artifact.get` and verifies it like any artifact. `export.progress {job,
+  token, stage, fraction}` events follow it. Only `0`, `0.orig`, `constant`, `system`, written times
+  and `postProcessing` are walked: logs, records and `processor*` never leave. Links are not followed.
+- `job.export_cancel {token}` stops one that is running; `job.export_drop {job, token}` removes the
+  zip, which the desktop asks for after every export, so nothing is kept on the host.
+- Limits: 32 GiB read, 200,000 files, the 2 GiB artifact cap after compression, and free space checked
+  on both ends. The desktop treats the zip as untrusted: an absolute or climbing name stops the export.
+- A case may be packed from a failed or cancelled job; a mesh or fields need `done`. An agent without
+  the methods answers `unknown method`, which the desktop reports as `export.agent_old`.

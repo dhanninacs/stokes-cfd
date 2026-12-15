@@ -31,6 +31,7 @@ def _sheet(n: int = 6) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 def slice_cut(monkeypatch: pytest.MonkeyPatch) -> None:
     sheet = _sheet()
     monkeypatch.setattr(run_commands, "_slice_cut", lambda _ctx, _run, _field: sheet)
+    monkeypatch.setattr(run_commands, "_probe_units", lambda *_args: {"units": ""})
 
 
 def _probe(**kw: object) -> dict[str, object]:
@@ -90,6 +91,7 @@ def test_a_hole_in_the_slice_is_outside(monkeypatch: pytest.MonkeyPatch) -> None
     keep = ~((np.abs(centre[:, 0] - 0.5) < 0.15) & (np.abs(centre[:, 1] - 0.5) < 0.15))
     holed = (positions, tris[keep], values)
     monkeypatch.setattr(run_commands, "_slice_cut", lambda _c, _r, _f: holed)
+    monkeypatch.setattr(run_commands, "_probe_units", lambda *_args: {"units": ""})
     with pytest.raises(ProbeInvalid, match="outside"):
         _probe(point=[0.5, 0.5, 0.5])
     assert _probe(point=[0.1, 0.1, 0.5])["values"]

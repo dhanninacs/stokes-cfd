@@ -9,9 +9,12 @@ import { useEffect, useMemo, useState } from "react";
 import { CircleAlert, CircleCheck, CircleHelp, CircleX, LoaderCircle, Play, Square } from "lucide-react";
 import { Button } from "../../components/ui";
 import ResidualPlot from "../../panels/ResidualPlot";
+import RunRescue from "../../panels/RunRescue";
+import MonitorPlot from "../../panels/monitors/MonitorPlot";
+import MonitorQuick from "../../panels/monitors/MonitorQuick";
 import { isRunActive } from "../../panels/runApi";
 import { configureSolve, loadEngines, pressRun, resumeRun, useRunButton, useRunContext } from "../../panels/runControl";
-import { canResume, findSolverSettings, progressFraction, residualTarget, stepLimit, type Tone } from "../../panels/runPanelModel";
+import { canResume, findSolverSettings, paceLine, progressFraction, residualTarget, stepLimit, type Tone } from "../../panels/runPanelModel";
 import { useStore } from "../../state/store";
 import GuidedCard from "../GuidedCard";
 import { ErrorLine, Note } from "../controls";
@@ -20,7 +23,13 @@ import { runLine, type GuidedStep } from "../guidedModel";
 import { readCase } from "../guidedTree";
 import { CASE_PICKS, CaseQuickSettings } from "./CaseSettingsCard";
 import { useAction } from "../useAction";
+import RunQueue from "../../panels/RunQueue";
+import RunStart from "../../panels/RunStart";
+import { PhaseVolumeLine } from "../../panels/FreeSurfaceResults";
+import { FREE_SURFACE_ENGINE } from "../../panels/freeSurfaceModel";
 import RunTime from "./RunTime";
+import RelaxationOptions from "./RelaxationOptions";
+import { selectStep } from "../modeStore";
 
 /** The engines that choose their own linear solver (coupledSimpleFoam): no pressure-solver choice for them. */
 const COUPLED = new Set(["coupled.simple", "coupled.gpu"]);
@@ -67,6 +76,7 @@ export default function RunCard({ step }: { step: GuidedStep }) {
   const transient = !isCase && settings?.params.transient === true;
   const target = residualTarget(settings);
   const line = runLine(run, limit);
+  const pace = paceLine(run);
   const fraction = progressFraction(run, limit);
   const active = run !== null && isRunActive(run.state);
   const stopping = button.label === "Stop";
@@ -169,7 +179,7 @@ export default function RunCard({ step }: { step: GuidedStep }) {
           </select>
         </label>
       )}
-      {!isCase && enginesLoaded && engineId !== "" && !COUPLED.has(engineId) && (
+      {!isCase && enginesLoaded && engineId !== "" && !COUPLED.has(engineId) && engineId !== FREE_SURFACE_ENGINE && (
         <label
           className="guided-field"
           title={
@@ -263,6 +273,9 @@ export default function RunCard({ step }: { step: GuidedStep }) {
           data-ws="guided-cores"
         />
       </label>
+      {!isCase && <RelaxationOptions settings={settings} disabled={active || action.busy} />}
+      {!isCase && <MonitorQuick energy={settings?.params.energy === true} disabled={active || action.busy} />}
+      {!isCase && <RunStart settings={settings} disabled={active || action.busy} className="guided-field" />}
       <div className="guided-actions">
         <Button
           variant={stopping ? "default" : "primary"}
@@ -287,6 +300,7 @@ export default function RunCard({ step }: { step: GuidedStep }) {
         )}
       </div>
       {!button.enabled && !stopping && <Note>{button.reason}</Note>}
+      {!isCase && <RunQueue active={active} />}
       <div className="mesh-state guided-state" data-tone={line.tone} aria-live="polite" data-ws="guided-run-state">
         <Icon size={14} aria-hidden="true" className={line.tone === "busy" ? "mesh-spin" : ""} />
         <span>{line.text}</span>
@@ -296,11 +310,19 @@ export default function RunCard({ step }: { step: GuidedStep }) {
           <span style={{ width: `${Math.round((fraction ?? 0) * 100)}%` }} />
         </div>
       )}
+      {pace !== null && (
+        <Note tip={pace.tip} data-ws="guided-run-pace">
+          {pace.text}
+        </Note>
+      )}
+      {!active && <RunRescue run={run} onMesh={() => selectStep("mesh")} />}
       {hasSeries && residuals !== null && (
         <div className="guided-spark" data-ws="guided-residuals">
           <ResidualPlot series={residuals} target={target} transient={transient} fill />
         </div>
       )}
+      {run !== null && settings?.params.engine === FREE_SURFACE_ENGINE && <PhaseVolumeLine run={run.id} active={active} />}
+      {!isCase && <MonitorPlot run={run} />}
       <ErrorLine text={runError !== "" ? runError : action.error} />
     </GuidedCard>
   );

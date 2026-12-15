@@ -144,7 +144,10 @@ def run(code: str) -> subprocess.CompletedProcess[str]:
 
 
 def test_the_api_loads_only_the_numpy_free_node_types() -> None:
-    allowed = ("stokes.physics", "stokes.physics.materials", "stokes.physics.materials.model")
+    allowed = (
+        *("stokes.physics", "stokes.physics.materials", "stokes.physics.materials.model"),
+        *("stokes.physics.zones", "stokes.physics.zones.model"),  # the zone node types (ADR-0057)
+    )
     code = (
         "import sys, stokes.api; "
         "bad = sorted(m for m in sys.modules if (m.startswith('stokes.physics') and m not in "

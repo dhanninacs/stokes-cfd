@@ -46,7 +46,7 @@ def fake(monkeypatch: pytest.MonkeyPatch, session: Session) -> Session:
 
     monkeypatch.setattr(results_commands, "_load", load)
     monkeypatch.setattr(results_commands, "_run_fields", lambda _c, _r: ("r_test", b"", {}))
-    monkeypatch.setattr(results_commands, "_density", lambda _c, given: given or 1000.0)
+    monkeypatch.setattr(results_commands, "_density", lambda _c, given, _run=None: given or 1000.0)
     return session
 
 
@@ -61,6 +61,9 @@ def test_a_surface_report_has_a_row_per_surface_and_a_net_row(fake: Session) -> 
     assert row["mass_flow"] == pytest.approx(2000.0)
     assert row["mass_avg"] == pytest.approx(1.5)
     assert out["net"]["flow_rate"] == pytest.approx(4.0)
+    # The same plate twice spreads about the same average: the net row has the spread of one.
+    for key in ("std_dev", "uniformity_area", "uniformity_mass"):
+        assert out["net"][key] == pytest.approx(row[key])
     assert out["units"]["integral"] == "m2/s2 m2" and out["units"]["flow_rate"] == "m3/s"
 
 

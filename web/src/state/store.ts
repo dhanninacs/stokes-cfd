@@ -62,6 +62,7 @@ import { NO_ISO, NO_ISO_DRAWN, type ContourSet, type IsoDrawn, type IsoView } fr
 import { NO_CONTOURS_DRAWN, type ContoursDrawn } from "../viewport/contourLayerModel";
 import { NO_SELECTION, extend, selectOne, selectSiblings as selectSiblingsOf, toggle, type Selection, type VisibleRow } from "./multiSelect";
 import { indexFor, nodeAtIndexedPath } from "./treePatch";
+import { hiddenPatchNames, isPatchHidden, patchesInPlay, withHidden } from "../viewport/hiddenNodes";
 import { selectKeepsStage, type MeshDisplay } from "./meshPatches";
 import { createTreeSync, type LogLine, type TreeSync } from "./treeSync";
 
@@ -488,7 +489,8 @@ export interface StokesState {
   orbitMode: boolean;
   orthographic: boolean;
   hiddenPatches: string[];
-  isolatedPatch: string | null;
+  /** The patches drawn alone (Isolate), one or many; empty while nothing is isolated. */
+  isolatedPatches: string[];
   /**
    * The parts and tags the user has hidden, **by node id, for this session only**.
    *
@@ -496,7 +498,7 @@ export interface StokesState {
    * row's eye used to write the model's `visible` property through `geometry.style`, so the same word
    * meant "session view state" in the viewport menu and "a saved, journalled, undoable change" in the
    * tree - two behaviours behind one label and one icon. It is view state now, exactly like
-   * `hiddenPatches` and `isolatedPatch` beside it, and for the same reason the section plane gives:
+   * `hiddenPatches` and `isolatedPatches` beside it, and for the same reason the section plane gives:
    * hiding something changes nothing about the geometry, the tags, the case or the run.
    *
    * **The model keeps `visible`.** A headless caller may legitimately want it, `geometry.style` still
@@ -614,9 +616,16 @@ export interface StokesState {
   /** Keep the other half of the model. A no-op while the section is off, as the move is. */
   setSectionInvert(invert: boolean): void;
   toggleHidden(name: string): void;
+  /** Hide or show drawn patches together; a body goes by its node, so the tree's eye says the same. */
+  setHidden(names: readonly string[], hide: boolean): void;
+  /** Hide or show tree rows together: bodies, tags, boundaries and folders of bodies. */
+  setHiddenRows(ids: readonly string[], hide: boolean): void;
+  /** Draw everything again: nothing hidden, nothing isolated. */
+  showAll(): void;
   /** Hide or show a part or tag by node id, for this session. */
   toggleHiddenNode(id: string): void;
-  isolate(name: string | null): void;
+  /** Draw only these patches; none (or null) draws everything that is not hidden again. */
+  isolate(names: readonly string[] | null): void;
   setPatchAnchor(anchor: ScreenAnchor | null): void;
   setScaleBar(bar: ScaleBar | null): void;
   /** Turn measure mode on or off (T-098); the scene clears the measurement when it goes off. */
@@ -636,7 +645,8 @@ export interface StokesState {
    * one call, because the check walks the whole tree.
    */
   refreshSetup(): void;
-  execute(method: string, params?: Record<string, unknown>, options?: { silent?: boolean }): Promise<unknown>;
+  /** `expected` is a refusal's code the caller asks in order to learn (a run with no openings): it still throws, but is not logged as an error. */
+  execute(method: string, params?: Record<string, unknown>, options?: { silent?: boolean; expected?: string }): Promise<unknown>;
   /**
    * Select a tree node (null: none). The pick follows the node (a part is a body pick, a tag picks its
    * members, anything else empties it) unless `keepPick` asks to leave the pick as it is.
@@ -672,7 +682,7 @@ export interface StokesState {
    * it goes, and the box and the lasso T-032 adds. Bodies when `faces` is absent, faces otherwise;
    * the active member is the last item's part and `pickHistory` gets one entry for the call.
    */
-  pickMany(items: { part: string; faces?: number[] }[], how: "add" | "remove" | "replace"): void;
+  pickMany(items: { part: string; faces?: number[] }[], how: "add" | "remove" | "replace", mode?: PickMode): void;
   /** Pick a body (a part node id) with the gesture `how`; `patch` names the clicked patch of a source with several (the sample part). */
   pickBody(part: string, how: PickHow, patch?: string): void;
   /** Pick every part beside `part` under the same parent group, `part` first: the body double-click (ADR-0022 6.2). */
@@ -923,7 +933,7 @@ function changedPick(state: StokesState, picked: Picked, keep: boolean): { picke
  * `faceBase + faces` over its groups. 0 when the part is not drawn or carries no face ids at all
  * (the sample part), which the conversion reads as "no face to name" and drops.
  */
-function faceCountFor(geometry: readonly PatchMeta[], part: string): number {
+export function faceCountFor(geometry: readonly PatchMeta[], part: string): number {
   let count = 0;
   for (const meta of geometry) if (meta.part === part) count = Math.max(count, meta.faceBase + meta.faces);
   return count;
@@ -957,6 +967,36 @@ function partSiblings(tree: NodeSummary | null, part: string): string[] {
   const group = parentNode(tree, part);
   if (group === null) return [part];
   return (group.children ?? []).filter((child) => child.type === "part").map((child) => child.id);
+}
+
+/** Nothing isolated: one shared array, so a selector that returns it is stable. */
+const NO_PATCHES: string[] = [];
+
+/**
+ * The isolation after patches were hidden or shown: hiding one of several isolated bodies takes it out, showing one
+ * brings it in, so Hide works inside an isolation. The last isolated patch stays: Show all is the way out.
+ */
+function isolationAfter(isolated: string[], names: readonly string[], hide: boolean): string[] {
+  if (isolated.length === 0) return isolated;
+  const changed = new Set(names);
+  const left = hide ? isolated.filter((n) => !changed.has(n)) : [...new Set([...isolated, ...names])];
+  return left.length === 0 ? isolated : left;
+}
+
+/**
+ * The tree rows of picked bodies, so the tree, Details and the viewport show one selection whichever gesture made
+ * it. The sample part has no row. `active` is the body the other panels follow.
+ */
+function rowsOfBodies(tree: NodeSummary | null, bodies: readonly string[], active: string | null): Selection {
+  const ids = bodies.filter((id) => id !== SAMPLE_SOURCE && findNode(tree, id)?.type === "part");
+  if (ids.length === 0) return NO_SELECTION;
+  const primary = active !== null && ids.includes(active) ? active : ids[ids.length - 1]!;
+  return { ids, primary, anchor: primary };
+}
+
+/** The drawn patches Isolate and Hide act on now: the pick's bodies and the rows chosen in the tree. */
+export function patchesNow(s: StokesState): string[] {
+  return patchesInPlay({ picked: s.picked, rows: s.selection.ids, selectedPatch: s.selectedPatch, geometry: s.geometry, tree: s.tree });
 }
 
 export const useStore = create<StokesState>((set, get) => ({
@@ -1027,7 +1067,7 @@ export const useStore = create<StokesState>((set, get) => ({
   hiddenPatches: [],
   hiddenNodes: [],
   section: null,
-  isolatedPatch: null,
+  isolatedPatches: NO_PATCHES,
   patchAnchor: null,
   scaleBar: null,
   measureMode: false,
@@ -1064,11 +1104,21 @@ export const useStore = create<StokesState>((set, get) => ({
   setSectionPlane: (axis, offset) => set((s) => ({ section: moveSection(s.section, axis, offset) })),
   putSectionAt: (axis, offset) => set({ section: sectionAt(axis, offset) }),
   setSectionInvert: (invert) => set((s) => ({ section: invertSection(s.section, invert) })),
-  toggleHidden: (name) =>
-    set((s) => ({ hiddenPatches: s.hiddenPatches.includes(name) ? s.hiddenPatches.filter((n) => n !== name) : [...s.hiddenPatches, name] })),
-  toggleHiddenNode: (id) =>
-    set((s) => ({ hiddenNodes: s.hiddenNodes.includes(id) ? s.hiddenNodes.filter((n) => n !== id) : [...s.hiddenNodes, id] })),
-  isolate: (isolatedPatch) => set({ isolatedPatch }),
+  toggleHidden: (name) => get().setHidden([name], !isPatchHidden(name, get())),
+  setHidden: (names, hide) =>
+    set((s) => ({ ...withHidden(names, hide, s, s.geometry, s.tree), isolatedPatches: isolationAfter(s.isolatedPatches, names, hide) })),
+  setHiddenRows: (ids, hide) =>
+    set((s) => {
+      const names = hiddenPatchNames(s.tree, ids, [], s.geometry);
+      const rows = new Set(ids);
+      // Showing a body lets go of a hidden folder above it, which `withHidden` knows; the rows themselves go by id.
+      const lists = hide ? s : withHidden(names, false, s, s.geometry, s.tree);
+      const hiddenNodes = hide ? [...new Set([...s.hiddenNodes, ...ids])] : lists.hiddenNodes.filter((id) => !rows.has(id));
+      return { hiddenPatches: [...lists.hiddenPatches], hiddenNodes, isolatedPatches: isolationAfter(s.isolatedPatches, names, hide) };
+    }),
+  showAll: () => set({ hiddenPatches: [], hiddenNodes: [], isolatedPatches: NO_PATCHES }),
+  toggleHiddenNode: (id) => get().setHiddenRows([id], !get().hiddenNodes.includes(id)),
+  isolate: (names) => set({ isolatedPatches: names === null || names.length === 0 ? NO_PATCHES : [...new Set(names)] }),
   setPatchAnchor: (patchAnchor) => set({ patchAnchor }),
   setScaleBar: (scaleBar) => set({ scaleBar }),
   setMeasureMode: (measureMode) => set({ measureMode }),
@@ -1132,6 +1182,7 @@ export const useStore = create<StokesState>((set, get) => ({
       if (runEvent !== null) useStore.setState((s) => ({ run: reduceRunEvent(s.run, runEvent) }));
       const quiet =
         (operation?.kind === "progress" && !progressLogAllowed()) ||
+        event === "export.progress" ||
         meshEvent?.kind === "progress" ||
         meshEvent?.kind === "log" ||
         runEvent?.kind === "progress" ||
@@ -1239,7 +1290,7 @@ export const useStore = create<StokesState>((set, get) => ({
       // code behind a disclosure, because a user needs to know what happened, not what we call it.
       const coded = err instanceof StokesApiError;
       const text = coded ? `${err.code}: ${err.message}` : (err as Error).message;
-      get().log("error", text);
+      if (!coded || err.code !== options.expected) get().log("error", text);
       if (!options.silent) {
         get().pushToast("error", coded ? err.message : text, undefined, coded ? err.code : undefined);
       }
@@ -1307,7 +1358,10 @@ export const useStore = create<StokesState>((set, get) => ({
       for (const child of node.children ?? []) visit(child, node.id);
     };
     if (state.tree !== null) visit(state.tree, null);
-    set({ selection: selectSiblingsOf(state.selection, rows) });
+    const selection = selectSiblingsOf(state.selection, rows);
+    // The viewport highlights what the tree chose, as `selectRow` leaves it.
+    const bodies = selection.ids.filter((id) => findNode(state.tree, id)?.type === "part");
+    set(bodies.length === 0 ? { selection } : { selection, ...changedPick(state, { bodies, faces: {}, edges: {}, vertices: {} }, false), pickMode: "body" });
   },
 
   clearSelection() {
@@ -1387,6 +1441,7 @@ export const useStore = create<StokesState>((set, get) => ({
       pickMode,
       selectedPatch: own,
       selectedId: node?.type === "part" ? node.id : null,
+      selection: rowsOfBodies(s.tree, picked.bodies, active),
     });
   },
 
@@ -1405,7 +1460,7 @@ export const useStore = create<StokesState>((set, get) => ({
    * per item. Nothing is revealed or scrolled here: a stroke paints many items and the tree must
    * not jump under it.
    */
-  pickMany(items, how) {
+  pickMany(items, how, mode) {
     const s = get();
     const { picked, active } = applyMany(s.picked, items, how);
     // A face pick selects the faces and nothing else (T-061), as `pickFace` leaves it; a body pick
@@ -1422,14 +1477,13 @@ export const useStore = create<StokesState>((set, get) => ({
       **A face pick chooses no rows**: the brief's selection is of bodies, and a face is not a row.
       Taken from the PICKED BODIES rather than the items, so "add" and "remove" both come out right.
     */
-    const bodyNodes = byFace
-      ? []
-      : picked.bodies.map((id) => findNode(s.tree, id)).filter((n): n is NonNullable<typeof n> => n?.type === "part");
     set({
       ...changedPick(s, picked, false),
       selectedPatch: own,
       selectedId: node?.type === "part" ? node.id : null,
-      selection: bodyNodes.length === 0 ? NO_SELECTION : { ids: bodyNodes.map((n) => n.id), primary: node?.id ?? bodyNodes[0]!.id, anchor: node?.id ?? bodyNodes[0]!.id },
+      selection: byFace ? NO_SELECTION : rowsOfBodies(s.tree, picked.bodies, active),
+      // A search that answers faces from a body pick (faces at an end) moves to Face in the same step.
+      ...(mode === undefined ? {} : { pickMode: mode }),
     });
   },
 
@@ -1445,6 +1499,7 @@ export const useStore = create<StokesState>((set, get) => ({
       ...changedPick(s, picked, false),
       selectedPatch: own,
       selectedId: node?.type === "part" ? node.id : null,
+      selection: rowsOfBodies(s.tree, picked.bodies, active),
       revealRequest: s.revealRequest + 1,
     });
     // The sample part has no part node: its patch selects the tag or part that carries its name, as before.
@@ -1463,6 +1518,7 @@ export const useStore = create<StokesState>((set, get) => ({
       ...changedPick(s, picked, false),
       selectedPatch: own,
       selectedId: node?.type === "part" ? node.id : null,
+      selection: rowsOfBodies(s.tree, picked.bodies, active),
       revealRequest: s.revealRequest + 1,
     });
     // The sample part has no part node and no sibling: its patch is selected as a click would.
@@ -1478,7 +1534,7 @@ export const useStore = create<StokesState>((set, get) => ({
     // A face pick selects the faces and nothing else (T-061). `selectedPatch` is what the viewport
     // outlines and lifts, and what the part's card and row follow, so keeping it here made the whole
     // body look and act selected; `selectedId` would select the part's row in the tree.
-    set({ ...changedPick(s, picked, false), selectedPatch: null, selectedId: null });
+    set({ ...changedPick(s, picked, false), selectedPatch: null, selectedId: null, selection: NO_SELECTION });
   },
 
   /**
@@ -1510,7 +1566,7 @@ export const useStore = create<StokesState>((set, get) => ({
     // outlined and lifted while a wire is picked, and the pick keeps its history entry exactly as
     // `pickTopology` does.
     void owners;
-    set({ ...changedPick(s, picked, false), selectedPatch: null, selectedId: null });
+    set({ ...changedPick(s, picked, false), selectedPatch: null, selectedId: null, selection: NO_SELECTION });
   },
 
   pickTopology(part, kind, id, how) {
@@ -1518,7 +1574,7 @@ export const useStore = create<StokesState>((set, get) => ({
     const { picked } = pickAfterTopology(s.picked, part, kind, id, how);
     // As a face pick leaves it (T-061): the pick holds topology and selects no patch, so the whole
     // body is not outlined and lifted while one edge is picked.
-    set({ ...changedPick(s, picked, false), selectedPatch: null, selectedId: null });
+    set({ ...changedPick(s, picked, false), selectedPatch: null, selectedId: null, selection: NO_SELECTION });
   },
 
   // The face triple-click (ADR-0022 6.2): every face of the clicked body. A part the transport gives
@@ -1529,7 +1585,7 @@ export const useStore = create<StokesState>((set, get) => ({
     if (faces.length === 0) return;
     const { picked } = pickAfterFaces(s.picked, part, faces, how);
     // Picking faces selects faces alone, as a face click leaves it (T-061).
-    set({ ...changedPick(s, picked, false), selectedPatch: null, selectedId: null });
+    set({ ...changedPick(s, picked, false), selectedPatch: null, selectedId: null, selection: NO_SELECTION });
   },
 
   /**
@@ -1549,6 +1605,7 @@ export const useStore = create<StokesState>((set, get) => ({
     set({
       picked,
       pickHistory: s.pickHistory.slice(0, -1),
+      selection: rowsOfBodies(s.tree, picked.bodies, active),
       selectedPatch: own,
       selectedId: node?.type === "part" ? node.id : null,
       revealRequest: s.revealRequest + (active === null ? 0 : 1),
@@ -1560,7 +1617,7 @@ export const useStore = create<StokesState>((set, get) => ({
 
   clearPick() {
     const s = get();
-    set({ ...changedPick(s, NO_PICK, false), selectedPatch: null, selectedId: null });
+    set({ ...changedPick(s, NO_PICK, false), selectedPatch: null, selectedId: null, selection: NO_SELECTION });
   },
 
   setGeometry(patches) {
@@ -1572,7 +1629,7 @@ export const useStore = create<StokesState>((set, get) => ({
     // part replaced the sample) goes with it.
     if (s.selectedPatch !== null && !names.has(s.selectedPatch)) next.selectedPatch = null;
     if (s.hoverPatch !== null && !names.has(s.hoverPatch)) next.hoverPatch = null;
-    if (s.isolatedPatch !== null && !names.has(s.isolatedPatch)) next.isolatedPatch = null;
+    if (s.isolatedPatches.some((n) => !names.has(n))) next.isolatedPatches = s.isolatedPatches.filter((n) => names.has(n));
     if (s.hiddenPatches.some((n) => !names.has(n))) next.hiddenPatches = s.hiddenPatches.filter((n) => names.has(n));
     // Picks whose parts left the scene go with them (ADR-0021 3.1). The parts are indexed once, not
     // searched once per picked body: this runs on EVERY mesh that arrives, and during a large load
@@ -1609,7 +1666,7 @@ export const useStore = create<StokesState>((set, get) => ({
       geometry: s.geometry.map((g) => (renames.has(g.name) ? { ...g, name: renames.get(g.name) ?? g.name } : g)),
       selectedPatch: follow(s.selectedPatch),
       hoverPatch: follow(s.hoverPatch),
-      isolatedPatch: follow(s.isolatedPatch),
+      isolatedPatches: s.isolatedPatches.map((n) => follow(n) ?? n),
       hiddenPatches: s.hiddenPatches.map((n) => follow(n) ?? n),
     }));
   },

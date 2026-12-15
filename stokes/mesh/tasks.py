@@ -25,6 +25,8 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
+from stokes.physics.zones.placement import inside_bodies
+
 #: The job steps mapped to the task each one runs (brief M-501). The background block and the
 #: feature extraction are the surface task's work; the snapping is the volume's; the check is
 #: quality's.
@@ -95,7 +97,7 @@ TASKS: tuple[TaskSpec, ...] = (
         "Sizing",
         "How fine the mesh is: everywhere, per body, per boundary, and inside boxes or spheres",
         "Mesh ▸ Global size",
-        ("mesh.configure", "parameter.set"),
+        ("mesh.configure", "parameter.set", "mesh.refine_add"),
     ),
     TaskSpec(
         "surface",
@@ -451,6 +453,8 @@ def _layers_row(settings: Any) -> str:
 def _sizing_row(settings: Any, project: Any) -> str:
     if settings is None:
         return "no mesh settings"
+    from stokes.mesh.refinements import refinement_nodes
+
     base = settings.params.get("base_size")
     value = float(getattr(base, "value", 0.0) or 0.0)
     text = f"{value * 1000:g} mm" if 0 < value < 1 else f"{value:g} m"
@@ -461,6 +465,7 @@ def _sizing_row(settings: Any, project: Any) -> str:
         size = getattr(node.params.get("mesh_size"), "value", 0.0) or 0.0
         if float(size) or int(node.params.get("refinement") or 0):
             local += 1
+    local += len(refinement_nodes(project))
     return f"{text} · {local} local" if local else text
 
 
@@ -541,6 +546,7 @@ def _roles(project: Any, settings: Any) -> dict[str, Any]:
             continue
         solids |= _region_parts(tag)
 
+    inner = {str(part.id) for part, _region in inside_bodies(project)}  # ADR-0057: a zone's volume
     counts = {"fluid": 1 if fluid else 0, "hole": 1 if hole else 0, "solid": 0, "left_out": 0}
     unpurposed: list[str] = []
     for node in project.root.walk():
@@ -548,6 +554,8 @@ def _roles(project: Any, settings: Any) -> dict[str, Any]:
             continue
         if node.params.get("simulate", True) is False:
             counts["left_out"] += 1
+            continue
+        if str(node.id) in inner:
             continue
         if node.id in solids:
             counts["solid"] += 1

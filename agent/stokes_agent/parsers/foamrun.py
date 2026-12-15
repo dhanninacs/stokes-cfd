@@ -43,6 +43,9 @@ import time
 from pathlib import Path
 from typing import Any
 
+from stokes_agent.convergence import MonitorWatch
+from stokes_agent.stopping import request_stop
+
 #: The file every block is appended to, relative to the job folder. Named in the report so a reader
 #: does not have to know it.
 HISTORY_NAME = "monitors/residuals.jsonl"
@@ -115,10 +118,18 @@ FIELD_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.]{0,31}$")
 #: `e` is the `fluid` solver's sensible internal energy. **Reported beside the residuals, never
 #: instead of them**: the residual keys stay the solver's own names, so history files and existing
 #: clients keep reading the same keys, and only a log that solves a labelled field carries labels.
-RESIDUAL_LABELS: dict[str, str] = {"e": "Energy", "Yi": "Species (max)"}
+RESIDUAL_LABELS: dict[str, str] = {
+    "e": "Energy",
+    "Yi": "Species (max)",
+    "G": "Radiation",
+    "ILambda": "Radiation (max)",
+}
 #: The residual key every species folds into (ADR-0052 decision 7): the largest initial residual
 #: of the species solved in the iteration, so a 53-species mechanism is one line, not 53.
 SPECIES_KEY = "Yi"
+#: fvDOM's directions (ADR-0058), `ILambda_<direction>_<band>`: one line as well, under the region
+#: in a multi-region run.
+_RAY_RE = re.compile(r"^((?:[A-Za-z][A-Za-z0-9_]*\.)?ILambda)_\d+_\d+$")
 #: At most this many species names are taken from `parse_params`; GRI-Mech has 53.
 MAX_SPECIES = 2000
 
@@ -143,6 +154,7 @@ class FoamRunParser:
         job_dir: Path | None = None,
         log_name: str = "log.solve",
         species: list[str] | tuple[str, ...] = (),
+        stop: dict[str, Any] | None = None,
     ) -> None:
         self._end_time = float(end_time)
         #: The mechanism's species (`multicomponentFluid`, ADR-0052): their rows fold into `Yi`.
@@ -161,8 +173,7 @@ class FoamRunParser:
         self._last_time = 0.0
         self._converged = False
         self._converged_at: int | None = None
-        self._ended = False
-        self._fatal = False
+        self._ended = self._fatal = False
         self._fatal_text = ""
         self._fatal_lines: list[str] = []
         self._last_residuals: dict[str, float] = {}
@@ -177,6 +188,21 @@ class FoamRunParser:
         #: Display labels for the fields seen so far that have one (`e` -> `Energy`). Empty for an
         #: incompressible log, and then the reports carry no `labels` key at all.
         self._labels: dict[str, str] = {}
+        self._watch_monitors(stop)
+
+    def _watch_monitors(self, stop: dict[str, Any] | None) -> None:
+        """The user's monitors that may end the run (`stokes_agent.convergence`). **A criterion
+        this build cannot apply costs the stop, not the residuals**: raising would leave the step
+        with no parser at all."""
+        #: The monitors the run ended on.
+        self._converged_on: list[str] = []
+        self._watch: MonitorWatch | None = None
+        self._stop_error = ""
+        if stop and self._job_dir is not None:
+            try:
+                self._watch = MonitorWatch(self._job_dir, stop)
+            except (TypeError, ValueError) as exc:
+                self._stop_error = str(exc)
 
     # ------------------------------------------------------------------ feed
 
@@ -248,11 +274,24 @@ class FoamRunParser:
         if self._labels:
             payload["labels"] = dict(self._labels)
         return [
+            *self._check_monitors(),
             ("monitor.residual", payload),
             (
                 "job.progress",
                 {"fraction": fraction, "message": f"iteration {self._blocks}"},
             ),
+        ]
+
+    def _check_monitors(self) -> list[tuple[str, dict[str, Any]]]:
+        """Ask the solver to write and end once the user's monitors have settled; says so once."""
+        if self._watch is None or self._converged_on or self._converged:
+            return []
+        self._converged_on = self._watch.check(self._last_residuals)
+        if not self._converged_on:
+            return []
+        request_stop(self._watch.job_dir)
+        return [
+            ("monitor.converged", {"monitors": list(self._converged_on), "time": self._last_time})
         ]
 
     def flush(self) -> list[tuple[str, dict[str, Any]]]:
@@ -362,6 +401,10 @@ class FoamRunParser:
         }
         if self._labels:
             report["labels"] = dict(self._labels)
+        if self._converged_on:
+            report["converged_on"] = list(self._converged_on)
+        if self._stop_error:
+            report["stop_error"] = self._stop_error
         return report
 
     # ------------------------------------------------------------------ internals
@@ -369,6 +412,13 @@ class FoamRunParser:
     def _take_solve(self, field: str, initial: float) -> None:
         """Record one `Solving for <field>` line's initial residual in the block in progress."""
         if field.rpartition(".")[2] in _UNSOLVED_WHEN_ZERO and initial == 0.0:
+            return
+        ray = _RAY_RE.match(field)
+        if ray is not None:
+            key = ray.group(1)
+            self._residuals[key] = max(initial, self._residuals.get(key, 0.0))
+            if key in RESIDUAL_LABELS:
+                self._labels[key] = RESIDUAL_LABELS[key]
             return
         if field in self._species:
             # Every species row of the block, folded into its largest initial residual.

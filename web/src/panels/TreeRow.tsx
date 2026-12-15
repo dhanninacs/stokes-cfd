@@ -68,6 +68,11 @@ const TYPE_ICONS: Record<string, typeof Box> = {
   boundary: Tag,
   mesh_settings: Gauge,
   mesh_result: Grid3x3,
+  monitor: Activity,
+  mesh_refinement: Box,
+  heat_source: Zap,
+  porous_zone: Grid3x3,
+  rotating_zone: Wind,
 };
 
 /** The rows the stage model adds (T-219 B): each says what it is by its icon, as the real set-up nodes do. */
@@ -89,9 +94,11 @@ const ROW_ICONS: Record<RowKind, typeof Box> = {
   slice: Layers,
   residuals: ChartLine,
   monitors: Activity,
+  "user-monitors": Activity,
   "result-vectors": Zap,
   "result-streamlines": Wind,
   "result-probe": Target,
+  "result-plots": ChartLine,
   "result-report": Image,
   "result-lod": Layers,
   "explore-optimise": Target,

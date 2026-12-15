@@ -1,6 +1,6 @@
 # Stokes Handover
 
-**Updated:** 24 November 2026 (Sydney)
+**Updated:** 15 December 2026 (Sydney)
 **Working copy:** a local clone (branch `windows`)
 
 Read `CLAUDE.md` first, then `docs/00-open-questions.md` and the ADR for the area you change.
@@ -14,6 +14,7 @@ Linux/WSL, and to keep both branches level.
 
 ## Current status
 
+- **GUI round (2026-12-15):** see `CLAUDE.md` §11; what is left of it heads `docs/TASKLIST.md`.
 - **Code:** the `windows` and `linux` branches of this repository.
 - **Checks:** Windows: 5,222 Python tests passed, 0 failed; web: 2,482 vitest tests passed. Linux
   (WSL clone `~/stokes-linux`, Python 3.13 via uv): ruff, mypy, import, IP and content gates and the

@@ -146,10 +146,13 @@ def boundary_uncovered(
 ) -> dict[str, Any]:  # Any: JSON
     """Per part, the faces no boundary's tag holds (the compiler makes them the ``unassigned``
     wall), as merged inclusive ranges with their count; ``faces`` is None while a part's face
-    count is unknown. With ``describe``, each entry also carries ``described``: what the first
-    of those faces look like, because "Face 3" alone does not tell a user which end is the
-    inlet."""
+    count is unknown. The faces a conjugate case couples by itself, because another simulated
+    body shares them, need no condition: they are left out of the ranges and listed under
+    ``shared`` as `{with, faces, ranges}` per neighbouring body. With ``describe``, each entry
+    also carries ``described``: what the first of those faces look like, because "Face 3" alone
+    does not tell a user which end is the inlet."""
     from stokes.api.commands.selection import _Geometry
+    from stokes.mesh.shared_walls import shared_faces
 
     geo = _Geometry(ctx)
     project = geo.project
@@ -167,13 +170,31 @@ def boundary_uncovered(
     whole, covered = _covered(geo)
     for owner, faces in _two_d_owned(geo).items():
         covered.setdefault(owner, []).extend(faces)
+    shared = shared_faces(ctx.session)
+    for owner, faces_of in shared.items():
+        covered.setdefault(owner, []).extend((f, f) for f in faces_of)
     entries = [_entry(geo, p, p in whole, covered.get(p, [])) for p in parts]
+    for entry in entries:
+        entry["shared"] = _shared_groups(shared.get(entry["part"], {}))
     if describe:
         for entry in entries:
             entry["described"] = _describe(geo, entry["part"], entry["ranges"])
     known = [e["faces"] for e in entries]
     total = None if any(f is None for f in known) else sum(f for f in known if f is not None)
     return {"parts": entries, "faces": total}
+
+
+def _shared_groups(faces: dict[int, str]) -> list[dict[str, Any]]:  # Any: JSON
+    """Shared faces as one entry per neighbouring body, with merged ranges."""
+    from stokes.geometry.selection import merge
+
+    by_body: dict[str, list[tuple[int, int]]] = {}
+    for face, body in sorted(faces.items()):
+        by_body.setdefault(body, []).append((face, face))
+    return [
+        {"with": body, "faces": len(held), "ranges": [[a, b] for a, b in merge(held)]}
+        for body, held in by_body.items()
+    ]
 
 
 def _describe(

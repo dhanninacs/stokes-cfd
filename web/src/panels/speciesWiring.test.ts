@@ -14,7 +14,9 @@ describe("species settings (ADR-0052)", () => {
       expect(solverSettingIncluded(name, { ...base, engine: SPECIES_ENGINE, mechanism: "file" })).toBe(true);
       expect(solverSettingIncluded(name, { ...base, engine: "of14.fluid" })).toBe(false);
     }
-    expect(SOLVER_SETTINGS_SECTIONS.find((s) => s.id === SPECIES_SECTION)?.fields).toEqual(SPECIES_FIELDS);
+    expect(SOLVER_SETTINGS_SECTIONS.find((s) => s.id === SPECIES_SECTION)?.fields).toEqual(SPECIES_FIELDS.filter((name) => name !== "initial_temperature"));
+    // The starting temperature is with the other starting fields; with species it is Basic all the same.
+    expect(SPECIES_BASIC).toContain("initial_temperature");
   });
 
   it("shows the mechanism file only for a file mechanism", () => {

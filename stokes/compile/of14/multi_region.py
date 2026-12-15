@@ -18,11 +18,19 @@ from __future__ import annotations
 
 from typing import Any
 
+from stokes.compile import monitors as user_monitors
 from stokes.compile.errors import CompileInvalid, CompileUnsupported
 from stokes.compile.foam import Dict, Entry, FuncInclude, Raw, Word, render_file
 from stokes.compile.of14 import fluid as fluid_writer
+from stokes.compile.of14 import radiation
+from stokes.compile.of14 import zones as zone_writer
 from stokes.compile.of14.control import stop_function
-from stokes.compile.snapshot import MULTI_REGION_ENGINE, RegionCase, SolveSnapshot
+from stokes.compile.snapshot import (
+    MULTI_REGION_ENGINE,
+    PatchCondition,
+    RegionCase,
+    SolveSnapshot,
+)
 
 #: Bumped whenever the files this module adds change, so a finished run goes stale.
 WRITER_VERSION = "of14-multi-region/1"
@@ -56,7 +64,8 @@ def write(snap: SolveSnapshot) -> dict[str, str]:
                 folder, rest = path.split("/", 1)
                 files[f"{folder}/{region.name}/{rest}"] = text
             continue
-        files.update(_solid_files(region))
+        files.update(_solid_files(region, _radiating(snap)))
+        files.update(zone_writer.solid_files(region))
     return files
 
 
@@ -160,6 +169,7 @@ def _control_dict(snap: SolveSnapshot) -> Dict:
                 )
             )
             monitors.append(fluid_writer.bulk_temperature_function(patch, region.name))
+        monitors += radiation.functions(region.fluid, region.name)
     return Dict(
         (
             Entry("regionSolvers", solvers),
@@ -177,7 +187,10 @@ def _control_dict(snap: SolveSnapshot) -> Dict:
             Entry("timeFormat", Word("general")),
             Entry("timePrecision", 6),
             Entry("runTimeModifiable", False),
-            Entry("functions", Dict((stop_function(), *monitors))),
+            Entry(
+                "functions",
+                Dict((stop_function(), *monitors, *user_monitors.functions(snap))),
+            ),
         )
     )
 
@@ -199,7 +212,18 @@ def _solid_schemes() -> Dict:
     )
 
 
-def _solid_files(region: RegionCase) -> dict[str, str]:
+def _radiating(snap: SolveSnapshot) -> dict[str, PatchCondition]:
+    """The walls of the fluids that solve radiation, by patch: a solid beside one reads its flux."""
+    return {
+        wall.name: wall
+        for region in snap.regions
+        if region.fluid is not None and region.fluid.radiation is not None
+        for wall in region.fluid.patches
+        if wall.thermal == "coupled"
+    }
+
+
+def _solid_files(region: RegionCase, radiating: dict[str, PatchCondition]) -> dict[str, str]:
     """A solid region: its temperature, its material and the energy equation's dictionaries."""
     name = region.name
     solution = Dict(
@@ -259,13 +283,19 @@ def _solid_files(region: RegionCase) -> dict[str, str]:
         )
     )
     start = Raw(f"uniform {float(region.T_init)}")
+    walls = {wall.name: wall for wall in region.walls}
+    adiabatic = Dict((Entry("type", Word("zeroGradient")),))
     boundary: list[Entry] = [
-        Entry(patch, Dict((Entry("type", Word("zeroGradient")),))) for patch in region.patches
+        Entry(
+            patch,
+            fluid_writer.wall_temperature(walls[patch], start) if patch in walls else adiabatic,
+        )
+        for patch in region.patches
     ]
     boundary += [
         Entry(
             f"{name}_to_{other}",
-            Dict((Entry("type", Word("coupledTemperature")), Entry("value", start))),
+            radiation.solid_interface(radiating.get(f"{other}_to_{name}"), start),
         )
         for other in region.neighbours
     ]

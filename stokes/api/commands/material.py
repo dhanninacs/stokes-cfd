@@ -62,12 +62,13 @@ from stokes.physics.materials.model import (
     PROPERTY_KINDS,
     PROVIDERS,
 )
-from stokes.units import DIMENSIONS, format_quantity
+from stokes.units import DIMENSIONS, format_quantity, quantity
 
 if TYPE_CHECKING:
     from stokes.api.session import Session
     from stokes.model import Node, Project
     from stokes.physics.materials.catalogue import MethodSpec
+    from stokes.physics.materials.evaluate import Definition
     from stokes.physics.materials.library import FitOutcome, LibraryState
     from stokes.physics.materials.methods import Array
     from stokes.physics.materials.service import MaterialsService
@@ -146,6 +147,26 @@ def _si(project: Project, raw: Any, dimension: str, what: str) -> float:  # Any:
         q = parse_quantity(text, dim) if is_quantity_text(text) else project.evaluate(text, dim)
         return to_si(q, dim)
     raise ValidationError(f"{what} expects a quantity; got {raw!r}", details={"parameter": what})
+
+
+#: The arrays that are quantities of one dimension, and so can be given in another unit.
+_UNIT_ARRAYS = ("table_temperatures", "table_values", "breakpoints", "principal_values")
+
+
+def _array_si(prop: str, name: str, values: Any, unit: Any) -> list[float]:  # Any: raw JSON
+    """An array given in ``unit``, in SI. A coefficient has no unit of its own and is refused."""
+    from stokes.units import dimension as named
+    from stokes.units import to_si
+
+    if name not in _UNIT_ARRAYS or not isinstance(values, list) or not isinstance(unit, str):
+        raise ValidationError(
+            f"units names a unit for one of the arrays given in params ({', '.join(_UNIT_ARRAYS)})",
+            details={"parameter": name},
+        )
+    dim = named(str(_param_dimension(prop, name)))
+    if not all(isinstance(v, int | float) and not isinstance(v, bool) for v in values):
+        raise ValidationError(f"{name} must be a list of numbers", details={"parameter": name})
+    return [to_si(quantity(float(v), unit), dim) for v in values]
 
 
 def _unique(project: Project, base: str) -> str:
@@ -281,7 +302,7 @@ def _report_later(session: Session) -> None:
             return
         session.emit("material.providers_changed", providers=adding.provider_entries(report))
         for name in available_providers():
-            if name == "builtin":
+            if name in ("builtin", "user_library"):
                 continue
             try:
                 remote.index(name)
@@ -371,7 +392,11 @@ def material_create(
 
     if kind not in MATERIAL_KINDS:
         raise ValidationError(f"kind must be one of {', '.join(MATERIAL_KINDS)}; got {kind!r}")
-    chosen = template or ("solid" if kind == "solid" else "liquid")
+    # Words a model uses for a template: "air" is a gas, "water" a liquid (ADR-0056).
+    aliases = {"air": "gas", "vapour": "gas", "vapor": "gas", "water": "liquid", "oil": "liquid"}
+    chosen = aliases.get((template or "").lower(), template) or (
+        "solid" if kind == "solid" else "liquid"
+    )
     kinds = {t: ("solid" if t == "solid" else "fluid") for t in authoring.TEMPLATE_RECORDS}
     if kinds.get(chosen) != kind:
         options = [t for t, k in kinds.items() if k == kind]
@@ -479,6 +504,24 @@ def _add_builtin(
     results = _push(ctx, cmd)
     ctx.record(name=final, node_id=results[0]["id"])
     return {**_material_summary(project, project.get(results[0]["id"])), "record": found["id"]}
+
+
+def _add_saved(
+    ctx: CommandContext,
+    fluid: str,
+    record: dict[str, Any] | None,  # Any: untrusted JSON
+    name: str | None,
+    node_id: str | None,
+) -> dict[str, Any]:  # Any: JSON
+    """A material from the personal library, as ``material.import`` adds one."""
+    from stokes.api.commands.material_library import add_parsed
+    from stokes.physics.materials import exchange
+    from stokes.physics.materials.providers import user_library
+
+    raw = user_library.read(fluid) if record is None else record
+    added = add_parsed(ctx, exchange.parse(raw), name, node_id, "add material {name}")
+    ctx.record(record=raw)
+    return {**added, "record": fluid}
 
 
 def _background(service: MaterialsService, provider: str, fluid: str, wait: bool) -> bool:
@@ -653,7 +696,7 @@ def _add_library(
             "string",
             required=False,
             default="builtin",
-            description="builtin, coolprop, coolprop_incomp, cantera or refprop.",
+            description="builtin, user_library, coolprop, coolprop_incomp, cantera or refprop.",
         ),
         ParamDef(
             "composition",
@@ -726,6 +769,12 @@ def _add_library(
         ),
         WAIT,
         NODE_ID,
+        ParamDef(
+            "record",
+            "object",
+            required=False,
+            description="The saved record itself (journals: a replay does not need the file).",
+        ),
     ),
 )
 def material_add_from_library(
@@ -746,17 +795,26 @@ def material_add_from_library(
     methods: dict[str, Any] | None = None,  # Any: JSON, checked below
     wait: bool = True,
     node_id: str | None = None,
+    record: dict[str, Any] | None = None,  # Any: untrusted JSON, checked by exchange.parse
 ) -> dict[str, Any]:  # Any: JSON
-    """Add a material from a library: a built-in record with its methods and provenance, or a
-    fluid fitted from CoolProp, CoolProp INCOMP, Cantera or REFPROP over its range at p_ref, as
-    one undo step."""
-    adding.choice(provider, ("builtin", *LIBRARY), "provider")
+    """Add a material from a library: a built-in record with its methods and provenance, one you
+    saved yourself, or a fluid fitted from CoolProp, CoolProp INCOMP, Cantera or REFPROP over its
+    range at p_ref, as one undo step."""
+    adding.choice(provider, ("builtin", "user_library", *LIBRARY), "provider")
     adding.choice(phase, PHASES, "phase")
     if basis is not None:
         adding.choice(basis, BASES, "basis")
     adding.check_fit_settings(tolerance, max_degree)
     given = {"T_ref": T_ref, "p_ref": p_ref, "T_min": T_min, "T_max": T_max}
     _service(ctx)
+    if provider == "user_library":
+        others = {**given, "composition": composition, "basis": basis, "methods": methods}
+        if any(value for value in others.values()) or tolerance is not None:
+            raise ValidationError(
+                "a saved material is added as it is; change it afterwards with material.set_state "
+                "and material.set_method"
+            )
+        return _add_saved(ctx, fluid, record, name, node_id)
     if provider == "builtin":
         if composition or basis:
             raise ValidationError("a built-in record takes no composition or basis")
@@ -794,6 +852,13 @@ def material_add_from_library(
             description="The method's parameters by name: quantity text, SI numbers, "
             "expressions, or SI arrays for coefficients and tables.",
         ),
+        ParamDef(
+            "units",
+            "object",
+            required=False,
+            description="The unit a table's numbers are in, by array, when not SI, e.g. "
+            '{"table_temperatures": "degC", "table_values": "mPa*s"}.',
+        ),
         ParamDef("valid_min", "any", required=False, description="Valid from. " + QUANTITY_HELP),
         ParamDef("valid_max", "any", required=False, description="Valid to. " + QUANTITY_HELP),
     ),
@@ -804,6 +869,7 @@ def material_set_method(
     property: str,  # noqa: A002 - the contract's parameter name
     method: str,
     params: dict[str, Any] | None = None,  # Any: JSON values, checked against the catalogue
+    units: dict[str, Any] | None = None,  # Any: JSON, checked by _array_si
     valid_min: Any = None,  # Any: a quantity in any accepted form
     valid_max: Any = None,  # Any: a quantity in any accepted form
 ) -> dict[str, Any]:  # Any: JSON
@@ -839,6 +905,8 @@ def material_set_method(
             f"{', '.join(spec.param_names) or 'no parameters'}",
             details={"unused": unused, "method": method},
         )
+    for key, unit in (units or {}).items():
+        given[key] = _array_si(property, key, given.get(key), unit)
     for key, value in (("valid_min", valid_min), ("valid_max", valid_max)):
         if value is not None:
             given[key] = value
@@ -1182,6 +1250,22 @@ def material_cancel_fit(ctx: CommandContext, material: str | None = None) -> dic
         ParamDef("count", "integer", required=False, default=101, description="Grid points."),
         ParamDef("p", "any", required=False, description="Absolute pressure; default p_ref."),
         ParamDef(
+            "sweep",
+            "string",
+            required=False,
+            default="temperature",
+            description="What varies along the grid: temperature, pressure (at one T; default "
+            "p_ref / 10 to 10 p_ref) or strain_rate (at one T; default 0.01 to 10,000 1/s, evenly "
+            "in its logarithm).",
+        ),
+        ParamDef(
+            "sweep_min",
+            "any",
+            required=False,
+            description="A pressure or strain-rate sweep's start.",
+        ),
+        ParamDef("sweep_max", "any", required=False, description="Its end."),
+        ParamDef(
             "source",
             "string",
             required=False,
@@ -1201,10 +1285,14 @@ def material_evaluate(
     T_max: Any = None,  # noqa: N803 - Any: a quantity in any accepted form
     count: int = 101,
     p: Any = None,  # Any: a quantity in any accepted form
+    sweep: str = "temperature",
+    sweep_min: Any = None,  # Any: a quantity in any accepted form
+    sweep_max: Any = None,  # Any: a quantity in any accepted form
     source: str = "method",
 ) -> dict[str, Any]:  # Any: JSON
-    """A material's properties on a temperature grid at one pressure, SI with each property's
-    dimension and display unit; values that cannot be evaluated are null."""
+    """A material's properties on a grid, SI with each property's dimension and display unit;
+    values that cannot be evaluated are null. The grid (``x``) is of temperatures at one pressure,
+    or with ``sweep`` of pressures or strain rates at one temperature."""
     import numpy as np
 
     from stokes.physics.materials import evaluate as ev
@@ -1247,12 +1335,52 @@ def material_evaluate(
     if pressure <= 0.0:
         raise ValidationError("p is an absolute pressure and must be positive")
     pressures = np.full_like(grid, pressure)
+    axis, rates = grid, None
+    if sweep != "temperature":
+        if source != "method":
+            raise ValidationError("the library answers on temperatures only; use source method")
+        axis = _sweep_axis(project, sweep, sweep_min, sweep_max, pressure, count)
+        at = float(grid[0]) if T is not None else state.T_ref
+        grid = np.full_like(axis, at)
+        pressures = axis if sweep == "pressure" else np.full_like(axis, pressure)
+        rates = axis if sweep == "strain_rate" else None
     by_method = (
-        ev.evaluate_all(definitions, state, kinds, grid, pressures) if source != "library" else {}
+        ev.evaluate_all(definitions, state, kinds, grid, pressures, strain_rate=rates)
+        if source != "library"
+        else {}
     )
     library, missing = (
         _library_values(ctx, node, kinds, grid, pressure) if source != "method" else ({}, [])
     )
+    result = _evaluated(project, kinds, definitions, by_method, library, missing)
+    return {
+        "material": node.id,
+        "path": node.path,
+        "name": node.name,
+        "T": [float(t) for t in grid],
+        "p": pressure,
+        "sweep": sweep,
+        "x": [float(v) for v in axis],
+        "x_unit": {"temperature": "K", "pressure": "Pa", "strain_rate": "1/s"}[sweep],
+        "source": source,
+        "properties": result,
+    }
+
+
+def _evaluated(
+    project: Project,
+    kinds: list[str],
+    definitions: dict[str, Definition],
+    by_method: dict[str, Array],
+    library: dict[str, Array],
+    missing: list[str],
+) -> dict[str, Any]:  # Any: JSON
+    """Each property's entry in the reply of ``material.evaluate``; one point also as text
+    (``display``) in the project's unit."""
+    import numpy as np
+
+    from stokes.physics.materials import evaluate as ev
+
     result: dict[str, Any] = {}  # Any: JSON
     for kind in kinds:
         dim = DIMENSIONS[PROPERTY_DIMENSIONS[kind]]
@@ -1268,18 +1396,40 @@ def material_evaluate(
             "missing": kind in missing,
             "max_rel_err": _deviation(values, other),
         }
+        if values is not None and values.shape == (1,) and np.isfinite(values[0]):
+            shown = quantity(float(values[0]), dim.si_unit)
+            entry["display"] = format_quantity(shown, entry["display_unit"] or None)
         if values is not None and values.ndim > 1:
             entry["components"] = ["k1", "k2", "k3"]
         result[kind] = entry
-    return {
-        "material": node.id,
-        "path": node.path,
-        "name": node.name,
-        "T": [float(t) for t in grid],
-        "p": pressure,
-        "source": source,
-        "properties": result,
-    }
+    return result
+
+
+def _sweep_axis(
+    project: Project,
+    sweep: str,
+    low: Any,  # Any: a quantity in any accepted form
+    high: Any,  # Any: a quantity in any accepted form
+    pressure: float,
+    count: int,
+) -> Array:
+    """The pressures (evenly spaced) or strain rates (evenly in the logarithm) of a sweep."""
+    import numpy as np
+
+    from stokes.physics.materials.evaluate import MAX_POINTS
+
+    if sweep not in ("pressure", "strain_rate"):
+        raise ValidationError(f"sweep must be temperature, pressure or strain_rate; got {sweep!r}")
+    if not 2 <= count <= MAX_POINTS:
+        raise ValidationError(f"count must be 2 to {MAX_POINTS}; got {count}")
+    dimension = "pressure" if sweep == "pressure" else "frequency"
+    start, end = (0.1 * pressure, 10.0 * pressure) if sweep == "pressure" else (1e-2, 1e4)
+    start = start if low is None else _si(project, low, dimension, "sweep_min")
+    end = end if high is None else _si(project, high, dimension, "sweep_max")
+    if not 0.0 < start < end < 1e15:
+        raise ValidationError(f"a {sweep} sweep needs 0 < sweep_min < sweep_max")
+    spaced = np.linspace if sweep == "pressure" else np.geomspace
+    return np.asarray(spaced(start, end, count), dtype=np.float64)
 
 
 def _library_values(

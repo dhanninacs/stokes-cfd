@@ -10,36 +10,19 @@
  * `timeModel.ts` (pure, tested); this file asks and draws.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, Pause, Play } from "lucide-react";
+import { ChevronLeft, ChevronRight, Clapperboard, Pause, Play } from "lucide-react";
 import { Button } from "../components/ui";
 import { Tooltip } from "../components/Tooltip";
 import { loadResults } from "../panels/resultsControl";
-import { setRangeMode, rangeModeOf } from "../panels/legendModel";
-import { setTimeScope, setView, spansAllTimes } from "../panels/fieldsModel";
 import { useStore } from "../state/store";
+import { openAnimationDialog } from "../panels/AnimationDialog";
 import { Note } from "./controls";
+import { fixRangeForPlay } from "./timeControl";
 import "./analyse.css";
 import { looksSteady, nextFrame, stepTime, timeIndex, timeText, writtenTimes } from "./timeModel";
 
 /** How long a frame stays on screen once it has arrived, before Play asks for the next. */
 const FRAME_MS = 700;
-
-/**
- * Play draws every frame on ONE colour range (ADR-0022 addendum 2026-11-24): an Auto range over the time on screen
- * is switched to the range over all times when the server has it, else fixed at the range on screen (Locked). A
- * fixed range, or one over all times, is left as it is. Returns the words for what changed, or "".
- */
-function fixRangeForPlay(): string {
-  const { results } = useStore.getState();
-  const view = results.view;
-  if (rangeModeOf(view) !== "auto" || ((view.timeScope ?? "all") === "all" && spansAllTimes(view, results.data, view.field))) return "";
-  if (spansAllTimes({ timeScope: "all" }, results.data, view.field)) {
-    useStore.setState((s) => ({ results: setView(s.results, setTimeScope(s.results.view, "all")) }));
-    return "Range over all times while playing";
-  }
-  useStore.setState((s) => ({ results: setView(s.results, setRangeMode(s.results.view, s.results.data, "locked")) }));
-  return "Range locked while playing";
-}
 
 /** `ws`: the prefix of the controls' `data-ws` names (`guided-time` on the card, `results-time` in the panel). */
 export default function TimeBlock({ ws = "guided-time" }: { ws?: string } = {}) {
@@ -152,6 +135,11 @@ export default function TimeBlock({ ws = "guided-time" }: { ws?: string } = {}) 
         <Tooltip label="Start again from the first time after the last" side="top">
           <Button active={loop} aria-pressed={loop} onClick={() => setLoop(!loop)} data-ws={`${ws}-loop`}>
             Loop
+          </Button>
+        </Tooltip>
+        <Tooltip label="Save these times as numbered pictures and a video" side="top">
+          <Button aria-label="Export animation" aria-disabled={playing || undefined} onClick={() => !playing && openAnimationDialog("time")} data-ws={`${ws}-export`}>
+            <Clapperboard size={14} aria-hidden="true" />
           </Button>
         </Tooltip>
       </div>

@@ -227,3 +227,22 @@ Implementation plan, one slice at a time (builder tiers per `docs/engineering/mo
    `multicomponentMixture`), `real_gas_table` with the (p, T) tabulated set and `real-gas-nist`,
    fitted pressure terms of `rational_polynomial`, humid air and `IF97::Water` providers, the ESI
    spellings, Fluent's remaining cubic equations of state.
+
+## Addendum 2026-12-15 · the editor, exchange, non-Newtonian laws and the flow regime
+
+1. **Non-Newtonian laws (slice 5)** go to `momentumTransport` (`laminar { model generalisedNewtonian; }`)
+   per unit density. The keys were read from FoamWin win.19's `libmomentumTransportModels.dll` and each
+   law was solved in a plane channel (3,200 cells): pressure gradient within 0.2 % and profile within
+   0.7 % of the mean speed of what our own evaluators give. `of14.fluid` takes them too (measured:
+   the same profile, and Nu 8.77 against 8.76 with a wall heat flux), which decision 8 did not foresee.
+   Engines that read only `nu`, turbulence models, ideal gases, species and Fast mode refuse by name.
+2. **A material file is a record of SI numbers**, not a project fragment: expressions become their
+   values and a fit's provenance stays behind, so an imported material is the user's own. The personal
+   library keeps the same record, under the Stokes home folder.
+3. **The editor is the material's page**, not the separate Materials panel of decision 9: one place to
+   edit, reached from the tree and from Guided. The library dialog is the Material menu's.
+4. **A run still holds every property at `T_ref`** (slice 3 is not built), so the check says so rather
+   than let a curve suggest otherwise.
+5. **`solve.flow_regime`** (`stokes/physics/flow_numbers.py`) gives Re, Pr, Ma, Gr and Ri per inlet from the
+   wetted perimeter of its faces (`stokes/geometry/perimeter.py`). The 2300 and 4000 limits are round-pipe
+   textbook values; the command only suggests. **The formulas and limits are to be checked by a person.**

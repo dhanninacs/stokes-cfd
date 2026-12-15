@@ -197,7 +197,9 @@ them later.
 The non-Newtonian laws evaluate against strain rate, are laminar-only in Fluent [fu p1686],
 compile to `constant/momentumTransport` (`laminar { model generalisedNewtonian; viscosityModel
 <name>; ... }` with ν₀ = μ₀/ρ as the `nu` of `physicalProperties`) for `of14.incompressibleFluid`,
-and arrive in slice 5.
+with energy on also for `of14.fluid` (constant or Boussinesq density). `stokes/compile/of14/viscosity.py`
+holds the keys; every other engine, a turbulence model and an ideal gas are refused by name
+(`solve.non_newtonian` from `solve.check`, `compile.unsupported` from the writer).
 
 ### Specific heat
 
@@ -603,8 +605,25 @@ Slice 2 (2026-10-04) delivers:
   `materials.phase_forced`;
 - `stokes material providers|add|set-state|refit|check` beside the earlier verbs.
 
-Not built yet: `material.duplicate`, `export`, `import`, `save_to_library` and the
-`user_library` provider; a settings store for the REFPROP path (it lasts for the process); the
+Slice 5 and the editor (2026-12-15) deliver:
+
+- the five strain-rate laws, evaluated and compiled; `material.evaluate` takes `sweep` =
+  temperature \| pressure \| strain_rate with `sweep_min`, `sweep_max` (one temperature) and answers
+  `x`, `x_unit`; one point also has `display` text;
+- `material.duplicate`, `export` (the record is in the reply; `path` optional), `import` (`record` or
+  `path`), `save_to_library` (`overwrite`), `remove_from_library`, and the `user_library` provider
+  (`<Stokes home>/materials/<name>.json`). The record is `stokes.physics.materials.exchange`: format
+  `stokes.material` version 1, SI numbers, checked as untrusted input (`materials.record_invalid`,
+  `materials.name_taken`);
+- `material.set_method` takes `units` for tables not in SI; `library_info` of a built-in record has
+  `values_at_ref`;
+- findings carry `fix` (`{label, command, params}` or `{label, property}`), and
+  `materials.constant_in_run` (info) says which curves a run holds at `T_ref`: the writers take constants
+  until slice 3 compiles the methods;
+- the front end: `MaterialEditor` is the material's and the property's page (Properties) and the Guided
+  card's More… dialog, not a panel of its own.
+
+Not built yet: a settings store for the REFPROP path (it lasts for the process); the
 materials service made at `project.open` (so the F6 (c) mark does not wait for a `material.*`
 command); the engine-dependent checks (slice 3).
 
@@ -614,6 +633,6 @@ command); the engine-dependent checks (slice 3).
   `real_gas_table` and the fitted C₃, C₄ of `rational_polynomial` in v1.5.
 - Mixtures with species transport are not modelled; a Cantera or CoolProp mixture at a fixed
   composition is a `fluid` with frozen composition.
-- Non-Newtonian laws evaluate against strain rate and compile for `of14.incompressibleFluid`
-  only (slice 5).
+- Non-Newtonian laws do not depend on temperature, and compile for `of14.incompressibleFluid` and
+  `of14.fluid` only.
 - Humid air (`HAPropsSI`) and `IF97::Water` are not providers in v1.

@@ -10,7 +10,6 @@
  * **One ask at a time.** Every ask, clear and restart bumps `seq`, and an answer that finds its number out of date
  * is dropped, so a slow answer never draws over a line that was cleared or re-made.
  */
-import { host } from "../app/host";
 import { NO_FIELD, fieldLabel, fieldUnits } from "../panels/fieldsModel";
 import {
   carryToPlane,
@@ -22,18 +21,22 @@ import {
   lineStale,
   pickPoint,
   pressLine,
+  pressWall,
   rayOnPlane,
   readLineReply,
+  readWallReply,
+  wallAsk,
   NO_LINE,
   type AxisPlane,
   type LineState,
 } from "../panels/lineModel";
 import { legendOf } from "../panels/legendModel";
+import { figureSvg, lineFigure, wallCsv, type LineFigure, type PointSet } from "../panels/overlayChart";
 import { useStore } from "../state/store";
 import { download } from "../viewport/exportImage";
+import { saveText, svgPng } from "../viewport/plotImage";
 import type { PointHit } from "../viewport/scene";
 import { lookContext } from "./looksControl";
-import { linePlotPng } from "./linePlotImage";
 
 /** How often a "preparing" answer is asked again, and how long for: the same bound as the single probe. */
 const RETRIES = 40;
@@ -54,11 +57,28 @@ export function lineSlicePlane(): AxisPlane | null {
 
 /** The Line button: starts a pick, or cancels the one waiting. Either way the probe's own pick is put away first. */
 export function pressLineButton(): void {
+  startPick(pressLine);
+}
+
+/** The Wall profile button, in the same way: one click on a wall. */
+export function pressWallButton(): void {
+  startPick(pressWall);
+}
+
+function startPick(press: (line: LineState) => LineState): void {
   const s = store();
   seq++;
   if (s.probePick) s.setProbePick(false);
   s.setMeasureMode(false);
-  s.setLine(pressLine(s.line));
+  s.setLine(press(s.line));
+}
+
+/** A wall profile asked again to another length, metres; null for half way across. */
+export function setWallLength(length: number | null): void {
+  const { line } = store();
+  if (line.kind !== "wall" || line.a === null || line.length === length) return;
+  store().setLine({ ...line, length });
+  void askLine();
 }
 
 /** Clear: the line, its plot and its markers go; the count stays. */
@@ -76,6 +96,15 @@ export function clearLine(): void {
 export function takeLinePick(hit: PointHit, patchId: string | null): void {
   const s = store();
   const line = s.line;
+  if (line.phase === "pickWall") {
+    if (patchId === null) {
+      s.setLine({ ...line, message: "Click a wall of the mesh" });
+      return;
+    }
+    s.setLine(pickPoint(line, [hit.point.x, hit.point.y, hit.point.z], patchId));
+    void askLine();
+    return;
+  }
   if (line.phase !== "pickA" && line.phase !== "pickB") return;
   const plane = line.phase === "pickA" || line.patch === "slice" ? lineSlicePlane() : null;
   const raw = { point: [hit.point.x, hit.point.y, hit.point.z] as const, ray: hit.ray === undefined ? undefined : { origin: [hit.ray.origin.x, hit.ray.origin.y, hit.ray.origin.z] as const, direction: [hit.ray.direction.x, hit.ray.direction.y, hit.ray.direction.z] as const } };
@@ -108,6 +137,10 @@ export async function askLine(): Promise<void> {
   const resultsSeq = s.results.seq;
   const line = s.line;
   const base = { ...line, field, seq: resultsSeq, along: [], values: [] };
+  if (line.kind === "wall") {
+    await askWall(mine, base, field);
+    return;
+  }
   const ask = field === NO_FIELD ? null : lineAsk(line, field);
   if (ask === null) {
     if (line.a !== null && line.b !== null) s.setLine({ ...base, phase: "failed", message: field === NO_FIELD ? "Pick a field first" : "No line" });
@@ -141,6 +174,23 @@ export async function askLine(): Promise<void> {
   if (mine === seq) store().setLine({ ...base, phase: "failed", message: "The surface did not finish preparing" });
 }
 
+/** Asks `results.wall_profile`: one ask, since the host's cut is waited for by the command itself. */
+async function askWall(mine: number, base: LineState, field: string): Promise<void> {
+  const ask = field === NO_FIELD ? null : wallAsk(base, field);
+  if (ask === null) {
+    if (base.a !== null) store().setLine({ ...base, phase: "failed", message: "Pick a field first" });
+    return;
+  }
+  store().setLine({ ...base, phase: "preparing", message: "" });
+  try {
+    const read = readWallReply(await store().execute("results.wall_profile", ask, { silent: true }));
+    if (mine !== seq) return;
+    store().setLine(read === null ? { ...base, phase: "failed", message: "The answer was not a profile" } : { ...store().line, ...read, field: base.field, seq: base.seq, phase: "ready", message: "" });
+  } catch (err) {
+    if (mine === seq) store().setLine({ ...base, phase: "failed", message: String((err as { message?: string }).message ?? err) });
+  }
+}
+
 /**
  * The line follows what is on screen: a new field, or new results (another run, another time), asks again along the
  * same line; and with the line on the slice, a moved slice carries both ends to the new plane first. Called when
@@ -171,29 +221,40 @@ function names(): { project: string; run: string; field: string } {
   return { project: s.project?.name ?? "", run: run?.name ?? s.results.run ?? "", field: s.line.field ?? s.results.view.field };
 }
 
+/** What the plot shows now and the curve's colour, or null while there is none. The report draws the same. */
+export function currentFigure(): { figure: LineFigure; colour: string } | null {
+  const s = store();
+  const field = s.line.field;
+  if (field === null) return null;
+  const units = fieldUnits(s.results.data, field);
+  const figure = lineFigure(s.line, fieldLabel(field, units), units);
+  const legend = legendOf(s.results.view);
+  return figure === null ? null : { figure, colour: curveColour(legend.map, legend.reverse) };
+}
+
+function fileName(extension: "csv" | "png" | "svg"): string {
+  return lineFileName(names(), extension, store().line.kind === "wall" ? "wall-profile" : "line");
+}
+
 /** The line's CSV, through the host's save dialog when it has one, else a browser download. False when cancelled or refused. */
 export async function saveLineCsv(): Promise<boolean> {
   const s = store();
   const { line } = s;
   if (line.phase !== "ready" || line.field === null) return false;
-  const text = lineCsv(line.field, fieldUnits(s.results.data, line.field), line.along, line.values);
-  const name = lineFileName(names(), "csv");
-  if (host.canSaveFiles) {
-    const path = await host.pickSaveFile("Save the line's values", name, "CSV files (*.csv);;All files (*)");
-    return path ? await host.writeTextFile(path, text) : false;
-  }
-  download(new Blob([text], { type: "text/csv;charset=utf-8" }), name);
+  const units = fieldUnits(s.results.data, line.field);
+  return saveText(line.kind === "wall" ? wallCsv(line, units) : lineCsv(line.field, units, line.along, line.values), fileName("csv"), "Save the line's values");
+}
+
+/** The plot with its measured points as a PNG at 2x, a download (the host's writer takes text, not bytes). */
+export async function saveLinePng(sets: readonly PointSet[]): Promise<boolean> {
+  const now = currentFigure();
+  if (now === null) return false;
+  download(await svgPng(figureSvg(now.figure, sets, now.colour)), fileName("png"));
   return true;
 }
 
-/** The plot as a PNG at 2x, a browser download (the host's writer takes text, not bytes). */
-export async function saveLinePng(): Promise<boolean> {
-  const s = store();
-  const { line } = s;
-  if (line.phase !== "ready" || line.field === null) return false;
-  const units = fieldUnits(s.results.data, line.field);
-  const legend = legendOf(s.results.view);
-  const blob = await linePlotPng({ label: fieldLabel(line.field, units), units, along: line.along, values: line.values, colour: curveColour(legend.map, legend.reverse) }, 2);
-  download(blob, lineFileName(names(), "png"));
-  return true;
+/** The same plot as an SVG file. */
+export async function saveLineSvg(sets: readonly PointSet[]): Promise<boolean> {
+  const now = currentFigure();
+  return now === null ? false : saveText(figureSvg(now.figure, sets, now.colour), fileName("svg"), "Save the plot", "svg");
 }

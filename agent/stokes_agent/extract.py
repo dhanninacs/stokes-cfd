@@ -80,6 +80,9 @@ from stokes_agent.derived import (  # noqa: E402 - after the logger, as the modu
     DERIVED_COMPONENTS,
     DERIVED_FIELDS,
     DERIVED_UNITS,
+    RADIATIVE_SOURCE,
+    VOLUME_FIELDS,
+    radiative_flux,
 )
 
 #: `bytes[8]`, so the file starts with a readable tag and the version is in the name.
@@ -134,6 +137,9 @@ COMPONENTS: dict[str, int] = {
     "kMean": 1,
     "nutMean": 1,
     "alphat": 1,
+    "G": 1,
+    "qr": 1,
+    "alpha.heavy": 1,
     **DERIVED_COMPONENTS,
 }
 
@@ -198,10 +204,18 @@ ENERGY_FIELD_UNITS: dict[str, str] = {"U": "m/s", "U_mag": "m/s", "p": "Pa", "T"
 #: imported case's (`fields_for` returns the empty tuple) and their units read from the files.
 SPECIES_ENGINE = "of14.multicomponentFluid"
 
+#: Two fluids with a free surface (ADR-0059): `p` in Pa (gauge) and the heavier fluid's volume
+#: fraction. Its wall stress is not derived: each fluid has its own viscosity, so there is no single
+#: one to read.
+FREE_SURFACE_ENGINE = "of14.incompressibleVoF"
+PHASE_FRACTION = "alpha.heavy"
+FREE_SURFACE_FIELDS: tuple[str, ...] = ("U", "p", PHASE_FRACTION, "UMean", "pMean", *VOLUME_FIELDS)
+
 SOLVER_ENGINES: dict[str, str] = {
     "incompressibleFluid": "of14.incompressibleFluid",
     "fluid": ENERGY_ENGINE,
     "multicomponentFluid": SPECIES_ENGINE,
+    "incompressibleVoF": FREE_SURFACE_ENGINE,
 }
 
 
@@ -232,7 +246,9 @@ def fields_for(engine: str | None) -> tuple[str, ...]:
     if discovers(engine):
         return ()
     if engine == ENERGY_ENGINE:
-        return (*ENERGY_FIELDS, *OPTIONAL_FIELDS, "TMean", *DERIVED_FIELDS)
+        return (*ENERGY_FIELDS, *OPTIONAL_FIELDS, "TMean", "G", *DERIVED_FIELDS)
+    if engine == FREE_SURFACE_ENGINE:
+        return FREE_SURFACE_FIELDS
     return (*FIELDS, *OPTIONAL_FIELDS, *DERIVED_FIELDS)
 
 
@@ -271,9 +287,12 @@ def units_for(engine: str | None) -> dict[str, str]:
     if engine == EXTERNAL_ENGINE:
         return {}
     base = dict(ENERGY_FIELD_UNITS if engine in (ENERGY_ENGINE, SPECIES_ENGINE) else FIELD_UNITS)
+    if engine == FREE_SURFACE_ENGINE:
+        base = {**FIELD_UNITS, "p": "Pa", PHASE_FRACTION: "1"}
     extra = {**OPTIONAL_UNITS, "pMean": base["p"], **DERIVED_UNITS}
     if engine == ENERGY_ENGINE:
         extra["TMean"] = "K"
+        extra["G"] = "W/m2"  # the incident radiation of a radiating case (ADR-0058)
         # The energy engine's stress is a real stress, in Pa, like its pressure (`derived`).
         extra["wallShearStress"] = extra["wallShearStress_mag"] = "Pa"
     return {**base, **extra}
@@ -1616,7 +1635,9 @@ def _patch_point_fields(block: Any, fields: tuple[str, ...] = FIELDS) -> dict[st
     from vtkmodules.util.numpy_support import vtk_to_numpy
 
     point_data = block.GetPointData()
-    for name in _names(point_data, fields):
+    # A named set never asks the volume for `qr`, which means something on a surface only; a
+    # discovered one shows the case's own field as it is.
+    for name in (*_names(point_data, fields), *((RADIATIVE_SOURCE,) if fields else ())):
         array = point_data.GetArray(name)
         if array is None:
             continue
@@ -1627,6 +1648,8 @@ def _patch_point_fields(block: Any, fields: tuple[str, ...] = FIELDS) -> dict[st
         if values.shape[0] != int(block.GetNumberOfPoints()):
             continue
         found[name] = values
+    if fields:
+        radiative_flux(found)
     with_magnitudes(found)
     return found
 

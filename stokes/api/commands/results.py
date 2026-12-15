@@ -14,8 +14,13 @@ are one undo step each.
 
 The geometry is the mesh's surfaces artifact for a patch (outward triangles, so a flow rate is
 positive leaving the fluid) and the cut's own triangles for a slice (positive along its normal).
-The density for mass flow is the domain material's at its reference temperature, or the
-`density` given.
+The density for mass flow is the one the run was started with (its record), or the `density` given;
+a run from before it was kept takes the domain material's at its reference temperature.
+
+**An incompressible run's pressure is answered in Pa** when its record has the density
+(`stokes.run.pressure`): `p`, and the built-in dynamic and total pressure. Inside an expression `p`
+stays the solver's own p/rho, so a saved function like `p + 0.5 * U_mag^2` keeps its meaning;
+`rho * p` is pascals.
 """
 
 from __future__ import annotations
@@ -83,6 +88,8 @@ class _Loaded:
     node_id: str = ""
     extra: dict[str, Any] = field(default_factory=dict)  # Any: JSON
     run: str = ""
+    #: The density that turns this run's kinematic pressure into pascals, or None.
+    pressure_density: float | None = None
 
 
 def _store(ctx: CommandContext) -> Any:  # Any: RunStore (run.py owns its construction)
@@ -164,8 +171,10 @@ def _load(ctx: CommandContext, run: str | None, ref: str, plane: str | None) -> 
 
     from stokes.post.integrals import Surface
     from stokes.run.fields import SLICE_INDEX, read_header, slice_arrays
+    from stokes.run.pressure import pressure_density
 
     run_id, data, header = _run_fields(ctx, run)
+    to_pascals = pressure_density(_store(ctx).record(run_id))
     header_units = header.get("units") or {}
     if ref == "slice":
         if plane:
@@ -183,7 +192,9 @@ def _load(ctx: CommandContext, run: str | None, ref: str, plane: str | None) -> 
         fields, units = _split(header_units, entry.get("fields") or {}, data, header, SLICE_INDEX)
         extra = {"origin": entry.get("origin"), "normal": entry.get("normal")}
         surface = Surface("slice", np.asarray(positions), np.asarray(triangles))
-        return _Loaded(surface, fields, units, "slice", extra=extra, run=run_id)
+        return _Loaded(
+            surface, fields, units, "slice", extra=extra, run=run_id, pressure_density=to_pascals
+        )
     from stokes.mesh.service import MeshService
     from stokes.mesh.surfaces import patch_arrays
 
@@ -200,15 +211,26 @@ def _load(ctx: CommandContext, run: str | None, ref: str, plane: str | None) -> 
     fields, units = _split(header_units, patches[index].get("fields") or {}, data, header, index)
     name = str(node.params.get("name") or node.name)
     surface = Surface(name, np.asarray(positions), np.asarray(triangles))
-    return _Loaded(surface, fields, units, "patch", node_id=node.id, run=run_id)
+    return _Loaded(
+        surface, fields, units, "patch", node_id=node.id, run=run_id, pressure_density=to_pascals
+    )
 
 
-def _density(ctx: CommandContext, given: float | None) -> float | None:
-    """The density for mass flow: the one given, else the fluid material's, else None."""
+def _density(ctx: CommandContext, given: float | None, run: str | None = None) -> float | None:
+    """The density for mass flow: the one given, else the run's own, else the fluid material's,
+    else None."""
+    from stokes.run.pressure import known_density
+
     if given is not None:
         if not given > 0:
             raise ValidationError("density must be a positive number (kg/m3)")
         return float(given)
+    record = _store(ctx).record(run)
+    used = known_density(record)
+    if used is not None:
+        return used
+    if getattr(record, "two_fluids", None):
+        return None  # two fluids, two densities: no one number turns a speed into a pressure
     try:
         # The snapshot's own lookup, so a report and the solve read one density.
         from stokes.run.snapshot import _domain_part, _evaluate
@@ -343,10 +365,28 @@ def _values(
     text: str,
     density: float | None,
     functions: dict[str, str] | None = None,
-    depth: int = 0,
 ) -> tuple[np.ndarray, str]:
     """The point values of a field, a component, a built-in or user field function, or an
-    expression, and its units."""
+    expression, and its units; a pressure named on its own is in Pa when the run's density is
+    known (the module's docstring)."""
+    from stokes.run.pressure import PASCAL, scale_of
+
+    values, units = _solver_values(ctx, loaded, text, density, functions)
+    name = text.strip()
+    own = functions if functions is not None else _functions(ctx)
+    factor = None if name in own else scale_of(name, units, loaded.pressure_density)
+    return (values, units) if factor is None else (values * factor, PASCAL)
+
+
+def _solver_values(
+    ctx: CommandContext,
+    loaded: _Loaded,
+    text: str,
+    density: float | None,
+    functions: dict[str, str] | None = None,
+    depth: int = 0,
+) -> tuple[np.ndarray, str]:
+    """`_values` in the solver's own units, as an expression reads its names."""
     import numpy as np
 
     from stokes.post.calculator import evaluate_field, names_of
@@ -371,10 +411,10 @@ def _values(
     if depth > 8:
         raise ExpressionError("field functions refer to each other too deeply (a loop?)")
     if text in saved:
-        return _values(ctx, loaded, saved[text], density, saved, depth + 1)
+        return _solver_values(ctx, loaded, saved[text], density, saved, depth + 1)
     for name in names_of(text):
         if name not in names and name in saved:
-            values, units = _values(ctx, loaded, saved[name], density, saved, depth + 1)
+            values, units = _solver_values(ctx, loaded, saved[name], density, saved, depth + 1)
             names[name] = (values, units)
     absent = _stored_elsewhere(ctx, loaded, text)
     if absent is not None:
@@ -419,6 +459,14 @@ def _surface_list(surfaces: list[Any]) -> list[str]:
     if not all(isinstance(s, str) and s for s in surfaces):
         raise ValidationError("each surface is a patch id, path or name, or 'slice'")
     return [str(s) for s in surfaces]
+
+
+def _shown_units(loaded: _Loaded, name: str) -> str:
+    """A stored field's unit as a report gives it: Pa for a converted pressure."""
+    from stokes.run.pressure import PASCAL, scale_of
+
+    units = loaded.units.get(name, "")
+    return units if scale_of(name, units, loaded.pressure_density) is None else PASCAL
 
 
 def _integral_units(units: str) -> str:
@@ -468,7 +516,7 @@ def results_surfaces(ctx: CommandContext, run: str | None = None) -> dict[str, A
                 name,
                 {
                     "name": name,
-                    "units": loaded.units.get(name, ""),
+                    "units": _shown_units(loaded, name),
                     "components": 1 if values.ndim == 1 else int(values.shape[1]),
                 },
             )
@@ -478,7 +526,7 @@ def results_surfaces(ctx: CommandContext, run: str | None = None) -> dict[str, A
         "surfaces": out,
         "fields": list(seen.values()),
         "functions": functions,
-        "density": _density(ctx, None),
+        "density": _density(ctx, None, run_id),
     }
 
 
@@ -508,17 +556,18 @@ def results_surface_integrals(
 ) -> dict[str, Any]:  # Any: JSON
     """A surface-integral report over one or more surfaces (Fluent's *Reports > Surface Integrals*).
 
-    One row per surface and a *net* row: area, area- and mass-weighted average, integral, flow
-    rate, mass flow, facet and vertex min/max/average, standard deviation and the area- and
-    mass-weighted uniformity index. Flow rate is positive leaving the fluid on a patch and along
-    the normal on a slice. A value that cannot be computed is null (mass flow with no density, a
-    uniformity index of a zero average). `units` names each column's units.
+    One row per surface and a *net* row (the surfaces taken as one): area, area- and mass-weighted
+    average, integral, flow rate, mass flow, facet and vertex min/max/average, standard deviation
+    and the area- and mass-weighted uniformity index. Flow rate is positive leaving the fluid on a
+    patch and along the normal on a slice. A value that cannot be computed is null (mass flow with
+    no density, a uniformity index of a zero average). `units` names each column's units.
     """
-    from stokes.post.integrals import QUANTITIES, combine, surface_integrals
+    from stokes.post.integrals import QUANTITIES, combine, pooled, surface_integrals
 
     refs = _surface_list(surfaces)
-    rho = _density(ctx, density)
+    rho = _density(ctx, density, run)
     rows: list[dict[str, Any]] = []
+    parts: list[tuple[Any, Any, Any]] = []  # Any: a Surface and its arrays or None
     field_units = ""
     functions = _functions(ctx)
     for ref in refs:
@@ -528,7 +577,12 @@ def results_surface_integrals(
             values, field_units = _values(ctx, loaded, field, rho, functions)
         row = surface_integrals(loaded.surface, values, _velocity(loaded), rho)
         rows.append({"surface": loaded.surface.name, "id": loaded.node_id or "slice", **row})
+        parts.append((loaded.surface, values, _velocity(loaded)))
     net = combine([{k: r.get(k) for k in QUANTITIES} for r in rows])
+    # About the average over all of them together, which the rows alone cannot give.
+    together = pooled(parts, rho)
+    for key in ("facet_avg", "vertex_avg", "std_dev", "uniformity_area", "uniformity_mass"):
+        net[key] = together[key]
     value_units = field_units
     units = {
         "area": "m2",
@@ -586,7 +640,7 @@ def results_histogram(
     """
     from stokes.post.integrals import histogram
 
-    rho = _density(ctx, density)
+    rho = _density(ctx, density, run)
     functions = _functions(ctx)
     pairs: list[tuple[Any, Any]] = []
     units = ""
@@ -645,7 +699,7 @@ def results_surface_plot(
     """
     from stokes.post.integrals import ReportInvalid, centre_and_normal, surface_plot
 
-    rho = _density(ctx, density)
+    rho = _density(ctx, density, run)
     functions = _functions(ctx)
     series: list[dict[str, Any]] = []
     units = ""
@@ -712,7 +766,7 @@ def results_range(
     """
     from stokes.post.integrals import weighted_range
 
-    rho = _density(ctx, density)
+    rho = _density(ctx, density, run)
     functions = _functions(ctx)
     pairs: list[tuple[Any, Any]] = []
     units = ""
@@ -768,7 +822,7 @@ def results_contour_lines(
     from stokes.post.contours import contour_segments, even_levels
 
     loaded = _load(ctx, run, surface, plane)
-    values, units = _values(ctx, loaded, field, _density(ctx, density), None)
+    values, units = _values(ctx, loaded, field, _density(ctx, density, run), None)
     if isinstance(levels, bool) or not isinstance(levels, int | float | list):
         raise ValidationError("levels is a count or a list of numbers")
     if isinstance(levels, list):
@@ -811,7 +865,7 @@ def results_evaluate(
     import numpy as np
 
     loaded = _load(ctx, run, surface, plane)
-    values, units = _values(ctx, loaded, field, _density(ctx, density), None)
+    values, units = _values(ctx, loaded, field, _density(ctx, density, run), None)
     finite = values[np.isfinite(values)]
     return {
         "field": field,
@@ -838,7 +892,7 @@ def field_values(
         origin, normal = plane["origin"], plane["normal"]
         plane_text = ",".join(str(float(v)) for v in [*origin, *normal])
     loaded = _load(ctx, run_id, target, plane_text)
-    return _values(ctx, loaded, text, _density(ctx, None), None)
+    return _values(ctx, loaded, text, _density(ctx, None, run_id), None)
 
 
 # ------------------------------------------------------------------------------ field functions

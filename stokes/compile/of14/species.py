@@ -238,7 +238,7 @@ def species_field(
         value = 0.0 if name is None else _fraction(condition.composition, name)
         if condition.composition is None:
             return Dict((Entry("type", Word("zeroGradient")),))
-        if condition.kind == "pressure_outlet":
+        if condition.kind in ("pressure_outlet", "pressure_inlet"):
             return Dict(
                 (
                     Entry("type", Word("inletOutlet")),

@@ -9,7 +9,10 @@
  * server said. A panel that showed all three as "error" would teach a user to distrust a value that
  * arrives a moment later.
  */
+import { useRef } from "react";
 import { useStore } from "../state/store";
+import PlotSave from "./PlotSave";
+import { csvRows } from "./plotCsv";
 import { probeChart, probeCurve, probeRows } from "./probeModel";
 import { Note } from "../components/Note";
 import { Button } from "../components/ui";
@@ -24,6 +27,7 @@ export default function ProbePanel() {
   const picking = useStore((s) => s.probePick);
   const curve = probeCurve(probe.points, probe.values);
   const chart = probeChart(curve, WIDTH, HEIGHT);
+  const box = useRef<HTMLDivElement>(null);
   const hasValues = probe.phase === "ready" && probe.values.length > 0;
   return (
     <section className="mesh-section" aria-label="Probe" data-ws="results-probe">
@@ -42,16 +46,19 @@ export default function ProbePanel() {
       {hasValues && (
         <>
           {probe.values.length > 1 && (
+            <div ref={box}>
             <svg className="probe-chart" viewBox={`0 0 ${WIDTH} ${HEIGHT}`} role="img" aria-label={`${probe.field} along the line`} data-ws="probe-chart">
               <path d={chart.path} className="probe-line" fill="none" />
             </svg>
+            <PlotSave plot={box} name={`${probe.field ?? "field"}-probe`} title={`${probe.field ?? "Field"} along the line`} csv={() => csvRows([["distance[m]", probe.field ?? "value"], ...curve.map((c, i) => [c.at, probe.values[i]])])} ws="probe-save" compact />
+            </div>
           )}
           <table className="probe-readings" aria-label="Probe readings">
             <tbody>
               {probeRows(probe.values).map((row) => (
                 <tr key={row.index}>
                   <td className="muted">{curve[row.index]?.at !== undefined ? `${curve[row.index]!.at.toFixed(4)} m` : ""}</td>
-                  <td className="mono" data-ws="probe-value">{row.value}</td>
+                  <td className="mono" data-ws="probe-value" title={probe.detail || undefined}>{row.value}</td>
                 </tr>
               ))}
             </tbody>

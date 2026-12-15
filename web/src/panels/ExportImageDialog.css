@@ -28,3 +28,22 @@
   color: var(--danger);
   font-size: 12px;
 }
+/* The animation export's choices, greyed as one while it runs. */
+.animation-fields {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.animation-fields:disabled {
+  opacity: 0.5;
+}
+/* The residuals drawn for the report at a page's size, where nobody sees them. */
+.report-offscreen {
+  position: fixed;
+  top: 0;
+  left: -2000px;
+  width: 640px;
+  height: 320px;
+}

@@ -39,8 +39,10 @@ from typing import TYPE_CHECKING, Any
 
 from stokes.cores import core_count
 from stokes.log import fields, get_logger
+from stokes.mesh import inner_zones
 from stokes.mesh.errors import MeshInvalid, MeshPartExcluded
 from stokes.mesh.layers import requested_layers
+from stokes.mesh.refinements import refuse_for, region_records
 from stokes.mesh.two_d import TwoD, check_radius, from_settings, refuse_reserved, with_thickness
 
 if TYPE_CHECKING:  # pragma: no cover - typing only, so numpy stays off the import path
@@ -307,10 +309,14 @@ def snapshot_for(session: Session, settings: Node, *, project: Project | None = 
         # meshers still mesh the domain part alone. The rule is `meshes_regions`, which the
         # set-up check and the time profiles ask too.
         if meshes_regions(mesher, str(_params(settings, registry)["domain"]), tree):
-            return build_conjugate_snapshot(session, settings, **extra)
-        return build_snappy_snapshot(session, settings, **extra)
+            built = build_conjugate_snapshot(session, settings, **extra)
+        else:
+            built = build_snappy_snapshot(session, settings, **extra)
+        return inner_zones.with_inner_zones(session, tree, built)  # ADR-0057
+    inner_zones.refuse_for(project if project is not None else session.require_project(), mesher)
     if mesher in CFMESH_MESHERS:
         return build_cfmesh_snapshot(session, settings, mesher, **extra)
+    refuse_for(project if project is not None else session.require_project(), mesher)
     if mesher in GMSH_MESHERS:
         return build_gmsh_snapshot(session, settings, mesher, **extra)
     return build_snapshot(session, settings, **extra)
@@ -465,6 +471,7 @@ def build_snappy_snapshot(  # noqa: PLR0915 - one read, in order
             speed=speed,
             snap_controls=snap_controls,
             cells_between_levels=cells_between,
+            refinement_regions=region_records(project, base_size, ()),
         )
 
     part_node = _part(project, own["domain_part"])
@@ -615,6 +622,7 @@ def build_snappy_snapshot(  # noqa: PLR0915 - one read, in order
         surface_triangles=surface_triangles,
         surface_faces=surface_faces,
         two_d=two_d,
+        refinement_regions=region_records(project, base_size, tuple(s.name for s in surfaces)),
         # Tag name -> the boundary node that references it, which is what `derives_from` records.
         side_tags=tag_ids,
         # **No tag is "unmapped" for snappy**: blockMesh maps a tag only when its faces lie on a box

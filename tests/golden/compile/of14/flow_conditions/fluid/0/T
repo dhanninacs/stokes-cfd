@@ -1,0 +1,56 @@
+FoamFile
+{
+    format          ascii;
+    class           volScalarField;
+    location        "0";
+    object          T;
+}
+
+dimensions      [0 0 0 1 0 0 0];
+
+internalField   uniform 310.0;
+
+boundaryField
+{
+    duct_in
+    {
+        type            fixedValue;
+        value           uniform 320.0;
+    }
+    swirl_in
+    {
+        type            fixedValue;
+        value           uniform 320.0;
+    }
+    tank
+    {
+        type            inletOutlet;
+        inletValue      uniform 320.0;
+        value           uniform 320.0;
+    }
+    bleed
+    {
+        type            zeroGradient;
+    }
+    outlet
+    {
+        type            inletOutlet;
+        inletValue      uniform 320.0;
+        value           uniform 320.0;
+    }
+    belt
+    {
+        type            zeroGradient;
+    }
+    shaft
+    {
+        type            zeroGradient;
+    }
+    rough
+    {
+        type            externalTemperature;
+        h               uniform 25.0;
+        Ta              constant 293.15;
+        value           uniform 310.0;
+    }
+}

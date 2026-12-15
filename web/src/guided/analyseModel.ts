@@ -197,6 +197,17 @@ export function reportCsv(reply: IntegralsReply): string {
   return [`# field: ${reply.field || "(none)"}`, header, ...lines].join("\n") + "\n";
 }
 
+/** The report as tab-separated text for the clipboard: the whole of it, as the CSV, which a spreadsheet pastes as cells. */
+export function reportText(reply: IntegralsReply): string {
+  const net = reply.rows.length > 1;
+  const header = [reply.field === "" ? "quantity" : reply.field, "units", ...reply.rows.map((r) => r.surface), ...(net ? ["net"] : [])];
+  const lines = reply.quantities.map((key) => {
+    const values = [...reply.rows.map((r) => r[key] ?? null), ...(net ? [reply.net[key] ?? null] : [])];
+    return [QUANTITY_LABELS[key] ?? key, reply.units[key] ?? "", ...values.map((v) => (v === null || !Number.isFinite(v) ? "" : String(v)))];
+  });
+  return [header, ...lines].map((row) => row.join("\t")).join("\n");
+}
+
 /** The surfaces a report starts with: the inlets and outlets when the model has them, else the first. */
 export function defaultSurfaces(surfaces: readonly SurfaceInfo[]): string[] {
   const ends = surfaces.filter((s) => s.kind === "patch" && /inlet|outlet/i.test(s.name));
@@ -249,6 +260,14 @@ export interface XYChart {
    * edge it crosses and the x of its furthest point, with that point's value. Empty without a `yRange`.
    */
   clipped: { x: number; y: number; edge: "top" | "bottom"; value: number }[];
+  /** Where a point in the data's own units lies, for what is drawn over the chart (measured data). */
+  place: (x: number, y: number) => { x: number; y: number };
+}
+
+/** A y range widened to hold measured points too, so a comparison never hides what it compares with. */
+export function rangeWith(range: readonly [number, number], sets: readonly { y: readonly number[] }[]): [number, number] {
+  const values = sets.flatMap((s) => s.y.filter(Number.isFinite));
+  return values.length === 0 ? [range[0], range[1]] : [Math.min(range[0], ...values), Math.max(range[1], ...values)];
 }
 
 /** What a chart is asked to show of its data: a fixed y range (the robust one), and the x it starts from. */
@@ -301,7 +320,7 @@ export function xyChart(series: readonly { x: readonly number[]; y: readonly num
   const allY = shown.flatMap((s) => s.y as number[]);
   const xs = span(allX);
   const ys = view.yRange !== undefined && view.yRange[1] >= view.yRange[0] ? ([view.yRange[0], view.yRange[1]] as [number, number]) : span(allY);
-  const empty: XYChart = { x0, y0, x1, y1, xTicks: [], yTicks: [], paths: series.map(() => ""), xUnit: xUnits, clipped: [] };
+  const empty: XYChart = { x0, y0, x1, y1, xTicks: [], yTicks: [], paths: series.map(() => ""), xUnit: xUnits, clipped: [], place: () => ({ x: -10, y: -10 }) };
   if (xs === null || ys === null) return empty;
   const { unit, scale } = xScaleFor(xUnits, Math.max(Math.abs(xs[0]), Math.abs(xs[1])));
   const [xlo, xhi] = padded([xs[0] / scale, xs[1] / scale], mode === "line" ? 0 : 0.02);
@@ -345,7 +364,9 @@ export function xyChart(series: readonly { x: readonly number[]; y: readonly num
   });
   const xTicks = niceTicks(xlo, xhi, Math.max(2, Math.floor((x1 - x0) / 60))).map((value) => ({ value, at: x0 + ((value - xlo) / (xhi - xlo)) * (x1 - x0), label: tickText(value) }));
   const yTicks = niceTicks(ylo, yhi, Math.max(2, Math.floor((y1 - y0) / 28))).map((value) => ({ value, at: sy(value), label: tickText(value) }));
-  return { x0, y0, x1, y1, xTicks, yTicks, paths, xUnit: unit, clipped };
+  // A point off the range or with no value is put off the chart, where the drawing's own box hides it.
+  const place = (x: number, y: number) => (Number.isFinite(x) && Number.isFinite(y) && y >= ylo && y <= yhi && (from === undefined || x >= from) ? { x: sx(x), y: sy(y) } : { x: -10, y: -10 });
+  return { x0, y0, x1, y1, xTicks, yTicks, paths, xUnit: unit, clipped, place };
 }
 
 function keepFrom(s: { x: readonly number[]; y: readonly number[] }, from: number): { x: number[]; y: number[] } {

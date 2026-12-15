@@ -22,7 +22,7 @@
  * Geometry card remembers its guesses, so a user's own choice is never overruled by a later run.
  */
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { Bookmark, Box, Crosshair, FileText, ImageDown, Layers, Mountain, MoveUpRight, Scissors, SlidersHorizontal, Spline, Wind, type LucideIcon } from "lucide-react";
+import { AlignStartVertical, Bookmark, Box, Clapperboard, Crosshair, FileText, ImageDown, Layers, Mountain, MoveUpRight, Scissors, SlidersHorizontal, Spline, Wind, type LucideIcon } from "lucide-react";
 import { Button } from "../../components/ui";
 import { Tooltip } from "../../components/Tooltip";
 import { NO_FIELD, SMOOTH, chooseField, effectiveRange, parseRangeInput, setBandCount, setView } from "../../panels/fieldsModel";
@@ -30,7 +30,9 @@ import { fieldLabel, fieldUnits } from "../../panels/fieldsModel";
 import { RANGE_MODE_WORDS, legendOf, rangeModeOf, setManualEnd, setMap, setRangeMode, setReverse, type RangeMode } from "../../panels/legendModel";
 import { LOOKS, DEFAULT_PREFS, activationActions, activeLook, controlActions, controlsOf, firstShowDefaults, lookAvailability, type LookControl, type LookId, type LookPrefs } from "../../panels/lookModel";
 import { createDebounce } from "../../panels/sliceModel";
+import { openAnimationDialog } from "../../panels/AnimationDialog";
 import { openExportDialog } from "../../panels/ExportImageDialog";
+import { openReportDialog } from "../../panels/ReportDialog";
 import { openPanel } from "../../panels/panelOpen";
 import { probeRows } from "../../panels/probeModel";
 import { showResults, useFieldOptions, useHasFinishedRun } from "../../panels/resultsControl";
@@ -38,12 +40,19 @@ import { runAction } from "../../app/actions";
 import { useStore } from "../../state/store";
 import GuidedCard from "../GuidedCard";
 import ViewsMenu from "../ViewsMenu";
-import { LineButton, LinePlot } from "../LineBlock";
+import { EXTREMES_TIP, ExtremesReadout } from "../../panels/ExtremesReadout";
+import { setExtremes, useExtremes } from "../../panels/extremesControl";
+import { LineButton, LinePlot, WallButton } from "../LineBlock";
 import AnalyseBlock from "../AnalyseBlock";
+import RunCompare from "../../panels/RunCompare";
+import HeatBalanceSummary from "../../panels/HeatBalanceSummary";
 import StreamsSummary from "../../panels/StreamsSummary";
+import ForcesReadout from "../../panels/monitors/ForcesReadout";
+import MonitorReadings from "../../panels/monitors/MonitorReadings";
 import FieldPicker from "../../panels/FieldPicker";
 import ColormapPicker from "../../panels/ColormapPicker";
 import TimeBlock from "../TimeBlock";
+import FreeSurfaceResults from "../../panels/FreeSurfaceResults";
 import TimeScopeChoice from "../../panels/TimeScopeChoice";
 import ShownSurfaces from "../ShownSurfaces";
 import { fitRange } from "../fitRange";
@@ -188,7 +197,6 @@ function EndInput({ label, value, onCommit }: { label: string; value: number | n
 }
 
 export default function ResultsCard({ step }: { step: GuidedStep }) {
-  const client = useStore((s) => s.client);
   const view = useStore((s) => s.results.view);
   const results = useStore((s) => s.results);
   const data = useStore((s) => s.results.data);
@@ -204,6 +212,7 @@ export default function ResultsCard({ step }: { step: GuidedStep }) {
   const projectKey = useStore((s) => s.project?.path ?? s.project?.name ?? "");
   const probing = useStore((s) => s.probePick);
   const probe = useStore((s) => s.probe);
+  const extremesOn = useExtremes((s) => s.on);
   const options = useFieldOptions();
   const finished = useHasFinishedRun();
 
@@ -255,7 +264,7 @@ export default function ResultsCard({ step }: { step: GuidedStep }) {
       defaulted.add(projectKey);
       const live = useStore.getState();
       // The server's word that the mesh is one cell thick (`run.fields` `two_d`); absent, the box decides.
-      runLooks(firstShowDefaults({ state: lookStateOf(live), ctx, ...(ctx.data?.twoD === true ? { oneCellThick: true } : {}) }), report);
+      runLooks(firstShowDefaults({ state: lookStateOf(live), ctx, ...(ctx.data?.twoD === undefined ? {} : { oneCellThick: ctx.data.twoD }) }), report);
     };
     timer = window.setTimeout(attempt, 0);
     return () => window.clearTimeout(timer);
@@ -274,11 +283,7 @@ export default function ResultsCard({ step }: { step: GuidedStep }) {
   };
 
   const run = data?.run ?? null;
-  const reportHref = useMemo(
-    () => (client === null || run === null || (data?.fields.length ?? 0) === 0 ? null : `${client.apiBase.replace(/\/$/, "")}/api/results/report/${encodeURIComponent(run)}?token=${encodeURIComponent(client.token)}`),
-    [client, run, data],
-  );
-
+  const shownRecord = useStore((s) => s.run.runs.find((r) => r.id === run) ?? null);
   const state = { results, slices, iso, contours, streamlines, arrows, section, orthographic, hiddenNodes };
   const availability = useMemo(() => lookAvailability(data), [data]);
   const active = activeLook(state, data);
@@ -380,6 +385,7 @@ export default function ResultsCard({ step }: { step: GuidedStep }) {
               })}
             </div>
             <ShownSurfaces />
+            <FreeSurfaceResults />
             <TimeBlock />
             <LookControls shown={shown} controls={controls} onChoose={(id, value) => act(shown, id, value)} onSlide={(id, value) => act(shown, id, String(value))} onPress={(id) => act(shown, id, "")} />
           </ResultsSection>
@@ -465,10 +471,29 @@ export default function ResultsCard({ step }: { step: GuidedStep }) {
                   />
                 </div>
               </Tooltip>
+              <Tooltip label={EXTREMES_TIP} side="top" describe={false}>
+                <div className="looks-row" data-ws="guided-extremes">
+                  <span className="looks-label">Ends</span>
+                  <Chips<string>
+                    label="Marks at the minimum and maximum"
+                    value={extremesOn ? "on" : "off"}
+                    choices={[
+                      { value: "off", label: "Off" },
+                      { value: "on", label: "Mark min and max", ...(colouring || extremesOn ? {} : { disabled: "Pick a field first" }) },
+                    ]}
+                    onChange={(v) => setExtremes(v === "on")}
+                    wide
+                  />
+                </div>
+              </Tooltip>
+              <ExtremesReadout />
             </div>
           </ResultsSection>
 
           <StreamsSummary run={run} variant="tiles" />
+          <HeatBalanceSummary run={run} />
+          <MonitorReadings run={shownRecord} />
+          <ForcesReadout run={shownRecord} />
 
           <div className="results-tools" role="toolbar" aria-label="Results tools" data-ws="guided-tools">
             <Tooltip label="Click the model to read the field at that point" side="top">
@@ -481,6 +506,10 @@ export default function ResultsCard({ step }: { step: GuidedStep }) {
               <Spline size={15} aria-hidden="true" />
               <span>Line</span>
             </LineButton>
+            <WallButton className="results-tool">
+              <AlignStartVertical size={15} aria-hidden="true" />
+              <span>Wall</span>
+            </WallButton>
             <ViewsMenu
               className="results-tool"
               label={
@@ -499,21 +528,18 @@ export default function ResultsCard({ step }: { step: GuidedStep }) {
                 <span>Export</span>
               </Button>
             </Tooltip>
-            {reportHref !== null ? (
-              <Tooltip label="An HTML report of this run, to keep or share" side="top">
-                <a className="btn no-drag results-tool" href={reportHref} download={`${run}-report.html`} data-ws="guided-report">
-                  <FileText size={15} aria-hidden="true" />
-                  <span>Report</span>
-                </a>
-              </Tooltip>
-            ) : (
-              <Tooltip label={reportBlocker(true, false) ?? ""} side="top" disabled={reportBlocker(true, false) === null}>
-                <Button className="results-tool" aria-disabled data-ws="guided-report">
-                  <FileText size={15} aria-hidden="true" />
-                  <span>Report</span>
-                </Button>
-              </Tooltip>
-            )}
+            <Tooltip label="Save the time, an orbit, a slice sweep or a moving iso value as pictures and a video" side="top">
+              <Button className="results-tool" onClick={() => openAnimationDialog()} data-ws="guided-animate">
+                <Clapperboard size={15} aria-hidden="true" />
+                <span>Animate</span>
+              </Button>
+            </Tooltip>
+            <Tooltip label={data.fields.length > 0 ? "An HTML report of this run with its views and plots, to keep or print" : (reportBlocker(true, false) ?? "")} side="top">
+              <Button className="results-tool" aria-disabled={data.fields.length === 0 || undefined} onClick={() => data.fields.length > 0 && openReportDialog({ seeds: prefs.streamSeeds, count: prefs.streamCount })} data-ws="guided-report">
+                <FileText size={15} aria-hidden="true" />
+                <span>Report</span>
+              </Button>
+            </Tooltip>
             <Tooltip label="The rest of the Results panel, in Full mode" side="top">
               <Button
                 className="results-tool"
@@ -534,6 +560,9 @@ export default function ResultsCard({ step }: { step: GuidedStep }) {
 
           <ResultsSection title="Analyse" open={folds.analyse} onToggle={() => toggle("analyse")} summary="Report · plots · history" ws="guided-section-analyse">
             <AnalyseBlock />
+          </ResultsSection>
+          <ResultsSection title="Compare runs" open={folds.compare} onToggle={() => toggle("compare")} summary="Table · residuals" ws="guided-section-compare">
+            <RunCompare compact />
           </ResultsSection>
           {probing && probe.phase === "idle" && <Note tip="Click the model to read the field there">Click the model</Note>}
           {probe.phase === "preparing" && <Note tip="The surface the probe reads is being prepared">Preparing…</Note>}

@@ -9,7 +9,10 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  BODY_ENDS,
   RELATED_RELATIONS,
+  areaRange,
+  namePattern,
   relatedHow,
   relatedItems,
   relationById,
@@ -77,7 +80,9 @@ describe("relatedItems", () => {
     ]);
   });
 
-  it("drops a whole-part member: a relations answer is faces", () => {
+  it("expands a part that matched whole to its faces, and drops one with no face ids", () => {
+    // Same colour answers whole parts: dropping them made it find nothing on any other body.
+    expect(relatedItems([{ part: "n_1", faces: "all" }, { part: "n_2", faces: "all" }], (part) => (part === "n_1" ? 3 : 0))).toEqual([{ part: "n_1", faces: [0, 1, 2] }]);
     expect(relatedItems([{ part: "n_1", faces: "all" }])).toEqual([]);
   });
 
@@ -87,6 +92,31 @@ describe("relatedItems", () => {
 
   it("has nothing for an empty answer", () => {
     expect(relatedItems([])).toEqual([]);
+  });
+});
+
+describe("finding by place, area and name", () => {
+  it("names the six ends as geometry.faces does", () => {
+    expect(BODY_ENDS.map((e) => e.id)).toEqual(["x_min", "x_max", "y_min", "y_max", "z_min", "z_max"]);
+  });
+
+  it("reads an area range with one unit, two, or an open end", () => {
+    expect(areaRange("5 to 20 mm^2")).toEqual({ area_min: "5 mm^2", area_max: "20 mm^2" });
+    expect(areaRange("5 [mm^2] to 2 [cm^2]")).toEqual({ area_min: "5 [mm^2]", area_max: "2 [cm^2]" });
+    expect(areaRange("1e-3 to 2.5 m^2")).toEqual({ area_min: "1e-3 m^2", area_max: "2.5 m^2" });
+    expect(areaRange("to 20 mm^2")).toEqual({ area_max: "20 mm^2" });
+    expect(areaRange("5 mm^2 to")).toEqual({ area_min: "5 mm^2" });
+  });
+
+  it("refuses a range with no unit, or no range", () => {
+    expect(areaRange("5 to 20")).toMatch(/unit/);
+    expect(areaRange("5 mm^2")).toMatch(/range/);
+    expect(areaRange("to")).toMatch(/range/);
+  });
+
+  it("matches a plain name anywhere, and leaves a pattern alone", () => {
+    expect(namePattern(" bolt ")).toBe("*bolt*");
+    expect(namePattern("bolt_?")).toBe("bolt_?");
   });
 });
 

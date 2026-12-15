@@ -57,6 +57,8 @@ SEVERITY_OF: dict[str, str] = {
     "setup.profile_short": "info",
     "setup.profile_reverses": "warning",
     "setup.profile_invalid": "error",
+    # A body zone that cannot run as it stands (ADR-0057; its test is in `test_zones.py`).
+    "setup.zone_invalid": "error",
 }
 """The ADR table's rows: code to severity, in the order the table lists them."""
 
@@ -226,14 +228,16 @@ def test_an_inlet_whose_temperature_varies_in_time_is_not_named(tmp_path: Path) 
 
 
 def test_a_kind_the_solver_cannot_write_is_an_error(tmp_path: Path) -> None:
-    # **Said before the solve**: the writer has no pressure inlet, so the set-up is incomplete
-    # now rather than refused by `solve.unsupported_kind` at run time.
+    # **Said before the solve**: the coupled writer has no pressure inlet, so the set-up is
+    # incomplete now rather than refused by `solve.unsupported_kind` at run time.
     session = new_session(tmp_path)
     body = cube_part(session)
     fluid(session, body)
     complete(session, body)
     assert "setup.kind_unsupported" not in codes(check(session))
     session.execute("boundary.set", boundary=boundary_id(session, "inlet"), kind="pressure_inlet")
+    assert "setup.kind_unsupported" not in codes(check(session))
+    session.execute("solve.configure", engine="coupled.simple")
     result = check(session)
     named = findings(result, "setup.kind_unsupported")
     assert [one["nodes"][0] for one in named] == [boundary_id(session, "inlet")]
@@ -668,7 +672,7 @@ def test_the_documented_table_is_the_code_table() -> None:
     # point of the test: `report.add` DROPS a code it does not know, so an unregistered one is a
     # finding nobody sees rather than an error.
     assert tuple(SEVERITY_OF) == CODES
-    assert len(CODES) == 24
+    assert len(CODES) == 25
     # **The ADR's table, which this test verifies word for word**, still lists sixteen - and the
     # comparison is against the SEVERITIES map minus what was added since, so the doc can be checked
     # exactly while a later code does not make the check unfalsifiable.
@@ -677,6 +681,7 @@ def test_the_documented_table_is_the_code_table() -> None:
         "setup.no_inlet_temperature",
         "setup.kind_unsupported",
         *PROFILE_CODES,
+        "setup.zone_invalid",
     }
     assert len(_documented()) == 16, "the ADR's table still lists sixteen"
     assert _documented() == [
@@ -692,7 +697,8 @@ def test_every_adr_table_code_has_a_test() -> None:
     # nobody has ever seen produce.
     assert tuple(code for code in COVERS) == tuple(code for code in CODES if code in COVERS)
     # The time-profile codes are covered in `test_setup_check_profiles.py`.
-    assert set(CODES) - set(COVERS) == {"setup.excluded_body", *PROFILE_CODES}
+    elsewhere = {"setup.excluded_body", "setup.zone_invalid", *PROFILE_CODES}
+    assert set(CODES) - set(COVERS) == elsewhere
     assert COVERS["setup.no_inlet_temperature"] == "test_an_inlet_at_default_temperature_is_named"
     for code, name in COVERS.items():
         assert name.startswith("test_"), code

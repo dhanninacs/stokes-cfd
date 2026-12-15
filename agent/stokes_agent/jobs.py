@@ -98,6 +98,7 @@ from .jobpaths import (
 from .lint import CELL_TO_REGION, Finding, is_mesh_path, lint_file, lint_job
 from .lint_external import ProbedInstall, lint_file_external, lint_job_external
 from .parsers import PARSERS
+from .stopping import STOP_FILE, request_stop  # noqa: F401 - STOP_FILE: tests and clients
 
 log = get_logger(__name__)
 
@@ -118,6 +119,12 @@ ALLOWED_UTILITIES = frozenset(
         # ADR-0041: the open-source adjoint (a separate GPL program, driven through files only),
         # for the flow split; it takes no argument either.
         "adjointFoam",
+        # ADR-0022 addendum 2026-12-15: what a solve starts from. The potential flow through the
+        # openings, and a finished run's fields on another mesh; both argument lists are pinned.
+        "potentialFoam",
+        "mapFieldsPar",
+        # ADR-0059: fills the cells one of two fluids starts in; it takes no argument.
+        "setFields",
         "decomposePar",
         "reconstructPar",
         # The 2D snappy recipe (ADR-0031 decision 5): extrude the slab's front to one layer; it
@@ -299,6 +306,12 @@ FLATTEN_OP = "flatten"
 MERGE_OP = "merge_regions"
 #: Keep each fluid zone to the cells its openings reach, before the split (`stokes_agent.zones`).
 PRUNE_OP = "prune_zones"
+#: Volumes set apart inside a fluid region (`stokes_agent.inner_zones`, ADR-0057): folded into it
+#: before the split, and written as cell zones of its own mesh after it.
+INNER_ZONE_OPS = ("fold_zones", "region_zones")
+#: The action that takes a solve's starting fields from a finished job of this agent
+#: (`stokes_agent.start_fields`, ADR-0022 addendum 2026-12-15). It names a job id, not a path.
+START_OP = "start_fields"
 FLATTEN_PATCH_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,63}$")
 STATES = ("queued", "running", "cancelling", "done", "failed", "cancelled", "interrupted")
 
@@ -375,15 +388,6 @@ def _signal_group(pgid: int, sig: int) -> None:
 
 #: How long a cancel waits for the group to die before `SIGKILL`.
 CANCEL_GRACE_S = 5.0
-
-#: The file `job.stop` creates in a running case: what `#includeFunc stopAtFile(action=writeNow)`
-#: watches. **The name is the call text** — `stopAtFile` watches `$FOAM_CASE/<function name>`,
-#: and an `#includeFunc` with arguments is named by its call text, the same rule that names the
-#: monitors' `postProcessing/` folders. `stokes.compile.of14.control.STOP_FUNC` writes exactly
-#: this text, and a test pins the two together. The solver writes the current iteration and
-#: ends cleanly (exit 0), so the job's later steps (reconstructPar) still run and the result can
-#: be read and resumed.
-STOP_FILE = "stopAtFile(action=writeNow)"
 
 #: How long a `job.stop` waits for the solver to write and end before it cancels the job instead.
 #: One time step of a large mesh can take tens of seconds, so this is generous.
@@ -623,8 +627,10 @@ def _proc_start_ticks(pid: int) -> int | None:
 FEATURE_READERS = ("snappyHexMesh",)
 
 
-#: The utilities that read every field of a time folder without the solver's libraries loaded.
-SPLITTERS = frozenset({"decomposePar", "reconstructPar"})
+#: The utilities that read every field of a time folder without the solver's libraries loaded, and
+#: `setFields`, which reads the one it fills: a wall's `contactAngle` is in the free-surface
+#: solver's library ("Unknown patchField type contactAngle", measured on FoamWin 14, ADR-0059).
+SPLITTERS = frozenset({"decomposePar", "reconstructPar", "mapFieldsPar", "setFields"})
 #: The generic patch fields: OpenFOAM reads a patch type it does not know through them.
 GENERIC_FIELDS_LIBS = '("libgenericFvFields.dll")'
 
@@ -842,6 +848,34 @@ def wants_coupled_thermo(utility: str, job_dir: Path) -> bool:
     return bool(_EXTERNAL_TEMPERATURE.search(_read_case_file(job_dir / "0" / "T")))
 
 
+#: The thermal radiation models (ADR-0058), whose `radiation` fvModel no solver loads by itself.
+RADIATION_LIBRARY = "libradiationModels"
+_RADIATION_MODEL = re.compile(r"\btype\s+radiation\s*;")
+
+
+def wants_radiation(utility: str, job_dir: Path) -> bool:
+    """Whether a foamRun or foamMultiRun case solves radiation: `type radiation;` in the case's
+    or a region's `constant/fvModels`. OpenFOAM's tutorials name the library with `libs`, which the
+    case lint refuses; the case names only the model and the agent loads this one library."""
+    if utility not in ("foamRun", "foamMultiRun"):
+        return False
+    constant = job_dir / "constant"
+    return any(
+        _RADIATION_MODEL.search(_read_case_file(path))
+        for path in (constant / "fvModels", *constant.glob("*/fvModels"))
+    )
+
+
+def _radiation_libs(utility: str, job_dir: Path) -> list[str]:
+    """The libraries of a radiating case on any platform: the models, and the wall conditions that
+    read their flux (`externalTemperature`), which a single-region foamRun does not load."""
+    if not wants_radiation(utility, job_dir):
+        return []
+    thermo = COUPLED_THERMO_LIBRARY.removesuffix(".dll")
+    suffix = ".dll" if os.name == "nt" else ".so"
+    return [f"{name}{suffix}" for name in (RADIATION_LIBRARY, thermo)]
+
+
 def _launch_libs(utility: str, job_dir: Path) -> list[str]:
     """The `-libs` the agent adds itself at launch: `_split_libs`, for the serial utilities only,
     and FoamWin's AmgX library for a serial foamRun whose case names `solver AmgX;` (ADR-0051).
@@ -853,17 +887,20 @@ def _launch_libs(utility: str, job_dir: Path) -> list[str]:
     in any case: the launch refuses a parallel AmgX step before it gets here. So is the GPU
     chemistry library (ADR-0053), which a case asks for with `type gpu;`; both go in one list, as
     does the wall heat-flux library of a case with an `externalTemperature` patch, which runs on
-    any number of ranks (its names go unquoted over MPI, `_mpi_libs`).
+    any number of ranks (its names go unquoted over MPI, `_mpi_libs`). A case with radiation gets
+    its libraries on every platform (`_radiation_libs`).
     """
+    names = _radiation_libs(utility, job_dir)
     if os.name == "nt":
         names = [
             *(("libamgxSolvers.dll",) if wants_amgx(utility, job_dir) else ()),
             *(("libgpuAMGSolvers.dll",) if wants_gpu_amg(utility, job_dir) else ()),
             *((GPU_CHEMISTRY_LIBRARY,) if wants_gpu_chemistry(utility, job_dir) else ()),
             *((COUPLED_THERMO_LIBRARY,) if wants_coupled_thermo(utility, job_dir) else ()),
+            *names,
         ]
-        if names:
-            return ["-libs", "(" + " ".join(f'"{name}"' for name in names) + ")"]
+    if names:
+        return ["-libs", "(" + " ".join(f'"{name}"' for name in dict.fromkeys(names)) + ")"]
     return _split_libs(utility, job_dir)
 
 
@@ -1294,6 +1331,15 @@ class JobStore:
         return steps
 
     def _check_action(self, step: Step, profile: str | None) -> None:
+        """An action step: a solve's starting fields, or one `_check_case_action` judges."""
+        if (step.action or {}).get("op") == START_OP:
+            self._check_start_fields(step)
+            return
+        self._check_case_action(step, profile)
+
+    def _check_case_action(  # noqa: PLR0912 - one branch per action
+        self, step: Step, profile: str | None
+    ) -> None:
         """A file action: an `external` job only, no program, and paths staged like any upload.
 
         **The paths are checked here for shape and again at run time for containment**, because
@@ -1334,6 +1380,23 @@ class JobStore:
                 raise JobBadParams(
                     f"step {step.name!r}: prune_zones takes zone names to lists of patch names"
                 )
+            return
+        if op in INNER_ZONE_OPS:
+            # Inner zone to host region, both plain words: the action works on this job's own
+            # `constant/` and names no path.
+            inner = action.get("zones")
+            good = (
+                set(action) == {"op", "zones"}
+                and isinstance(inner, dict)
+                and 0 < len(inner) <= 64
+                and all(
+                    isinstance(word, str) and FLATTEN_PATCH_RE.match(word)
+                    for pair in inner.items()
+                    for word in pair
+                )
+            )
+            if not good:
+                raise JobBadParams(f"step {step.name!r}: {op} takes zone names to region names")
             return
         if op == MERGE_OP:
             # Region names only, each a plain word: the action reads and writes this job's own
@@ -1476,7 +1539,7 @@ class JobStore:
         if pinned is not None:
             if tuple(argv[1:]) != pinned:
                 raise JobBadParams(
-                    f"{argv[0]} takes exactly {' '.join(pinned)}",
+                    f"{argv[0]} takes {'exactly ' + ' '.join(pinned) if pinned else 'no argument'}",
                     details={"utility": argv[0]},
                 )
             return
@@ -1928,7 +1991,7 @@ class JobStore:
         data = self._load_state_file(job_dir)
         return data is not None and data.get("state") == "cancelling"
 
-    def _run_action(
+    def _run_action(  # noqa: PLR0912 - one branch per action
         self, job_dir: Path, step: Step, profile: str | None
     ) -> tuple[str, dict[str, str] | None]:
         """One file action, inside the job folder only: ``mkdir -p``, ``rm -rf`` or ``cp -r``.
@@ -1940,6 +2003,10 @@ class JobStore:
         """
         action = step.action or {}
         op = str(action.get("op"))
+        if op == START_OP:
+            return self._run_start_fields(job_dir, step, action)
+        if op in INNER_ZONE_OPS:
+            return self._run_inner_zones(job_dir, step, op, dict(action.get("zones") or {}))
         if op in (FLATTEN_OP, MERGE_OP, PRUNE_OP):
             return self._run_mesh_action(job_dir, step, op, action)
         source_rel = str(action.get("source") or "")
@@ -1983,6 +2050,79 @@ class JobStore:
             return self._run_merge(job_dir, step, [str(n) for n in action.get("regions") or []])
         zones = {str(z): [str(p) for p in ps] for z, ps in (action.get("zones") or {}).items()}
         return self._run_prune(job_dir, step, zones)
+
+    def _check_start_fields(self, step: Step) -> None:
+        """A `start_fields` action names a finished job of this agent and a mode, nothing else."""
+        action = step.action or {}
+        if step.argv or step.parse is not None or step.ranks != 1 or step.threads != 1:
+            raise JobBadParams(f"step {step.name!r} is an action and runs no program")
+        if set(action) != {"op", "job", "mode"} or action.get("mode") not in ("same", "map"):
+            raise JobBadParams(f"step {step.name!r}: start_fields takes a job and a mode")
+        self._start_source(action.get("job"))
+
+    def _start_source(self, job: object) -> tuple[Path, str]:
+        """The folder and the newest written time of the finished job a solve starts from."""
+        self._check_id(job)
+        source = self.job_dir(str(job))
+        state = self._load(str(job))
+        if state.get("state") != "done":
+            raise JobBadParams(
+                f"job {job} is {state.get('state')}, not done; only a finished run's fields can "
+                "start another"
+            )
+        time = _latest_time_dir(source)
+        if time is None:
+            raise JobBadParams(
+                f"job {job} has no written time to start from", details={"code": "agent.no_time"}
+            )
+        return source, time
+
+    def _run_start_fields(
+        self, job_dir: Path, step: Step, action: dict[str, Any]
+    ) -> tuple[str, dict[str, str] | None]:
+        """Take the starting fields from a finished job (`stokes_agent.start_fields`).
+
+        **A failure ends the job**: the run was asked to start from that solution, and starting
+        from something else in its place would look as if it had.
+        """
+        from .start_fields import take_fields
+
+        failure: dict[str, str] | None = None
+        try:
+            source, time = self._start_source(action.get("job"))
+            message = take_fields(job_dir, source, time, str(action.get("mode")))
+        except (StokesError, OSError) as exc:
+            message = f"start fields: {exc}"
+            failure = {"code": "agent.start_fields", "message": str(exc)}
+        try:
+            (job_dir / f"log.{step.name}").write_text(message + "\n", encoding="utf-8")
+        except OSError:
+            log.debug("start-fields log not written")
+        return ("done", None) if failure is None else ("failed", failure)
+
+    def _run_inner_zones(
+        self, job_dir: Path, step: Step, op: str, hosts: dict[str, str]
+    ) -> tuple[str, dict[str, str] | None]:
+        """Fold the inner zones into their regions, or set them apart again after the split.
+
+        **Fails the job**: without the fold the volume becomes a region of its own, and without the
+        cell zone the solve has nothing to act on, so a mesh that lacks either is not the one asked
+        for.
+        """
+        from .inner_zones import fold_zones, region_zones
+
+        failure: dict[str, str] | None = None
+        try:
+            message = (fold_zones if op == INNER_ZONE_OPS[0] else region_zones)(job_dir, hosts)
+        except (OSError, ValueError, KeyError) as exc:
+            log.warning("inner zones failed", extra=fields(error=str(exc)[:200]))
+            message = f"inner zones: {exc}"
+            failure = {"code": "agent.inner_zones", "message": message}
+        try:
+            (job_dir / f"log.{step.name}").write_text(message + "\n", encoding="utf-8")
+        except OSError:
+            log.debug("inner zones log not written")
+        return ("done", None) if failure is None else ("failed", failure)
 
     def _run_prune(
         self, job_dir: Path, step: Step, zones: dict[str, list[str]]
@@ -2780,10 +2920,10 @@ class JobStore:
     def stop(self, job: str) -> bool:
         """Ask a running job's solver to write the current iteration and end (graceful Stop).
 
-        Creates `STOP_FILE` in the case; the case's `stopAtFile` function sees it at the end of
-        the time step, writes and ends with exit 0, so the job finishes `done` and its later steps
-        still run. False when the job is not running - a queued or finished job has no solver
-        to ask, and the caller falls back to `cancel` for those.
+        Creates the stop file in the case (`stopping`); the case's `stopAtFile` function sees it
+        at the end of the time step, writes and ends with exit 0, so the job finishes `done` and
+        its later steps still run. False when the job is not running - a queued or finished job
+        has no solver to ask, and the caller falls back to `cancel` for those.
         """
         self._check_id(job)
         job_dir = self.job_dir(job)
@@ -2791,13 +2931,13 @@ class JobStore:
             state = self._load(job)
             if state.get("state") != "running":
                 return False
-            (job_dir / STOP_FILE).touch(exist_ok=True)
+            request_stop(job_dir)
             state["stop_requested"] = _now()
             self._save(job_dir, state)
-        # **A stop the solver never sees must still stop.** Measured on FoamWin 14 (native
-        # Windows): `stopAtFile` is constructed but never fires, and a live controlDict edit is not
-        # re-read either, so without this a Stop pressed there would leave the run going for
-        # ever. After the grace period the job is cancelled exactly as Stop did before.
+        # **A stop the solver never sees must still stop** (an imported case with no `stopAtFile`,
+        # a solver that calls no functions): after the grace period the job is cancelled exactly
+        # as Stop did before. Until 2026-12-15 every stop on FoamWin ended here, because the
+        # file created was not the one the installed template watches (`stopping`).
         watchdog = threading.Thread(
             target=self._stop_or_cancel, args=(job,), name=f"stop-{job}", daemon=True
         )

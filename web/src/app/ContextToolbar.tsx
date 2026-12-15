@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, Expand, Eye, EyeOff, Layers, Pencil, PenLine, Search, Tag, Wrench, X } from "lucide-react";
+import { ChevronDown, Expand, Eye, EyeOff, FlipHorizontal2, Layers, Pencil, PenLine, Search, Tag, Wrench, X } from "lucide-react";
 import { StokesApiError } from "../api/client";
 import type { TagRegion } from "../api/types";
 import { activeFacePart, describePick, findByPath, findNode, patchForSource, pickAsMembers, pickFromRegion, useStore } from "../state/store";
@@ -15,7 +15,8 @@ import { isStructural } from "../panels/nodeRules";
 import { panelShown } from "../workspace/geometry";
 import { useShortcut } from "../workspace/keymap";
 import { useWorkspace } from "../workspace/store";
-import { registerAction } from "./actions";
+import { isPatchHidden } from "../viewport/hiddenNodes";
+import { registerAction, runAction } from "./actions";
 import { emitRename } from "./events";
 import { usePrepareMenu } from "./PrepareMenu";
 import { overlapNotice, overlapShort } from "../panels/coverage";
@@ -65,8 +66,6 @@ export default function ContextToolbar({ leftInset, rightInset, topInset = 0 }: 
   const pickMode = useStore((s) => s.pickMode);
   const geometry = useStore((s) => s.geometry);
   const selectPatch = useStore((s) => s.selectPatch);
-  const isolate = useStore((s) => s.isolate);
-  const toggleHidden = useStore((s) => s.toggleHidden);
 
   // Keep the last patch while fading out so the buttons do not change under the pointer.
   const [last, setLast] = useState<string | null>(selected);
@@ -98,8 +97,11 @@ export default function ContextToolbar({ leftInset, rightInset, topInset = 0 }: 
   // Isolate and Hide act on the part the picked faces belong to; on a patch in body mode.
   const activePart = facePick ? activeFacePart(picked) : null;
   const partPatch = facePick ? (activePart === null ? null : patchForSource(activePart, geometry)) : patch;
-  const isolated = useStore((s) => partPatch !== null && s.isolatedPatch === partPatch);
-  const hidden = useStore((s) => partPatch !== null && s.hiddenPatches.includes(partPatch));
+  // With several bodies selected they act on all of them, as the keys do.
+  const owners = facePick ? Object.keys(picked.faces).length : picked.bodies.length;
+  const several = useStore((s) => Math.max(s.selection.ids.length, owners)) > 1;
+  const isolated = useStore((s) => s.isolatedPatches.length > 0);
+  const hidden = useStore((s) => isPatchHidden(partPatch, s));
 
   // The tree, which changes rarely; a selector that walked it would run on every camera frame.
   const tree = useStore((s) => s.tree);
@@ -213,6 +215,7 @@ export default function ContextToolbar({ leftInset, rightInset, topInset = 0 }: 
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const isolateKeys = useShortcut("selection.isolate");
   const hideKeys = useShortcut("selection.hide");
+  const invertKeys = useShortcut("selection.invert");
   const renameKeys = useShortcut("tree.rename");
 
   const rename = () => {
@@ -355,8 +358,8 @@ export default function ContextToolbar({ leftInset, rightInset, topInset = 0 }: 
                   </Button>
                 </Tooltip>
               )}
-              {facePick && (
-                <Tooltip label="Find faces related to the picked ones" side="top" describe={false}>
+              {(facePick || picked.bodies.length > 0) && (
+                <Tooltip label="Find faces or bodies like the picked ones, by name, by place or by area" side="top" describe={false}>
                   <Button
                     variant="ghost"
                     aria-label="Find related faces"
@@ -395,6 +398,13 @@ export default function ContextToolbar({ leftInset, rightInset, topInset = 0 }: 
                   </Button>
                 </Tooltip>
               )}
+              {face && (
+                <Tooltip label="Pick every other face of the same bodies instead" hint={invertKeys.hint} side="top" describe={false}>
+                  <Button variant="ghost" aria-label="Invert the pick" aria-keyshortcuts={invertKeys.keys} onClick={() => runAction("selection.invert")} data-ws="ctx-invert">
+                    <FlipHorizontal2 size={14} /> <span className="ctx-label">Invert</span>
+                  </Button>
+                </Tooltip>
+              )}
               <Tooltip label="Clear the pick" side="top" describe={false}>
                 <Button variant="ghost" aria-label="Clear the pick" onClick={clearPick}>
                   <X size={14} /> <span className="ctx-label">Clear</span>
@@ -404,13 +414,13 @@ export default function ContextToolbar({ leftInset, rightInset, topInset = 0 }: 
           )}
           {partPatch !== null && (
             <>
-              <Tooltip label={isolated ? "Show all patches again" : `Isolate ${partPatch}`} hint={isolateKeys.hint} side="top" describe={false}>
-                <Button variant="ghost" active={isolated} aria-pressed={isolated} aria-label={isolateLabel} aria-keyshortcuts={isolateKeys.keys} onClick={() => isolate(isolated ? null : partPatch)}>
+              <Tooltip label={isolated ? "Show every body again" : several ? "Isolate the selected bodies" : `Isolate ${partPatch}`} hint={isolateKeys.hint} side="top" describe={false}>
+                <Button variant="ghost" active={isolated} aria-pressed={isolated} aria-label={isolateLabel} aria-keyshortcuts={isolateKeys.keys} onClick={() => runAction("selection.isolate")}>
                   <Eye size={14} /> <span className="ctx-label">{isolateLabel}</span>
                 </Button>
               </Tooltip>
-              <Tooltip label={hidden ? `Show ${partPatch}` : `Hide ${partPatch}`} hint={hideKeys.hint} side="top" describe={false}>
-                <Button variant="ghost" aria-label={hideLabel} aria-keyshortcuts={hideKeys.keys} onClick={() => toggleHidden(partPatch)}>
+              <Tooltip label={`${hidden ? "Show" : "Hide"} ${several ? "the selected bodies" : partPatch}`} hint={hideKeys.hint} side="top" describe={false}>
+                <Button variant="ghost" aria-label={hideLabel} aria-keyshortcuts={hideKeys.keys} onClick={() => runAction("selection.hide")}>
                   <EyeOff size={14} /> <span className="ctx-label">{hideLabel}</span>
                 </Button>
               </Tooltip>

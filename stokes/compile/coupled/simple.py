@@ -208,11 +208,22 @@ def validate(snap: SolveSnapshot) -> None:
                 "limit": DIRECT_MAX_CELLS_3D,
             },
         )
+    from stokes.compile.of14.features import refuse_openfoam_only
+
     if is_gpu(snap):
         from stokes.compile.of14.gpu_simple import validate_patches
 
         # The GPU engine is gpuSimpleFoam's coupled mode (ADR-0055): its boundary support.
-        validate_patches(snap.patches, GPU_ALTERNATIVE, GPU_ENGINE, coupled=True)
+        validate_patches(
+            snap.patches, GPU_ALTERNATIVE, GPU_ENGINE, coupled=True, initial=snap.initial
+        )
+    refuse_openfoam_only(
+        snap.patches,
+        snap.initial,
+        "coupledSimpleFoam",
+        "choose one of the OpenFOAM 14 engines",
+        snap.engine,
+    )
     if snap.turbulence not in TURBULENCE:
         raise CompileUnsupported(
             f"coupledSimpleFoam has been exercised with {', '.join(TURBULENCE)} only; "
@@ -370,6 +381,12 @@ def fv_schemes(snap: SolveSnapshot) -> Dict:
     return Dict(tuple(items))
 
 
+def start_temperature(snap: SolveSnapshot) -> float:
+    """K: the starting field the user chose, else the material's reference temperature."""
+    chosen = snap.initial.temperature if snap.initial is not None else None
+    return snap.T_ref if chosen is None else chosen
+
+
 def temperature_field(snap: SolveSnapshot) -> Dict:
     """`0/T` in kelvin: the boundaries' thermal conditions as the passive equation reads them."""
     boundary: list[Entry] = []
@@ -378,7 +395,7 @@ def temperature_field(snap: SolveSnapshot) -> Dict:
     return Dict(
         (
             Entry("dimensions", Raw("[0 0 0 1 0 0 0]")),
-            Entry("internalField", Raw(f"uniform {_num(snap.T_ref)}")),
+            Entry("internalField", Raw(f"uniform {_num(start_temperature(snap))}")),
             Entry("boundaryField", Dict(tuple(boundary))),
         )
     )

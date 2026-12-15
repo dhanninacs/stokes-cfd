@@ -1,12 +1,12 @@
 """Run control shared by both OF14 case writers: the graceful Stop and the resume start.
 
 **Stop writes, it does not kill.** Every case carries `#includeFunc stopAtFile(action=writeNow)`
-(`$FOAM_ETC/caseDicts/functions/control/stopAtFile`). When the file named after that function
-appears in the case, the solver finishes the time step, writes it and ends with exit 0, so the
-run's later steps (reconstructPar) run, its fields can be read, and a later run can resume from
-it. The agent's `job.stop` creates the file; its name is the call text, because `stopAtFile`
-watches `$FOAM_CASE/<function name>` and an `#includeFunc` with arguments is named by its call
-text. `stokes_agent.jobs.STOP_FILE` holds the same text and a test pins the two together.
+(`$FOAM_ETC/caseDicts/functions/control/stopAtFile`). When its file appears in the case, the solver
+finishes the time step, writes it and ends with exit 0, so the run's later steps (reconstructPar)
+run, its fields can be read, and a later run can resume from it. The agent creates the file
+(`stokes_agent.stopping`): `stop`, which Foundation 14's template names, and one named after the
+call text, for an install whose template leaves it out. `STOP_FILE` there holds the same text as
+`STOP_FUNC` and a test pins the two together.
 
 **Resume starts from the newest written time** (`startFrom latestTime`). The case is otherwise the
 one a fresh run writes, so the basis, the boundary conditions and the solver settings are the

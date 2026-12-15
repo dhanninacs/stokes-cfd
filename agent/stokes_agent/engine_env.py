@@ -97,6 +97,11 @@ UTILITIES: tuple[str, ...] = (
     # ADR-0052: the species engine's first step turns the staged CHEMKIN mechanism into
     # `constant/reactions` and `constant/thermo`.
     "chemkinToFoam",
+    # ADR-0022 addendum 2026-12-15: what a solve starts from.
+    "potentialFoam",
+    "mapFieldsPar",
+    # ADR-0059: the fill of a free-surface case.
+    "setFields",
 )
 
 # The ordinary environment a process needs, and nothing else.
@@ -489,6 +494,18 @@ def mpi_launcher(env: EngineEnv) -> str | None:
 
 #: The programs a normal install may lack, and what to do: (on FoamWin, on another host).
 _MISSING: dict[str, tuple[str, str]] = {
+    "potentialFoam": (
+        "potentialFoam is not in this FoamWin install; start from the inlets, from values or at "
+        "rest instead.",
+        "potentialFoam is not installed on this host; start from the inlets, from values or at "
+        "rest instead.",
+    ),
+    "mapFieldsPar": (
+        "mapFieldsPar is not in this FoamWin install, so a run cannot start from one on another "
+        "mesh; start it from the settings' starting fields instead.",
+        "mapFieldsPar is not installed on this host, so a run cannot start from one on another "
+        "mesh; start it from the settings' starting fields instead.",
+    ),
     "coupledSimpleFoam": (
         "coupledSimpleFoam is not in this FoamWin install (FoamWin releases before "
         "v14.0.0-win.6 do not include it). Install a newer FoamWin, build it into this "

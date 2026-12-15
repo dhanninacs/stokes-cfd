@@ -117,6 +117,30 @@ must never be `failed` and must never stop a replay.
 | `color` | string, `#rrggbb` | `#9aa3ad` |
 | `opacity` | number | `1.0` |
 
+### `mesh_refinement` — smaller cells in one place
+
+Under `/mesh/refinements` (the group is made with the first one). One type for every shape; `shape` says which
+parameters are read, and the rest keep their values.
+
+| Parameter | Kind | Read by | Meaning |
+|---|---|---|---|
+| `shape` | enum | all | `box`, `sphere`, `cylinder` (cells inside it), `near` (cells within a distance of a tag's faces) |
+| `cell_size` | length | all | The cell size wanted there. At or above the base size it changes nothing, and the precheck says so (`mesh.refinement_idle`) |
+| `centre` | vector, length | volumes | The middle of the volume |
+| `size` | vector, length | `box` | Edge lengths along x, y, z |
+| `radius` | length | `sphere`, `cylinder` | |
+| `axis`, `length` | enum, length | `cylinder` | The axis it lies along, and its length |
+| `tag`, `distance` | ref to a `tag`, length | `near` | Whose faces, and how far from them |
+
+What each mesher writes (`stokes/mesh/refinements.py`, `stokes/mesh/drivers/refine_entries.py`):
+
+| Mesher | Volumes | `near` |
+|---|---|---|
+| snappyHexMesh | a `geometry` member and `refinementRegions { mode inside; level n; }` | `mode distance; levels ((d n) ...)` on the surface |
+| cfMesh types | `objectRefinements` (a cylinder is a `cone` of equal radii) | `refinementThickness` in the patch's `localRefinement`; one per boundary |
+| Gmsh | refused (`mesh.refinement_unsupported`): the agent's `.geo` grammar has no box or ball field | a second `Threshold` on the surface's `Distance` field |
+| blockMesh | refused | refused |
+
 ## Two kinds of reference, and why they differ
 
 `domain_part` **is a ref**, so `node.remove` on the part it names raises `model.referenced` until the
@@ -175,6 +199,21 @@ Order of work: the mesher must be **built**; every key of `values` must be a `me
 the tree exactly as it was. The whole change is **one undo step** (`Composite`), and creating the node
 is one `node.added` followed by one `node.changed` per parameter set.
 
+### `mesh.refine_add`, `mesh.refine_set`, `mesh.refine_remove`, `mesh.refine_list`
+
+Each edit is one undo step on a `mesh_refinement`. `refine_add` needs only a `shape` (and a `tag` for `near`): it
+places the region on the part, at `centre` or on picked faces (`at: [{part, faces}]`), at half the base size.
+`refine_list` gives each region's shape in metres, the level and the size it achieves, and `problem` when it cannot be
+meshed. `mesh.estimate` counts the regions' cells (`regions`).
+
+### `mesh.study_create`, `_status`, `_list`, `_cancel`, `_resume`, `_remove`, `_result`
+
+The mesh independence study (ADR-0034, addendum 2026-12-15). Not journaled. `study_create` (`ratio`, default 1.5;
+extra `surfaces` outputs) meshes and solves the case at base size x ratio, x 1 and / ratio on copies under
+`<project>/mesh-studies/<id>/`; events `mesh_study.progress` and `mesh_study.finished`. `study_result` compares chosen
+outputs and gives the Grid Convergence Index (`stokes/post/gci.py`). Codes: `mesh.study_unsaved`, `_not_ready`,
+`_too_large`, `_busy`, `_invalid`, `_unfinished`, `_not_found`, `_damaged`, `_failed`.
+
 ### `mesh.list`
 
 ```json
@@ -196,6 +235,11 @@ cannot yet be computed always says false.
 | `mesh.not_built` | `MeshNotBuilt` | the chosen mesher has no driver; the message carries the catalogue's reason |
 | `mesh.no_host` | `NoHost` | the named host is unreachable or has no OpenFOAM (T-144c) |
 | `mesh.busy` | `MeshBusy` | a job is already running for this project (T-144a) |
+| `mesh.zone_unsupported` | `MeshInvalid` | a zone's body lies inside the flow and the mesher, a 2D mesh or the domain cannot set it apart (ADR-0057) |
+| `mesh.zone_outside`, `mesh.zone_in_pieces` | `MeshInvalid` | that body is not in the flow; or its flow is in several pieces and it lies on walls |
+
+**`meta.inner_zones`** of a result lists the bodies set apart inside the flow: `{name, part, region}`, the
+cell zone's name, its body and its mesh region (empty for one region). The solve finds a zone's cells there.
 
 ## Settings edits are undo steps; results are not
 
@@ -424,6 +468,13 @@ Every mesh job runs **two steps**: `blockMesh`, then `checkMesh`. The agent pars
 **A key the log did not carry is `null`, never a default.** The one exception is `failed_checks`, which is
 `0` when no `Failed n mesh checks.` line appears: checkMesh prints that line only on failure, so its
 absence is a reading rather than a gap.
+
+### Grades
+
+`mesh.quality` also answers `grades: {overall, metrics: [{key, label, value, average, unit, good,
+limit, grade, fix, advice}]}` (`stokes.mesh.grade`): each worst value is `good`, `acceptable`, `poor` or
+`unknown`. `limit` is the project's own threshold (checkMesh's 1000 for the aspect ratio); `good` is
+practice (60 degrees, 2, 100) and is to be checked by a person. `fix` (a few words) and `advice` are filled for a poor metric.
 
 ### `ok` is two verdicts at once
 

@@ -17,7 +17,9 @@ the same either way, so only the call count can tell a cache hit from a recomput
 
 from __future__ import annotations
 
+import threading
 import time
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
@@ -657,3 +659,25 @@ def test_the_slice_ERROR_map_does_not_grow_without_bound(
     # **The newest survive**, because a client is asking about the plane it just moved to.
     assert (run_id, asked[-1]) in store._slice_errors, "the newest reason was trimmed"
     assert (run_id, asked[0]) not in store._slice_errors, "the oldest reason was kept"
+
+
+def test_an_evicted_view_stays_readable_for_the_request_that_holds_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The LRU lets go of a view; it does not release it under a reader (a 500 on a slice sweep)."""
+    from stokes.run import store as store_module
+
+    monkeypatch.setattr(store_module, "read_header", lambda _view: {})
+    store = RunStore.__new__(RunStore)
+    store._lock = threading.RLock()
+    store._field_views = OrderedDict()
+    paths = [tmp_path / f"{i}.stkslice" for i in range(store_module.FIELD_LRU + 1)]
+    for i, path in enumerate(paths):
+        path.write_bytes(bytes([i]) * 8)
+    held, _header = store._load_fields_file(paths[0], "r_1")
+    for path in paths[1:]:
+        store._load_fields_file(path, "r_1")
+    assert str(paths[0]) not in store._field_views
+    assert bytes(held) == bytes(8)
+    held.release()
+    paths[0].unlink()  # and nothing else holds the file open
