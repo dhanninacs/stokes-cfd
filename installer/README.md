@@ -4,8 +4,10 @@
 checks the compiled folder. The workflow `windows-installer.yml` runs both on GitHub's Windows
 machine, which has the MSVC compiler.
 
-**State (2026-12-16): the recipe is written and has not produced an installer yet.** The parts that
-need no compiler were run; the Nuitka and Inno Setup steps were not.
+**State (2026-12-16): the recipe builds an unsigned installer on GitHub's Windows machine, in about
+2 h 15 min.** `check.py` passed on the compiled application: its files are there, the MCP server
+answers and the geometry helper starts. Nobody has installed it or opened its window yet, and it is
+not signed.
 
 ## Build
 

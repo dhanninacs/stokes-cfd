@@ -23,8 +23,9 @@ command beside it was run and passed.
 
 ## Not production-ready: needs the owner or a toolchain this host lacks
 
-1. **No installer exists.** (2026-12-16: the recipe is in `installer/`, with a workflow that builds an
-   unsigned one on GitHub's Windows machine; it has not been run.) ADR-0009 specifies a signed, Nuitka-compiled Windows build with an Inno
+1. **No signed installer exists.** (2026-12-16: the recipe in `installer/` builds an unsigned one on
+   GitHub's Windows machine, and the compiled application answers; it has not been installed or opened
+   in a window, and it is not released.) ADR-0009 specifies a signed, Nuitka-compiled Windows build with an Inno
    Setup or WiX installer. This host has no Nuitka, no C compiler, no installer tool and no admin
    rights. Needed: a build machine with MSVC and Nuitka, and **an Authenticode (EV) signing
    certificate, which only the owner can provide**. The fallback in ADR-0009, PyInstaller, would need
