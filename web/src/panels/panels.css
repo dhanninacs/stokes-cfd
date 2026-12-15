@@ -1793,28 +1793,6 @@ select.field {
 }
 
 /*
-  **The report's download link**, dressed as the panel's buttons are: a link cannot be a `Button`, but a
-  user should not be able to tell one from the other.
-*/
-.report-download {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  align-self: flex-start;
-  padding: 5px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--border-strong);
-  background: var(--panel-bg);
-  color: var(--text);
-  font-size: 12.5px;
-  text-decoration: none;
-  cursor: pointer;
-}
-.report-download:hover {
-  background: var(--panel-bg-hover);
-}
-
-/*
   **The residual empty state** (Codex 222732 item 1): a run with no history says so, in words, and shows
   the final residuals it DID report. Styled as a note inside the drawer rather than a bare paragraph at
   its edge - the first render put unstyled text in the corner.

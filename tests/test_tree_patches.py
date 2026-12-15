@@ -38,6 +38,11 @@ def reference_summary(project: Project, node: Node) -> dict[str, Any]:
             dim = project.param_dimension(node, pspec)
             unit = dim.unit_for(project.display_units) or None
             displays[pspec.name] = format_quantity(project.value_of(node.id, pspec.name), unit)
+    for name, stored in node.params.items():  # a vector's components (ADR-0037): `fill_size.x`
+        if "." in name and isinstance(stored, QuantityValue):
+            dim = project.param_dimension(node, project.spec_of(node).param(name))
+            unit = dim.unit_for(project.display_units) or None
+            displays[name] = format_quantity(project.value_of(node.id, name), unit)
     if displays:
         data["displays"] = displays
     return data

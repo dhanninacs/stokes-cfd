@@ -80,6 +80,8 @@ export function niceTicks(min: number, max: number, count: number, whole = false
   const power = 10 ** Math.floor(Math.log10(raw));
   const f = raw / power;
   const step = Math.max(whole ? 1 : 0, (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * power);
+  // A diverged run's numbers can be so large that the step does not change them: the loop would never end.
+  if (!Number.isFinite(step) || max + step === max || min - step === min) return [min];
   const out: number[] = [];
   for (let v = Math.ceil(min / step) * step; v <= max + step * 1e-9; v += step) out.push(Math.round(v / step) * step);
   return out;

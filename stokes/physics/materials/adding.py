@@ -29,6 +29,7 @@ LIBRARY_POINTS = 101
 PROVIDER_NOTES = {
     "builtin": "the built-in catalogue: fluids fitted to CoolProp at stated states, solids "
     "cited to two public sources each",
+    "user_library": "materials you saved from a project, kept on this computer",
     "coolprop": "CoolProp HEOS: pure and pseudo-pure fluids, predefined and ad-hoc mixtures by "
     "mole fraction; many fluids have no viscosity or conductivity model, which searches report",
     "coolprop_incomp": "CoolProp INCOMP: incompressible liquids and solutions by mass or volume "
@@ -81,7 +82,7 @@ def check_methods(methods: dict[str, Any]) -> dict[str, str]:  # Any: JSON, chec
 
 
 def provider_entries(report: dict[str, Any] | None) -> list[dict[str, Any]]:  # Any: JSON
-    from stokes.physics.materials.providers import builtin, remote
+    from stokes.physics.materials.providers import builtin, get_provider, remote
 
     entries: list[dict[str, Any]] = [
         {
@@ -91,7 +92,15 @@ def provider_entries(report: dict[str, Any] | None) -> list[dict[str, Any]]:  # 
             "reason": "",
             "fluids": len(builtin.load()),
             "note": PROVIDER_NOTES["builtin"],
-        }
+        },
+        {
+            "name": "user_library",
+            "available": True,
+            "version": "",
+            "reason": "",
+            "fluids": len(get_provider("user_library").search("", "any")),
+            "note": PROVIDER_NOTES["user_library"],
+        },
     ]
     for name in LIBRARY:
         found = (report or {}).get(name) if isinstance(report, dict) else None

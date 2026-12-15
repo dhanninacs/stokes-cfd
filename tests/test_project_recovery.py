@@ -108,3 +108,23 @@ def test_save_as_takes_the_work_and_leaves_no_copy_behind(tmp_path: Path) -> Non
     session.execute("project.save_as", path=str(target))
     assert not (folder / RECOVERY_FILE).exists()
     assert not (target / RECOVERY_FILE).exists()
+
+
+def test_a_headless_client_is_warned_and_can_recover_in_the_open_call(tmp_path: Path) -> None:
+    """An agent reopening after a restart read the older saved file and lost its set-up; the reply
+    now says so, and `recover: true` opens the unsaved work directly."""
+    session, folder = opened(tmp_path)
+    unsaved_edit(session)
+    session.execute("project.autosave")
+    warned = Session().execute("project.open", path=str(folder))
+    assert [w["code"] for w in warned["warnings"]] == ["project.recovery_available"]
+    again = Session()
+    reply = again.execute("project.open", path=str(folder), recover=True)
+    assert reply["recovered"] is True and reply["dirty"] is True
+    assert value_of(again) == pytest.approx(5.0)
+
+
+def test_recover_true_without_a_copy_opens_the_saved_project(tmp_path: Path) -> None:
+    _, folder = opened(tmp_path)
+    reply = Session().execute("project.open", path=str(folder), recover=True)
+    assert "recovered" not in reply and "warnings" not in reply

@@ -27,7 +27,9 @@ const input = (over: Partial<ContextInput> = {}): ContextInput => ({
   pickLabel: null,
   selectedPatch: null,
   hiddenPatches: [],
-  isolatedPatch: null,
+  isolatedPatches: [],
+  hiddenRows: 0,
+  patches: [],
   previousPicks: 0,
   navMode: "cad",
   orbitMode: false,
@@ -47,7 +49,7 @@ const bodyPick = (...ids: string[]): Picked => ({ bodies: ids, faces: {}, edges:
 const facePick = (map: Record<string, number[]>): Picked => ({ bodies: [], faces: map, edges: {}, vertices: {} });
 /** A single body picked in the viewport, as the store leaves it. */
 const oneBody = (over: Partial<ContextInput> = {}): ActionContext =>
-  ctx({ picked: bodyPick("p1"), bodies: 1, pickLabel: "1 body", selectedPatch: "patch1", ...over });
+  ctx({ picked: bodyPick("p1"), bodies: 1, pickLabel: "1 body", selectedPatch: "patch1", patches: ["patch1"], ...over });
 
 describe("actionContextOf", () => {
   it("takes the part from the pick and the patch from the selected patch", () => {
@@ -71,10 +73,30 @@ describe("actionContextOf", () => {
     expect(c.activePatch).toBeNull();
   });
 
+  it("hides and isolates every selected body, and says Show only once all of them are hidden", () => {
+    const two = { patches: ["a", "b"], picked: bodyPick("p1", "p2"), bodies: 2, selectedPatch: "b" };
+    expect(ctx(two).patches).toEqual(["a", "b"]);
+    expect(ctx({ ...two, hiddenPatches: ["b"] }).hidden).toBe(false);
+    expect(ctx({ ...two, hiddenPatches: ["a", "b"] }).hidden).toBe(true);
+    // Rows chosen in the tree count with no patch selected: the old rule refused them.
+    expect(enabledFor("selection.isolate", ctx({ patches: ["a", "b"] }))).toBe(true);
+    // A menu opened on one body acts on that one.
+    expect(ctx(two, { kind: "body", part: "p9", patch: "z", inPick: false, sample: false }).patches).toEqual(["z"]);
+  });
+
+  it("offers Show all for a hidden row that has no patch of its own", () => {
+    expect(enabledFor("view.showAll", ctx({ hiddenRows: 1 }))).toBe(true);
+  });
+
+  it("inverts a face pick only", () => {
+    expect(enabledFor("selection.invert", ctx())).toMatch(/picked faces/);
+    expect(enabledFor("selection.invert", ctx({ pickMode: "face", faces: 2 }))).toBe(true);
+  });
+
   it("says whether anything is hidden or isolated", () => {
     expect(ctx().anyHidden).toBe(false);
     expect(ctx({ hiddenPatches: ["x"] }).anyHidden).toBe(true);
-    const c = ctx({ isolatedPatch: "x" });
+    const c = ctx({ isolatedPatches: ["x"] });
     expect(c.anyHidden).toBe(true);
     expect(c.isolated).toBe(true);
   });
@@ -92,7 +114,7 @@ describe("enabledFor", () => {
   it("explains Isolate when nothing is selected, and allows it with a patch or when something is isolated", () => {
     expect(enabledFor("selection.isolate", ctx())).toBe("Select a body to isolate it");
     expect(enabledFor("selection.isolate", oneBody())).toBe(true);
-    expect(enabledFor("selection.isolate", ctx({ isolatedPatch: "x" }))).toBe(true);
+    expect(enabledFor("selection.isolate", ctx({ isolatedPatches: ["x"] }))).toBe(true);
   });
 
   it("explains Hide, and takes the patch of a face target (face mode selects no patch)", () => {
@@ -103,7 +125,7 @@ describe("enabledFor", () => {
 
   it("explains Show all when nothing is hidden and allows it when something is hidden or isolated", () => {
     expect(enabledFor("view.showAll", ctx())).toBe("Nothing is hidden");
-    expect(enabledFor("view.showAll", ctx({ isolatedPatch: "x" }))).toBe(true);
+    expect(enabledFor("view.showAll", ctx({ isolatedPatches: ["x"] }))).toBe(true);
     expect(enabledFor("view.showAll", ctx({ hiddenPatches: ["x"] }))).toBe(true);
   });
 
@@ -203,7 +225,7 @@ describe("labelFor", () => {
 
   it("reads Isolate, then Show all once something is isolated", () => {
     expect(labelFor("selection.isolate", oneBody())).toBe("Isolate");
-    expect(labelFor("selection.isolate", oneBody({ isolatedPatch: "patch1" }))).toBe("Show all");
+    expect(labelFor("selection.isolate", oneBody({ isolatedPatches: ["patch1"] }))).toBe("Show all");
   });
 
   it("names the projection that choosing the entry gives", () => {

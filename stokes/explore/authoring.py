@@ -191,9 +191,10 @@ def dimension_of(q: Quantity, what: str) -> Dimension:
     )
 
 
-def response_resolver(project: Project, study: Node) -> Resolver:
+def response_resolver(project: Project, study: Node, measured: Resolver | None = None) -> Resolver:
     """Names for a constraint written against the base case: the study's responses by name
-    (their expressions evaluated now), then the project's parameters and node quantities."""
+    (their expressions evaluated now), then the project's parameters and node quantities.
+    ``measured`` answers what only a run measures (``run.*``) inside a response's expression."""
     from stokes.explore.engine_geometry import base_resolver
 
     responses = {n.name: n for n in members(study, "responses", "response")}
@@ -204,7 +205,8 @@ def response_resolver(project: Project, study: Node) -> Resolver:
         if node is None:
             return base(name)
         dim = dimension(str(node.params.get("dimension")))
-        return evaluate(str(node.params.get("expression") or ""), base, expect=dim)
+        text = str(node.params.get("expression") or "")
+        return evaluate(text, measured or base, expect=dim)
 
     return resolve
 

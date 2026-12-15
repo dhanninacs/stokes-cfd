@@ -647,3 +647,49 @@ def test_node_remove_refuses_a_referenced_tag_and_its_group(
     removed = session.execute("node.remove", node=FLUID)  # its references go with it
     assert removed["path"] == FLUID
     session.execute("node.remove", node=done["tag"]["path"])  # nothing refers to it now
+
+
+def test_one_side_of_a_pair_sets_the_other_in_the_same_step(
+    cubes: tuple[Session, str, str],
+) -> None:
+    """A pair used to take three calls, the middle one leaving a half-linked pair."""
+    session, a, _ = cubes
+    left = assign(session, pick(a, 0), "cyclic", name="left")["boundary"]
+    right = assign(session, pick(a, 1), "cyclic", name="right", values={"partner": left["id"]})[
+        "boundary"
+    ]
+    project = session.require_project()
+    assert project.get(left["id"]).params["partner"] == right["id"]
+    entries = listed(session)
+    assert entries["left"]["warnings"] == [] and entries["right"]["warnings"] == []
+    # One undo takes both halves back: the link was one step.
+    session.execute("history.undo")
+    assert project.get(left["id"]).params["partner"] is None
+
+
+def test_repairing_lets_the_displaced_partner_go(cubes: tuple[Session, str, str]) -> None:
+    session, a, _ = cubes
+    left = assign(session, pick(a, 0), "cyclic", name="left")["boundary"]
+    right = assign(session, pick(a, 1), "cyclic", name="right")["boundary"]
+    other = assign(session, pick(a, 2), "cyclic", name="other")["boundary"]
+    session.execute("boundary.set", boundary=left["path"], values={"partner": right["id"]})
+    session.execute("boundary.set", boundary=other["path"], values={"partner": right["id"]})
+    project = session.require_project()
+    assert project.get(right["id"]).params["partner"] == other["id"]
+    assert project.get(other["id"]).params["partner"] == right["id"]
+    assert project.get(left["id"]).params["partner"] is None, "no stale half-link"
+
+
+def test_a_reciprocal_pair_replays_from_the_journal(tmp_path: Path) -> None:
+    session = new_session(tmp_path, "first")
+    a = add_part(session, "a", part(cube(0.01, name="a")))
+    left = assign(session, pick(a, 0), "cyclic", name="left")["boundary"]
+    assign(session, pick(a, 1), "cyclic", name="right", values={"partner": left["id"]})
+    expected = snapshot(session)
+    records = Journal.read(tmp_path / "first.jsonl")
+    second = new_session(tmp_path, "second")
+    parts_end = max(i for i, r in enumerate(records) if r["command"] == "node.add") + 1
+    replay(second, records[1:parts_end])
+    put_mesh(second, a, part(cube(0.01)))
+    replay(second, records[parts_end:])
+    assert {**snapshot(second), "name": "first"} == expected

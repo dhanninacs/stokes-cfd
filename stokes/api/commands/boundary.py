@@ -138,6 +138,8 @@ def drop_profiles(
     return dropped
 
 
+OFF_AT_ZERO = ("roughness_height", "swirl_speed", "radiation_temperature")
+"""Values that mean "none" at zero: a row leads with one only when it is given."""
 COMPONENTS = ("velocity_x", "velocity_y", "velocity_z")
 
 
@@ -254,7 +256,9 @@ def _unused(spec: ConditionSpec, name: str, merged: Mapping[str, Any]) -> str:  
     use = next((u for u in spec.params if u.name == name), None)
     what = f"a {spec.label[0].lower()}{spec.label[1:]}"
     if use is None:
-        return f"{what} does not use {name}"
+        # Say what it does use (ADR-0056): a model told only "does not use p" sent p again.
+        uses = ", ".join(u.name for u in spec.uses(merged)) or "no values"
+        return f"{what} does not use {name}; it uses {uses} (leave values out for the defaults)"
     needs = "; ".join(f"{s} {' or '.join(c)}" for s, c in use.when.items())
     has = ", ".join(f"{s} {merged.get(s, SWITCHES[s][0])}" for s in use.when)
     return f"{name} is used only with {needs}; this is {what} with {has}"
@@ -431,6 +435,7 @@ def _onto_new(
     boundary_id = plan.add(holder.boundaries, BOUNDARY_TYPE, bname, params, node_id)
     for pname, value in given.items():
         plan.set(boundary_id, pname, value)
+    _link_partner(plan, plan.project, boundary_id, None, given)
     return Assigned(boundary_id, bname, tag_id, holder, uses, recoloured)
 
 
@@ -501,11 +506,47 @@ def _onto_existing(
         plan.convert(node, BOUNDARY_TYPE, {"kind": spec.id, "tag": tag_id})
     for pname, value in given.items():
         plan.set(node.id, pname, value)
+    _link_partner(plan, plan.project, node.id, node, given)
     bname = node.name
     if name is not None and name != node.name and node.parent is not None:
         plan.rename(node, plan.free(name, node.parent.id))
         bname = name
     return Assigned(node.id, bname, tag_id, holder, uses, recoloured, dropped)
+
+
+def _link_partner(
+    plan: Plan,
+    project: Any,  # Any: the session's Project
+    boundary_id: str,
+    node: Node | None,
+    given: Mapping[str, Any],  # Any: JSON values
+) -> None:
+    """Make a `partner` reciprocal, in the same undo step: the partner names this boundary back.
+
+    **Pairs no longer pass through an invalid state.** Cyclic, interface and device boundaries need
+    partners that name each other (`setup.partner_missing`), so a pair took three calls, the middle
+    one leaving a half-linked pair (measured: ten rack devices, thirty calls). Setting one side now
+    sets the other; a partner's previous partner, and this boundary's previous partner, are let go
+    when they still pointed at the pair, so no stale half-link is left behind.
+    """
+    if "partner" not in given:
+        return
+    wanted = given["partner"]
+    partner = project.find(wanted) if isinstance(wanted, str) and wanted else None
+    old_id = node.params.get("partner") if node is not None else None
+    if isinstance(old_id, str) and old_id and (partner is None or old_id != partner.id):
+        old = project.find(old_id)
+        if old is not None and old.params.get("partner") == boundary_id:
+            plan.set(old.id, "partner", None)
+    if partner is None or partner.type != BOUNDARY_TYPE or partner.id == boundary_id:
+        return
+    previous = partner.params.get("partner")
+    if isinstance(previous, str) and previous and previous != boundary_id:
+        displaced = project.find(previous)
+        if displaced is not None and displaced.params.get("partner") == partner.id:
+            plan.set(displaced.id, "partner", None)
+    if previous != boundary_id:
+        plan.set(partner.id, "partner", boundary_id)
 
 
 @command(
@@ -563,6 +604,8 @@ def boundary_assign(
     paint = tag_color(color) if color is not None else spec.color
     given = dict(values or {})
     plan = Plan(ctx)
+    if isinstance(target, dict) and "part" in target:
+        target = [target]  # one member given bare, not in its list (ADR-0056)
     form, node = _target(plan.project, target)
     if form == "tag" and node is not None:
         used = users_of(plan.project, (BOUNDARY_TYPE,)).get(boundary_tag(node).id, [])
@@ -711,6 +754,7 @@ def boundary_set(
     )
     for pname, value in given.items():
         plan.set(node.id, pname, value)
+    _link_partner(plan, plan.project, node.id, node, given)
     if name is not None and name != node.name and node.parent is not None:
         plan.rename(node, plan.free(name, node.parent.id))
     plan.label = f"edit boundary {name or node.name}"
@@ -897,7 +941,11 @@ def _primary(
     if spec is None:
         return None
     boundary = node_types.get(BOUNDARY_TYPE)
-    used = spec.uses(node.params)
+    used = [
+        use
+        for use in spec.uses(node.params)
+        if use.name not in OFF_AT_ZERO or _number(node.params.get(use.name)) != 0.0
+    ]
     pick = (
         next((u for u in used if u.required), None)
         or next((u for u in used if boundary.param(u.name).kind == "quantity"), None)

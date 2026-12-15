@@ -239,13 +239,19 @@ class BuiltinProvider:
         composition: str = "",
         basis: str = "",
         *,
-        T_ref: float = 300.0,  # noqa: N803 - the protocol's name; a record has its own state
+        T_ref: float = 300.0,  # noqa: N803 - the protocol's name; only values_at_ref uses it
         p_ref: float = 101325.0,
         phase: str = "auto",
     ) -> LibraryInfo:
         found = record(fluid)
         state = found["state"]
+        at = np.array([T_ref], dtype=np.float64)
+        preview = self.evaluate(fluid, "", "", "auto", at, p_ref).values
         detail: dict[str, Any] = {  # Any: JSON
+            "values_at_ref": {
+                prop: float(v[0]) if v.ndim == 1 and np.isfinite(v[0]) else None
+                for prop, v in preview.items()
+            },
             "description": found.get("description", ""),
             "phase": found.get("phase", "auto"),
             "state": state,

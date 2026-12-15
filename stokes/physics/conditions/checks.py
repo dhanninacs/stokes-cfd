@@ -49,9 +49,11 @@ from stokes.errors import StokesError
 from stokes.geometry.model import BOUNDARY_TYPE, REGIONS_PATH, TAG_TYPE, TAGS_PATH
 from stokes.model import QuantityValue
 from stokes.physics.conditions.catalogue import BY_ID, ConditionSpec, check_rule
+from stokes.physics.conditions.flow_checks import condition_findings, moving_wall
 from stokes.physics.conditions.profile_checks import CODES as PROFILE_CODES
 from stokes.physics.conditions.profile_checks import profile_findings
 from stokes.physics.conditions.profiles import varying_in
+from stokes.physics.zones import checks as zone_checks
 
 if TYPE_CHECKING:
     from stokes.geometry.selection import Member
@@ -98,6 +100,8 @@ CODES: tuple[str, ...] = (
     # **Appended with values that vary in time** (ADR-0022 addendum 2026-11-24): see
     # `profile_checks`.
     *PROFILE_CODES,
+    # A body zone that cannot run as it stands (ADR-0057).
+    "setup.zone_invalid",
 )
 """The codes of ADR-0022 decision 5.3 (sixteen), plus the ones added since.
 
@@ -113,6 +117,7 @@ PHYSICS_TEXT: dict[str, str] = {
     "energy": "the energy equation",
     "turbulence": "the turbulence models",
     "species": "species transport",
+    "two_fluids": "two fluids with a free surface",
 }
 """What each physics model reads as, in the sentence of ``setup.needs_physics``."""
 
@@ -424,13 +429,35 @@ def _region_structure(report: _Report, region: _Region, stale: Collection[str]) 
         )
 
 
+def _buoyant(project: Project) -> bool:
+    """Whether the solver settings let the fluid move by its own weight: the energy equation,
+    gravity, and a density that follows the temperature."""
+    node = project.find("/solver/settings")
+    params = node.params if node is not None else {}
+    gravity = params.get("gravity") or ()
+    return (
+        bool(params.get("energy"))
+        and str(params.get("density_model") or "constant") != "constant"
+        and any(float(g) != 0.0 for g in gravity)
+    )
+
+
 def _flow(report: _Report, region: _Region) -> None:
     """The three findings a fluid region with bodies gets from its boundaries: one of the inlet
     family, one of the outlet family, and one that fixes the pressure (``p`` in ``fields``)."""
     node = region.node
     specs = region.specs()
     families = {spec.family for spec in specs}
-    if "inlet" not in families:
+    # A moving wall drives a flow with no inlet, and so does gravity on two fluids with a free
+    # surface (ADR-0059): a tank that sloshes, a column that falls. So do a rotating zone, and
+    # warmth with gravity.
+    driven = _free_surface(report.project) or any(
+        moving_wall(boundary.params) for boundary in region.boundaries
+    )
+    closed = driven or zone_checks.turns(node) or _buoyant(report.project)
+    if closed and not families & {"inlet", "outlet"}:
+        return  # a closed flow; the writer pins the pressure at one cell
+    if "inlet" not in families and not driven:
         report.add(
             "setup.no_inlet",
             "error",
@@ -449,9 +476,12 @@ def _flow(report: _Report, region: _Region) -> None:
             fix=_add(),
         )
     if not any("p" in spec.fields for spec in specs):
+        given = any(spec.id == "mass_flow_outlet" for spec in specs)
         report.add(
             "setup.no_pressure",
-            "warning",
+            # A mass-flow outlet takes what it is told: without a pressure opening for the rest
+            # the case has no solution, and the writer refuses it.
+            "error" if given else "warning",
             f"no boundary of {node.path} fixes the pressure",
             suggestion="add a pressure outlet",
             nodes=(node.id,),
@@ -529,8 +559,8 @@ def _values(report: _Report, node: Node, spec: ConditionSpec) -> None:
 
 
 def _partner(report: _Report, project: Project, node: Node, spec: ConditionSpec) -> None:
-    """``setup.partner_missing``: a cyclic or interface boundary whose partner is gone or does
-    not name it back."""
+    """``setup.partner_missing``: a cyclic, interface or device boundary whose partner is gone or
+    does not name it back, or a device boundary paired with anything but the other half."""
     if "partner" not in {use.name for use in spec.uses(node.params)}:
         return
     from stokes.api.commands.setup_plan import ref_node
@@ -545,6 +575,26 @@ def _partner(report: _Report, project: Project, node: Node, spec: ConditionSpec)
             nodes=(node.id,),
             fix=_edit(node.id),
         )
+        return
+    wanted = DEVICE_PARTNERS.get(spec.id)
+    if wanted is not None and partner.params.get("kind") != wanted:
+        # A device's intake pairs with its exhaust: two intakes would leave the air nowhere to go.
+        report.add(
+            "setup.partner_missing",
+            "error",
+            f"{node.path} is a {spec.label.lower()}; its partner must be a "
+            f"{wanted.replace('_', ' ')}, not {partner.params.get('kind')!r}",
+            suggestion="pair each device intake with that device's exhaust",
+            nodes=(node.id,),
+            fix=_edit(node.id),
+        )
+
+
+#: A device boundary's partner kind (ADR-0022 addendum 2026-12-13).
+DEVICE_PARTNERS: dict[str, str] = {
+    "device_intake": "device_exhaust",
+    "device_exhaust": "device_intake",
+}
 
 
 def _energy_solved(project: Any) -> bool:
@@ -561,6 +611,15 @@ def _energy_solved(project: Any) -> bool:
 def _species_solved(project: Any) -> bool:
     """Whether `/solver/settings` runs the species engine (ADR-0052)."""
     from stokes.compile.of14.species import ENGINE
+    from stokes.engines.model import SETTINGS_PATH
+
+    settings = project.find(SETTINGS_PATH)
+    return settings is not None and settings.params.get("engine") == ENGINE
+
+
+def _free_surface(project: Any) -> bool:
+    """Whether `/solver/settings` runs two fluids with a free surface (ADR-0059)."""
+    from stokes.compile.two_phase import ENGINE
     from stokes.engines.model import SETTINGS_PATH
 
     settings = project.find(SETTINGS_PATH)
@@ -627,6 +686,9 @@ def _physics(report: _Report, node: Node, spec: ConditionSpec) -> None:
         "energy": energy,
         "turbulence": turbulence,
         "species": _species_solved(report.project),
+        # A single-fluid case ignores the second fluid's parameters, and their defaults are usable
+        # with one (ADR-0059), so they ask for nothing.
+        "two_fluids": True,
     }
     wanted = [
         PHYSICS_TEXT.get(physics, physics)
@@ -730,6 +792,7 @@ def _boundary(report: _Report, node: Node, stale: Collection[str]) -> None:
     _partner(report, project, node, spec)
     _physics(report, node, spec)
     _engine_kind(report, node, spec)
+    condition_findings(report, node)
     profile_findings(report, node)
 
 
@@ -864,6 +927,7 @@ def check_setup(project: Project, stale_tags: Collection[str]) -> CheckResult:
     for boundary in boundaries:
         _boundary(report, boundary, stale)
     _overlap(report, boundaries)
+    zone_checks.add_findings(project, report)
     for node in legacy_regions:
         _legacy(report, node, region=True)
     for node in legacy_boundaries:

@@ -13,6 +13,8 @@ export interface Stream {
   tIn: number | null;
   tOut: number | null;
   heat: number | null;
+  /** What an incompressible stream's drop in Pa was made from, for the tooltip; absent when nothing was converted. */
+  dropDetail?: string;
 }
 
 export interface StreamsAnswer {
@@ -27,6 +29,12 @@ export interface StreamsAnswer {
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const names = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+
+function dropDetailOf(s: Record<string, unknown>): Pick<Stream, "dropDetail"> {
+  const own = isRecord(s.kinematic) ? num(s.kinematic.pressure_drop) : null;
+  const density = num(s.density);
+  return own === null || density === null ? {} : { dropDetail: `Δp/ρ = ${sig(own)} m²/s², ρ = ${sig(density)} kg/m³` };
+}
 
 /** The command's answer, read defensively: anything malformed reads as no streams. */
 export function readStreams(raw: unknown): StreamsAnswer {
@@ -45,6 +53,7 @@ export function readStreams(raw: unknown): StreamsAnswer {
         tIn: num(s.T_in),
         tOut: num(s.T_out),
         heat: num(s.heat),
+        ...dropDetailOf(s),
       });
     }
   }
@@ -59,8 +68,12 @@ export function readStreams(raw: unknown): StreamsAnswer {
   return out;
 }
 
-/** Four significant digits, no trailing zeros. */
+/** Four significant digits, no trailing zeros; a very small value as a power of ten, so a tile holds it. */
 function sig(v: number, digits = 4): string {
+  if (v !== 0 && Math.abs(v) < 1e-3) {
+    const [mantissa, exponent] = v.toExponential(digits - 1).split("e");
+    return `${String(Number(mantissa))}e${Number(exponent)}`;
+  }
   return String(Number(v.toPrecision(digits)));
 }
 

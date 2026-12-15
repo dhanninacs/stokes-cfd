@@ -18,14 +18,18 @@ Everything gpuSimpleFoam does not implement is refused here by name rather than 
 solver at start-up: a transient run, more than one core, energy, a model other than laminar,
 kEpsilon, realizableKE or kOmegaSST (FoamWin win.18; the agent refuses it on an older install), a
 mass-flow or several-plane inlet, a velocity varying in time, and the
-2D and coupled patch types. Its support matrix is in its README.
+2D and coupled patch types, and the conditions only OpenFOAM's own solvers have (moving, rotating,
+rough and convective walls, developed and swirling inlets, pressure inlets, mass-flow outlets;
+`features`). Its support matrix is in its README.
 """
 
 from __future__ import annotations
 
 from stokes.compile.errors import CompileUnsupported
 from stokes.compile.foam import Dict, Entry, Raw, Word
-from stokes.compile.snapshot import PatchCondition, SolveSnapshot
+from stokes.compile.snapshot import InitialFields, PatchCondition, SolveSnapshot
+
+from .features import refuse_openfoam_only
 
 ENGINE = "gpu.simple"
 #: The program the agent runs; FoamWin installs it in `bin/amgx`.
@@ -73,10 +77,12 @@ def validate_patches(
     alternative: str = "choose the OpenFOAM 14 incompressible engine",
     engine: str = ENGINE,
     coupled: bool = False,
+    initial: InitialFields | None = None,
 ) -> None:
     """Refuse a boundary gpuSimpleFoam cannot read, in either of its modes (SIMPLE, or coupled
     for the `coupled.gpu` engine, ADR-0055): its condition kinds, its patch types, an inlet that
     faces several ways, and values that vary in time."""
+    refuse_openfoam_only(patches, initial, "gpuSimpleFoam", alternative, engine)
     kinds = COUPLED_KINDS if coupled else KINDS
     patch_types = COUPLED_PATCH_TYPES if coupled else PATCH_TYPES
     for c in patches:
@@ -123,7 +129,7 @@ def validate(snap: SolveSnapshot) -> None:
         )
     if snap.energy:
         raise _refuse("does not solve energy")
-    validate_patches(snap.patches)
+    validate_patches(snap.patches, initial=snap.initial)
 
 
 def outlet_velocity() -> Dict:

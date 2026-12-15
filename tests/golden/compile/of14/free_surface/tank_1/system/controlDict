@@ -1,0 +1,56 @@
+FoamFile
+{
+    format          ascii;
+    class           dictionary;
+    location        "system";
+    object          controlDict;
+}
+
+solver          incompressibleVoF;
+
+startFrom       startTime;
+
+startTime       0;
+
+stopAt          endTime;
+
+endTime         1.0;
+
+deltaT          0.001;
+
+writeControl    adjustableRunTime;
+
+writeInterval   0.05;
+
+adjustTimeStep  yes;
+
+maxCo           0.5;
+
+maxAlphaCo      0.5;
+
+maxDeltaT       0.001;
+
+purgeWrite      0;
+
+writeFormat     ascii;
+
+writePrecision  8;
+
+writeCompression off;
+
+timeFormat      general;
+
+timePrecision   6;
+
+runTimeModifiable false;
+
+functions
+{
+    #includeFunc stopAtFile(action=writeNow)  // Stop writes the current iteration and ends the run
+    #includeFunc patchFlowRate(patch=inlet)  // volumetric flow rate through inlet
+    #includeFunc patchAverage(patch=inlet, fields=(p))  // area-averaged p on inlet
+    #includeFunc patchFlowRate(patch=top)  // volumetric flow rate through top
+    #includeFunc patchAverage(patch=top, fields=(p))  // area-averaged p on top
+    #includeFunc volIntegrate(funcName=mon_heavier_fluid_volume, fields=(alpha.heavy))  // monitor heavier_fluid_volume
+    #includeFunc patchFlowRate(funcName=mon_heavier_fluid_outflow, patch="(inlet|top)", fields=(alphaPhi.heavy))  // monitor heavier_fluid_outflow
+}

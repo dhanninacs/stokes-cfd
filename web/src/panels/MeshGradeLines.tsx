@@ -1,0 +1,42 @@
+/**
+ * The mesh's quality at a glance, for the Guided Mesh card: a line per metric with its worst value, the average
+ * where there is one, and good, acceptable or poor; then what to do about a poor one, in a few words.
+ */
+import { CircleAlert, CircleCheck, CircleHelp } from "lucide-react";
+import { Note } from "../components/Note";
+import { GRADE_WORDS, adviceOf, gradeTip, metricText, type Grade } from "./meshGrades";
+import { useMeshGrades } from "./useMeshGrades";
+
+const ICON: Record<Grade, typeof CircleCheck> = { good: CircleCheck, acceptable: CircleCheck, poor: CircleAlert, unknown: CircleHelp };
+
+export default function MeshGradeLines() {
+  const grades = useMeshGrades();
+  if (grades === null) return null;
+  const advice = adviceOf(grades);
+  return (
+    <>
+      <table className="mesh-quality" aria-label="Mesh quality" data-ws="mesh-grades">
+        <tbody>
+          {grades.metrics.map((m) => {
+            const Icon = ICON[m.grade];
+            return (
+              <tr key={m.key} data-verdict={m.grade === "poor" ? "warn" : m.grade === "unknown" ? "unknown" : "pass"} title={gradeTip(m)}>
+                <th scope="row">{m.label}</th>
+                <td className="mesh-q-value">{metricText(m)}</td>
+                <td className="mesh-q-verdict">
+                  <Icon size={13} aria-hidden="true" />
+                  <span>{GRADE_WORDS[m.grade]}</span>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      {advice.map((a) => (
+        <Note key={a.text} tip={a.advice} data-ws="mesh-grade-advice">
+          {a.text}
+        </Note>
+      ))}
+    </>
+  );
+}

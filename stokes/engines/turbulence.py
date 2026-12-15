@@ -23,6 +23,8 @@ _COUPLED = "coupled.simple"
 _COUPLED_GPU = "coupled.gpu"
 #: gpuSimpleFoam (ADR-0054): the models it implements on the GPU (kOmegaSST from win.18).
 _GPU_SIMPLE = "gpu.simple"
+#: Two fluids with a free surface (ADR-0059): laminar until a turbulent free surface is validated.
+_FREE_SURFACE = "of14.incompressibleVoF"
 
 
 @dataclass(frozen=True)
@@ -60,7 +62,11 @@ MODELS: tuple[TurbulenceSpec, ...] = (
     # Laminar is also the one model of the adjoint engine (ADR-0038): its legacy solver diverges
     # with a frozen turbulence model (measured on FoamWin, 2026-11-12).
     TurbulenceSpec(
-        "laminar", "laminar", (*_BOTH, "of14.adjoint", _COUPLED, _COUPLED_GPU, _GPU_SIMPLE), (), ()
+        "laminar",
+        "laminar",
+        (*_BOTH, "of14.adjoint", _COUPLED, _COUPLED_GPU, _GPU_SIMPLE, _FREE_SURFACE),
+        (),
+        (),
     ),
     _ras("kEpsilon", ("k", "epsilon"), engines=(*_BOTH, _COUPLED, _COUPLED_GPU, _GPU_SIMPLE)),
     _ras("RNGkEpsilon", ("k", "epsilon")),

@@ -19,6 +19,8 @@ refuse on any error. This slice has the rows that need no engine:
 - ``materials.boussinesq_range`` (warning): beta (T - T_ref) exceeds 0.1 inside the range.
 - ``materials.extrapolation`` (warning): the method's validity range does not cover the
   material's range.
+- ``materials.constant_in_run`` (info): a property varies over the range, and a run holds it at
+  its value at ``T_ref``.
 - ``materials.phase_forced`` (info): the phase is forced and the range crosses saturation at
   p_ref, so the values beyond it are metastable.
 
@@ -57,6 +59,8 @@ from stokes.physics.materials.model import KIND_PROPERTIES, PROPERTY_DIMENSIONS
 
 SEVERITIES: tuple[str, ...] = ("error", "warning", "info")
 GRID_POINTS = 51
+CONSTANT_WITHIN = 0.02
+"""A property that varies by less than this over the range is as good as constant in a run."""
 BOUSSINESQ_LIMIT = 0.1
 """Largest beta (T - T_ref) the Boussinesq approximation is trusted with [fu p1433]."""
 
@@ -69,6 +73,9 @@ class Finding:
     property: str | None
     message: str
     suggestion: str | None = None
+    fix: dict[str, Any] | None = None  # Any: JSON
+    """What one press can do about it: ``{label, command, params}``, or ``{label, property}`` when
+    only the user knows the value and the property to open is all there is to say."""
 
     def to_json(self) -> dict[str, Any]:  # Any: JSON
         return {
@@ -78,6 +85,7 @@ class Finding:
             "property": self.property,
             "message": self.message,
             "suggestion": self.suggestion,
+            "fix": self.fix,
         }
 
 
@@ -93,8 +101,21 @@ class _Report:
         message: str,
         prop: str | None = None,
         suggestion: str | None = None,
+        fix: dict[str, Any] | None = None,  # Any: JSON
     ) -> None:
-        self.findings.append(Finding(code, severity, self.material.id, prop, message, suggestion))
+        if fix is None and prop is not None:
+            fix = {"label": "Open", "property": prop}
+        self.findings.append(
+            Finding(code, severity, self.material.id, prop, message, suggestion, fix)
+        )
+
+    def state_fix(self, label: str, **values: float) -> dict[str, Any]:  # Any: JSON
+        """A fix that sets the material's state, in SI."""
+        return {
+            "label": label,
+            "command": "material.set_state",
+            "params": {"material": self.material.id, **values},
+        }
 
 
 def _structure(report: _Report, material: Node) -> list[str]:
@@ -151,6 +172,9 @@ def _state(report: _Report, material: Node, state: State) -> bool:
             f"{material.name} needs 0 < T_min < T_max and positive T_ref and p_ref; got "
             f"{state.T_min:g} K to {state.T_max:g} K, T_ref {state.T_ref:g} K, "
             f"p_ref {state.p_ref:g} Pa",
+            fix=report.state_fix("Swap the range", T_min=state.T_max, T_max=state.T_min)
+            if 0.0 < state.T_max < state.T_min
+            else None,
         )
     return ok
 
@@ -166,6 +190,13 @@ def _method(
             f"{prop} of {node.parent.name if node.parent else '?'} waits for a refit",
             prop,
             "run material.refit",
+            {
+                "label": "Fit again",
+                "command": "material.refit",
+                "params": {"material": report.material.id, "properties": [prop]},
+            }
+            if report.material.params.get("source") == "library"
+            else None,
         )
     if node.status == "failed":
         report.add("materials.evaluation", "error", str(node.meta.get("error", "failed")), prop)
@@ -175,7 +206,14 @@ def _method(
         catalogue.check_choice(spec, state.kind)
         validate(definition, spec, state)
     except NeedsMolarMass as exc:
-        report.add("materials.needs_molar_mass", "error", exc.message, prop, "set the molar mass")
+        report.add(
+            "materials.needs_molar_mass",
+            "error",
+            exc.message,
+            prop,
+            "set the molar mass",
+            {"label": "Set molar mass", "property": "molar_mass"},
+        )
         return False
     except InvalidMethod as exc:
         report.add("materials.invalid_method", "error", exc.message, prop)
@@ -223,9 +261,15 @@ def _warnings(report: _Report, definition: Definition, state: State) -> None:
                 f"approximation is trusted below {BOUSSINESQ_LIMIT}",
                 prop,
                 "narrow the range or use a temperature-dependent density",
+                report.state_fix(
+                    "Narrow the range",
+                    T_min=max(state.T_min, state.T_ref - 0.999 * BOUSSINESQ_LIMIT / abs(beta)),
+                    T_max=min(state.T_max, state.T_ref + 0.999 * BOUSSINESQ_LIMIT / abs(beta)),
+                ),
             )
     trusted = validity(definition)
     if trusted is not None and (trusted[0] > state.T_min or trusted[1] < state.T_max):
+        low, high = max(trusted[0], state.T_min), min(trusted[1], state.T_max)
         report.add(
             "materials.extrapolation",
             "warning",
@@ -233,6 +277,7 @@ def _warnings(report: _Report, definition: Definition, state: State) -> None:
             f"material's range is {state.T_min:g} K to {state.T_max:g} K",
             prop,
             "narrow the material's range or extend the method",
+            report.state_fix("Narrow the range", T_min=low, T_max=high) if low < high else None,
         )
 
 
@@ -266,7 +311,34 @@ def _library_rows(report: _Report, material: Node, state: State) -> None:
             f"{material.name} is forced {phase} from {state.T_min:g} K to {state.T_max:g} K; "
             f"it boils at {t_sat:g} K at {state.p_ref:g} Pa, so the values beyond are metastable",
             suggestion="narrow the range, or set phase auto",
+            fix=report.state_fix(
+                "Stop at saturation",
+                **({"T_max": t_sat} if phase == "liquid" else {"T_min": t_sat}),
+            ),
         )
+
+
+def _constant_in_run(
+    report: _Report, state: State, spread: dict[str, float], density_method: str
+) -> None:
+    """Say which curves a run does not follow: the solvers are written constants, evaluated at
+    T_ref (`stokes.run.snapshot`), whatever the method. The gas and Boussinesq densities are left
+    out, as the Solve settings' density model is what makes a run follow them."""
+    followed = {"density"} if density_method in ("ideal_gas", "boussinesq") else set()
+    curved = [
+        p for p, s in spread.items() if p in POSITIVE_PROPERTIES - followed and s > CONSTANT_WITHIN
+    ]
+    if not curved:
+        return
+    names = " and ".join(p.replace("_", " ") for p in curved)
+    worst = max(spread[p] for p in curved)
+    report.add(
+        "materials.constant_in_run",
+        "info",
+        f"a run holds {names} at the value for T_ref ({state.T_ref:g} K); the curve changes by up "
+        f"to {worst:.0%} over the range",
+        suggestion="set T_ref near the temperature the flow runs at",
+    )
 
 
 def check_material(material: Node, *, pending: Collection[str] = ()) -> list[Finding]:
@@ -293,6 +365,7 @@ def check_material(material: Node, *, pending: Collection[str] = ()) -> list[Fin
     if range_ok and usable:
         t = np.linspace(state.T_min, state.T_max, GRID_POINTS)
         p = np.full_like(t, state.p_ref)
+        spread: dict[str, float] = {}
         for prop in usable:
             try:
                 values = evaluate_all(definitions, state, [prop], t, p)[prop]
@@ -300,6 +373,11 @@ def check_material(material: Node, *, pending: Collection[str] = ()) -> list[Fin
                 report.add("materials.evaluation", "error", f"{prop}: {exc.message}", prop)
                 continue
             _values(report, prop, values, t)
+            flat = values if values.ndim == 1 else values[0]
+            if np.all(np.isfinite(flat)) and flat.min() > 0.0:
+                spread[prop] = float(flat.max() / flat.min() - 1.0)
             _warnings(report, definitions[prop], state)
+        held = definitions.get("density")
+        _constant_in_run(report, state, spread, held.method if held else "")
     order = {severity: rank for rank, severity in enumerate(SEVERITIES)}
     return sorted(report.findings, key=lambda f: order[f.severity])

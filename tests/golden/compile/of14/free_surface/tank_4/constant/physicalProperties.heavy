@@ -1,0 +1,13 @@
+FoamFile
+{
+    format          ascii;
+    class           dictionary;
+    location        "constant";
+    object          physicalProperties.heavy;
+}
+
+viscosityModel  constant;
+
+nu              1.00200400802e-06;
+
+rho             998.0;

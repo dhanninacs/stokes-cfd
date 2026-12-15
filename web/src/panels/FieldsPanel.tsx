@@ -8,15 +8,17 @@
  * state: the field, the range and the slice switch are view state in the store's `results` slice and are
  * never journaled.
  */
+import RunCompare from "./RunCompare";
+import HeatBalanceSummary from "./HeatBalanceSummary";
 import StreamsSummary from "./StreamsSummary";
 import { useEffect, useId, useMemo, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { ChevronsUpDown, CircleAlert, ClipboardCopy, Download, ImageDown, LoaderCircle, RefreshCw } from "lucide-react";
+import { ChevronsUpDown, CircleAlert, Clapperboard, ClipboardCopy, Download, ImageDown, LoaderCircle, RefreshCw } from "lucide-react";
 import { Button, Switch } from "../components/ui";
 import { Tooltip } from "../components/Tooltip";
 import { collectParts } from "../state/parts";
 import { BAND_CHOICES, SMOOTH, bandCount, hasPercentiles, setBandCount } from "./fieldsModel";
 import { type ColormapId } from "../state/colormap";
-import { RANGE_MODE_WORDS, chooseRange, legendOf, rangeModeOf, setManualEnd, setMap, setClip, setReverse, type RangeChoice } from "./legendModel";
+import { RANGE_MODE_WORDS, chooseRange, dropReadout, legendOf, rangeModeOf, setManualEnd, setMap, setClip, setReverse, type RangeChoice } from "./legendModel";
 import { fadeAvailable, fadeTargets } from "./fadeResults";
 import { useStore } from "../state/store";
 import { placeOf } from "../workspace/geometry";
@@ -42,22 +44,32 @@ import FieldPicker from "./FieldPicker";
 import ColormapPicker from "./ColormapPicker";
 import { fitRange } from "../guided/fitRange";
 import TimeBlock from "../guided/TimeBlock";
+import FreeSurfaceResults from "./FreeSurfaceResults";
+import ViewsMenu from "../guided/ViewsMenu";
 import { prettyUnits } from "./variablesModel";
 import SlicesSection from "./SlicesSection";
 import IsoSection from "./IsoSection";
 import { copyTableText, saveTextFile } from "./monitorsExport";
-import { FLOW_UNITS, atTimeText, csvFileName, dropSymbol, csvText, monitorRows, pressureDrop, runForMonitors, tableText } from "./monitorsModel";
+import { FLOW_UNITS, atTimeText, csvFileName, dropSymbol, csvText, monitorPressureUnits, monitorRows, pressureDrop, runForMonitors, tableText } from "./monitorsModel";
 import { useMonitorsAt } from "./monitorsAt";
+import ForcesReadout from "./monitors/ForcesReadout";
+import MonitorReadings from "./monitors/MonitorReadings";
 import TimeScopeChoice from "./TimeScopeChoice";
+import ExtremesSection from "./ExtremesReadout";
 import ProbePanel from "./ProbePanel";
 import ArrowsSection from "./ArrowsSection";
+import PlotsSection from "./PlotsSection";
 import ReportSection from "./ReportSection";
+import { openAnimationDialog } from "./AnimationDialog";
 import { openExportDialog } from "./ExportImageDialog";
 import LODSection from "./LODSection";
 import StreamlineSection from "./StreamlineSection";
 import ResidualPlot from "./ResidualPlot";
 import { findSolverSettings, formatResidual, residualTarget } from "./runPanelModel";
 import { Note } from "../components/Note";
+
+/** The Full panel keeps no streamline seeds or first-picture default of its own for the saved views to tell. */
+const NOTHING = (): void => undefined;
 
 function update(change: (live: ResultsLive) => ResultsLive): void {
   useStore.setState((s) => {
@@ -242,14 +254,15 @@ function MapSection({ map, reverse, disabled, onMap, onReverse }: { map: Colorma
  * shows, as it does on the empty Results stage.
  */
 const SECTION_PARTS: Record<string, readonly string[]> = {
-  "results-field": ["field", "map", "bands", "range", "fade"],
+  "results-field": ["field", "map", "bands", "range", "fade", "extremes"],
   "results-slice": ["slice", "slices", "iso"],
-  "results-residuals": ["residuals"],
-  "results-monitors": ["monitors"],
+  "results-residuals": ["residuals", "compare"],
+  "results-monitors": ["monitors", "compare"],
   "results-arrows": ["arrows"],
   "results-streamlines": ["streamlines"],
-  "results-probe": ["probe"],
+  "results-probe": ["probe", "extremes"],
   "results-report": ["report"],
+  "results-plots": ["plots"],
   "results-lod": ["lod"],
 };
 
@@ -285,7 +298,7 @@ export default function FieldsPanel({ section }: { section?: string } = {}) {
   const atTime = useMonitorsAt(shownRun);
   const monitors = atTime.monitors;
   const monitorsWhen = atTimeText(shownRun?.transient === true, atTime.at, atTime.last, shownRun?.endTime ?? null);
-  const pUnits = fieldUnits(data, "p");
+  const pUnits = monitorPressureUnits(monitors, fieldUnits(data, "p"));
   const rows = useMemo(() => monitorRows(monitors), [monitors]);
   const drop = useMemo(() => pressureDrop(monitors, pUnits), [monitors, pUnits]);
   const copyTable = async () => {
@@ -332,6 +345,7 @@ export default function FieldsPanel({ section }: { section?: string } = {}) {
           </Button>
         </div>
         {/* A transient run's times, as on the Guided card: Full mode steps and plays them here too. */}
+        <FreeSurfaceResults />
         <TimeBlock ws="results-time" />
       </section>
 
@@ -370,7 +384,11 @@ export default function FieldsPanel({ section }: { section?: string } = {}) {
 
       {shown("bands") && <BandSection disabled={!colouring} bands={view.bands} onChange={(n) => update((live) => setView(live, setBandCount(live.view, n)))} />}
 
+      {shown("extremes") && <ExtremesSection />}
+
       {shown("probe") && <ProbePanel />}
+
+      {shown("plots") && <PlotsSection />}
 
       {shown("streamlines") && <StreamlineSection />}
 
@@ -381,12 +399,21 @@ export default function FieldsPanel({ section }: { section?: string } = {}) {
       {shown("report") && <ReportSection />}
 
       {shown("report") && (
-        <section className="mesh-section" aria-label="Image" data-ws="results-image">
-          <div className="section-title">Image</div>
+        <section className="mesh-section" aria-label="Pictures" data-ws="results-image">
+          <div className="section-title">Pictures</div>
           <Tooltip label={data === null ? "Show the results first" : "Save the view as a PNG at print resolution, with the legend and scale bar"} side="top">
             <span>
               <Button aria-label="Export image" onClick={openExportDialog} disabled={data === null} data-ws="export-image-open">
                 <ImageDown size={13} aria-hidden="true" /> Export image…
+              </Button>
+            </span>
+          </Tooltip>
+          {/* The saved views (camera, field, range, looks) of the Guided card, here too. */}
+          {data !== null && <ViewsMenu stream={null} onStream={NOTHING} onTouch={NOTHING} label="Saved views ▾" />}
+          <Tooltip label={data === null ? "Show the results first" : "Save the time, an orbit, a slice sweep or a moving iso value as pictures and a video"} side="top">
+            <span>
+              <Button aria-label="Export animation" onClick={() => openAnimationDialog()} disabled={data === null} data-ws="export-animation-open">
+                <Clapperboard size={13} aria-hidden="true" /> Export animation…
               </Button>
             </span>
           </Tooltip>
@@ -453,8 +480,9 @@ export default function FieldsPanel({ section }: { section?: string } = {}) {
       {shown("residuals") && (
         <section className="mesh-section" aria-label="Residuals" data-ws="results-residuals">
           <div className="section-title">Residuals</div>
-          {/* The chart is drawn only while the Results stage is in front: every tab of the slot is mounted, and the Solve panel and the drawer draw the same series. */}
-          {stage === "Results" && plotRun !== null && series !== null && series.iterations.length > 0 ? (
+          {/* In the whole panel the chart is drawn only while the Results stage is in front: every tab of the slot is mounted, and the
+              Solve panel and the drawer draw the same series. A page opened from the tree is on screen whatever the stage. */}
+          {(section !== undefined || stage === "Results") && plotRun !== null && series !== null && series.iterations.length > 0 ? (
             <>
               <ResidualPlot series={series} target={residualTarget(settings)} transient={plotRun.transient === true} />
               <dl className="mesh-counts" aria-label="Final residuals" data-ws="results-final">
@@ -471,7 +499,7 @@ export default function FieldsPanel({ section }: { section?: string } = {}) {
               </dl>
             </>
           ) : (
-            <Note className="mesh-hint" tip="The residuals of the newest run appear here, with the convergence target as a dashed line.">No run yet</Note>
+            <Note className="mesh-hint" tip="The residuals of the newest run appear here, with the convergence target as a dashed line.">{newest === null ? "No run yet" : "No residuals for this run"}</Note>
           )}
         </section>
       )}
@@ -479,7 +507,9 @@ export default function FieldsPanel({ section }: { section?: string } = {}) {
       {shown("monitors") && (
         <section className="mesh-section" aria-label="Monitors" data-ws="results-monitors">
           <div className="section-title">Monitors</div>
+          <MonitorReadings run={shownRun} />
           <StreamsSummary run={shownRun?.id ?? null} />
+          <HeatBalanceSummary run={shownRun?.id ?? null} />
           {rows.length > 0 ? (
             <table className="mesh-quality" aria-label="Monitors of the run" data-ws="monitors-table">
               <thead>
@@ -518,7 +548,7 @@ export default function FieldsPanel({ section }: { section?: string } = {}) {
               <span className="muted">
                 Pressure drop, {drop.inlet} to {drop.outlet}
               </span>
-              <span className="mesh-q-value">{`${dropSymbol(drop.units)} ${drop.text}`}</span>
+              <span className="mesh-q-value" title={drop.kinematic === undefined ? undefined : dropReadout(drop.kinematic, "m2/s2", shownRun?.density ?? null).detail}>{`${dropSymbol(drop.units)} ${drop.text}`}</span>
             </p>
           )}
           <div className="mesh-actions">
@@ -531,6 +561,14 @@ export default function FieldsPanel({ section }: { section?: string } = {}) {
               Export CSV
             </Button>
           </div>
+          <ForcesReadout run={shownRun} />
+        </section>
+      )}
+
+      {shown("compare") && (
+        <section className="mesh-section" aria-label="Compare runs" data-ws="results-compare">
+          <div className="section-title">Compare runs</div>
+          <RunCompare />
         </section>
       )}
 

@@ -21,6 +21,7 @@ import { findNode, useStore } from "../../state/store";
 import { buildDataset, type Dataset } from "./dataset";
 import { loadConversions, type UnitPair } from "./conversions";
 import { categoryLabels, chooseStudy, groupNodes, studyContaining } from "./study";
+import { endedText } from "./runEngine";
 import { countRows, readPareto, readPointEvent, readResults, type ParetoResult, type PointEvent, type PointRow, type StudyResults } from "./types";
 
 export interface ExploreState {
@@ -40,6 +41,8 @@ export interface ExploreState {
   selected: ReadonlySet<number>;
   /** The point a shift-click range starts from. */
   anchor: number | null;
+  /** What the running point is doing (`study.step`), for a study that runs the case; null otherwise. */
+  step: { index: number; step: string } | null;
 
   refresh(): Promise<void>;
   /** Replace the selection; `anchor` is the point a later range extends from. */
@@ -66,6 +69,7 @@ export const useExplore = create<ExploreState>((set, get) => ({
   updating: 0,
   selected: NO_SELECTION,
   anchor: null,
+  step: null,
 
   refresh: () => refresh(),
 
@@ -145,7 +149,7 @@ function client(): StokesClient | null {
 }
 
 function cleared(studyId: string | null): Partial<ExploreState> {
-  return { studyId, results: null, dataset: null, pareto: null, paretoError: null, error: null, loading: false, selected: NO_SELECTION, anchor: null };
+  return { studyId, results: null, dataset: null, pareto: null, paretoError: null, error: null, loading: false, selected: NO_SELECTION, anchor: null, step: null };
 }
 
 function message(err: unknown): string {
@@ -256,6 +260,9 @@ function syncStudy(): void {
 }
 
 // ---------------------------------------------------------------------------------------------- events
+/** The studies this window started whose points are still being solved. */
+export const solving = new Set<string>();
+
 const pointQueue = new Map<number, PointEvent>();
 let frame = 0;
 
@@ -325,7 +332,20 @@ function onEvent(event: string, data: Record<string, unknown>): void {
         refreshSoon(0);
       }
       return;
+    case "study.step":
+      if (isStudy(data) && typeof data.index === "number" && typeof data.step === "string") useExplore.setState({ step: { index: data.index, step: data.step } });
+      return;
     case "study.updated":
+      // A study that runs the case ends long after the press that started it: its end is said here.
+      if (typeof data.study === "string" && solving.delete(data.study)) {
+        const ended = endedText(data);
+        useStore.getState().pushToast(ended.kind, ended.text);
+      }
+      if (isStudy(data)) {
+        useExplore.setState({ step: null });
+        refreshSoon();
+      }
+      return;
     case "study.cleared":
       if (isStudy(data)) refreshSoon();
       return;

@@ -7,8 +7,10 @@ recreates the same change, including generated node ids, in another session.
 
 from __future__ import annotations
 
+import contextlib
 import copy
 from abc import ABC, abstractmethod
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
@@ -336,14 +338,41 @@ class UndoStack:
         self._undo: list[Command] = []
         self._redo: list[Command] = []
         self._limit = limit
+        self._group: list[Command] | None = None
+
+    @contextlib.contextmanager
+    def grouped(self, label: str, project: Project) -> Iterator[None]:
+        """Make everything pushed in the block one undo step named ``label``. When the block
+        raises, what it pushed is taken back and the history is as it was."""
+        if self._group is not None:  # inside another group: part of that one's step
+            yield
+            return
+        group: list[Command] = []
+        self._group = group
+        try:
+            yield
+        except BaseException:
+            for command in reversed(group):
+                command.revert(project)
+            raise
+        finally:
+            self._group = None
+        if group:
+            self._keep(Composite(label=label, commands=group, applied=len(group)))
 
     def push(self, command: Command, project: Project) -> Any:
         result = command.apply(project)
+        if self._group is not None:
+            self._group.append(command)
+        else:
+            self._keep(command)
+        return result
+
+    def _keep(self, command: Command) -> None:
         self._undo.append(command)
         if len(self._undo) > self._limit:
             del self._undo[0]
         self._redo.clear()
-        return result
 
     def undo(self, project: Project) -> Command | None:
         if not self._undo:
@@ -364,6 +393,21 @@ class UndoStack:
     def clear(self) -> None:
         self._undo.clear()
         self._redo.clear()
+
+    @property
+    def top(self) -> Command | None:
+        """The step undo would take back next (a marker for :meth:`steps_since`)."""
+        return self._undo[-1] if self._undo else None
+
+    def steps_since(self, marker: Command | None) -> int | None:
+        """How many steps were pushed on top of ``marker`` (None: the stack was empty then);
+        None when ``marker`` is no longer in the history (undone past it, or trimmed)."""
+        if marker is None:
+            return len(self._undo)
+        for depth, command in enumerate(reversed(self._undo)):
+            if command is marker:
+                return depth
+        return None
 
     @property
     def can_undo(self) -> bool:

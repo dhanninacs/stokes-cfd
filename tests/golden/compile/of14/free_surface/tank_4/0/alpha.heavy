@@ -1,0 +1,37 @@
+FoamFile
+{
+    format          ascii;
+    class           volScalarField;
+    location        "0";
+    object          alpha.heavy;
+}
+
+dimensions      [0 0 0 0 0 0 0];
+
+internalField   uniform 0.0;
+
+boundaryField
+{
+    inlet
+    {
+        type            fixedValue;
+        value           uniform 1.0;
+    }
+    top
+    {
+        type            inletOutlet;
+        inletValue      uniform 0.0;
+        value           uniform 0.0;
+    }
+    walls
+    {
+        type            contactAngle;
+        theta0          45.0;
+        limit           gradient;
+        value           uniform 0.0;
+    }
+    floor
+    {
+        type            zeroGradient;
+    }
+}

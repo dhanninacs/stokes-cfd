@@ -18,6 +18,7 @@ import { usePrepareMenu } from "../app/PrepareMenu";
 import { useAssignMenu } from "../panels/AssignMenu";
 import { useGenerateState } from "../panels/meshRun";
 import { pressRun, useRunButton } from "../panels/runControl";
+import { isPatchHidden } from "../viewport/hiddenNodes";
 import { panelShown } from "./geometry";
 import { useShortcut } from "./keymap";
 import { useWorkspace } from "./store";
@@ -38,8 +39,9 @@ function Task({ label, icon, action, onClick, disabled, why, active, chevron }: 
 
 function PatchTasks() {
   const patch = useStore((s) => s.selectedPatch);
-  const isolated = useStore((s) => s.isolatedPatch !== null);
-  const hidden = useStore((s) => s.selectedPatch !== null && s.hiddenPatches.includes(s.selectedPatch));
+  const isolated = useStore((s) => s.isolatedPatches.length > 0);
+  const selected = useStore((s) => s.selectedPatch !== null || s.selection.ids.length > 0 || s.picked.bodies.length > 0 || Object.keys(s.picked.faces).length > 0);
+  const hidden = useStore((s) => isPatchHidden(s.selectedPatch, s));
   const treeShown = useWorkspace((s) => panelShown(s.document.layout, "tree"));
   const assign = useAssignMenu();
   const nothingToAssignTo = "Pick faces or bodies, or select a patch";
@@ -54,7 +56,7 @@ function PatchTasks() {
         onClick={(e) => assign.open(e.currentTarget)}
       />
       <Task label={isolated ? "Show all" : "Isolate"} icon={<Eye size={14} />} action="selection.isolate" active={isolated} onClick={() => runAction("selection.isolate")} />
-      <Task label={hidden ? "Show" : "Hide"} icon={<EyeOff size={14} />} action="selection.hide" disabled={!patch} why="Select a patch in the viewport first" onClick={() => runAction("selection.hide")} />
+      <Task label={hidden ? "Show" : "Hide"} icon={<EyeOff size={14} />} action="selection.hide" disabled={!selected} why="Select a body first" onClick={() => runAction("selection.hide")} />
       <Task
         label="Rename"
         icon={<Pencil size={14} />}

@@ -75,6 +75,7 @@ PROFILED: Mapping[str, tuple[str, ...]] = MappingProxyType(
     {
         "velocity_inlet": ("velocity", "temperature"),
         "mass_flow_inlet": ("mass_flow", "temperature"),
+        "volume_flow_inlet": ("volume_flow", "temperature"),
         "pressure_outlet": ("pressure",),
     }
 )
@@ -85,6 +86,7 @@ VALUE_DIMENSIONS: Mapping[str, str] = MappingProxyType(
     {
         "velocity": "velocity",
         "mass_flow": "mass_flow",
+        "volume_flow": "volume_flow",
         "pressure": "pressure",
         "temperature": "temperature",
     }
@@ -95,6 +97,7 @@ DIFFERENCE_DIMENSIONS: Mapping[str, str] = MappingProxyType(
     {
         "velocity": "velocity",
         "mass_flow": "mass_flow",
+        "volume_flow": "volume_flow",
         "pressure": "pressure",
         "temperature": "temperature_difference",
     }
@@ -104,7 +107,13 @@ whose difference reads an offset unit (degC, degF) as the size of its degree
 (``stokes.units.to_si``). The SI unit is the same (K), so the stored form does not change."""
 
 VALUE_RULES: Mapping[str, str] = MappingProxyType(
-    {"velocity": "positive", "mass_flow": "positive", "pressure": "any", "temperature": "positive"}
+    {
+        "velocity": "positive",
+        "mass_flow": "positive",
+        "volume_flow": "positive",
+        "pressure": "any",
+        "temperature": "positive",
+    }
 )
 """What the catalogue's rule means for a profile: the time-mean of a ``positive`` flow keeps the
 rule (the flow may still reverse for part of a cycle, a warning of the set-up check), and a

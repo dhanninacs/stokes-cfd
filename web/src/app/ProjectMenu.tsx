@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ChevronDown,
   Clock,
   Copy,
-  Download,
   FilePlus,
   FolderOpen,
   Import,
@@ -11,8 +10,13 @@ import {
   SaveAll,
   Server,
   Settings2,
-  X,
-} from "lucide-react";
+  X,} from "lucide-react";
+import { BookmarkPlus, CopyPlus, LayoutTemplate } from "lucide-react";
+import { openDuplicate } from "./DuplicateDialog";
+import { openSaveTemplate } from "../setup/SaveTemplateDialog";
+import { openTemplateDialog } from "../setup/TemplateDialog";
+import { usePending } from "../setup/templateModel";
+import { useTemplates } from "../setup/useTemplates";
 import type { ProjectInfo } from "../api/types";
 import { useStore } from "../state/store";
 import { Menu, type MenuItemSpec } from "../components/Menu";
@@ -22,16 +26,17 @@ import { OpenProjectDialog, type RecentProject, type SampleInfo } from "../compo
 import { PromptDialog } from "../components/PromptDialog";
 import { useShortcut } from "../workspace/keymap";
 import { useWorkspace } from "../workspace/store";
-import { findMeshNodes, readResult } from "../panels/meshPanelModel";
 import { currentScene } from "../viewport/scene";
 import { registerAction, runAction } from "./actions";
 import { host } from "./host";
 import { setImportHandler } from "./importBridge";
 import { afterCreate } from "./newProjectOutcome";
+import { useExportMenu } from "./useExportMenu";
+import { locatedPaths, projectDigest, setProjectDropHandler, type DroppedFolder } from "./projectDrop";
 import { uploadForImport, useUpload } from "./upload";
 import { acceptList, DEFAULT_MAX_UPLOAD_BYTES, importCancelledText, maxUploadBytes, sameProject } from "./uploadModel";
 
-type Prompt = "new" | "open" | "save-as" | "save-copy" | "close" | "import-geometry" | "units";
+type Prompt = "new" | "open" | "save-as" | "close" | "import-geometry" | "units";
 
 /** One entry of `geometry.formats`: a format, its suffixes and where its units come from. */
 interface FormatSpec {
@@ -84,7 +89,7 @@ function formatOf(formats: FormatSpec[], path: string): FormatSpec | null {
   return formats.find((f) => f.suffixes.some((s) => s.toLowerCase() === suffix)) ?? null;
 }
 
-/** The `PromptDialog` rows. `new`, `close` and `save-copy` have their own dialogs and are absent. */
+/** The `PromptDialog` rows. `close` has its own dialog and is absent. */
 const PROMPTS: Partial<Record<Prompt, { title: string; label: string; placeholder: string; help: string; confirm: string }>> = {
   new: {
     title: "New project",
@@ -148,18 +153,6 @@ export default function ProjectMenu() {
   /** The server's base URL, for the thumbnail route - "" until the client exists, which
    *  leaves the placeholders in place rather than a broken image. */
   const apiBase = useStore((s) => s.client?.apiBase ?? "");
-  /**
-   * **What Export can act on, so its entries can say why they are off** (the menu spec: "entries are
-   * disabled with a reason when there is nothing to export"). `geometry.export_stl` takes tags or
-   * parts and needs at least one; the mesh and case entries need a mesh result.
-   */
-  const parts = useStore((s) => s.parts);
-  const partCount = Object.keys(parts).length;
-  const tree = useStore((s) => s.tree);
-  // `findMeshNodes` is the panel's own accessor for the mesh settings and its latest result, so the
-  // menu and the Mesh panel cannot disagree about whether a mesh exists.
-  const meshView = useMemo(() => readResult(findMeshNodes(tree).result), [tree]);
-  const hasMesh = meshView !== null && meshView.phase === "done" && !meshView.error;
   /** The session token, which an `<img>` can only carry in the query string. */
   const token = useStore((s) => s.client?.token ?? "");
 
@@ -172,6 +165,7 @@ export default function ProjectMenu() {
   const execute = useStore((s) => s.execute);
   const select = useStore((s) => s.select);
   const pushToast = useStore((s) => s.pushToast);
+  const templates = useTemplates();
   const [open, setOpen] = useState(false);
   const [prompt, setPrompt] = useState<Prompt | null>(null);
   // **The New dialog's data comes from the server**: the projects folder it defaults to, and the
@@ -209,6 +203,9 @@ export default function ProjectMenu() {
     },
     [execute],
   );
+  /** The Export entries and their dialog; Save a copy asks its name and folder through it too. */
+  const exporting = useExportMenu(loadFolder);
+  const openExport = exporting.open;
   const [newDefaults, setNewDefaults] = useState<{ folder: string; path: string; exists: boolean; problem: string | null }>({
     folder: "",
     path: "",
@@ -231,6 +228,8 @@ export default function ProjectMenu() {
   const picking = useRef(false);
   /** The chosen file waiting for its units: a format that declares none (BREP, STL, OBJ, 3MF). */
   const awaitingUnits = useRef<string | null>(null);
+  /** A dropped project waiting for the answer about unsaved work; null when Close is only a close. */
+  const afterClose = useRef<string | null>(null);
 
   /** Runs a project command; `execute` has already logged a failure and raised its toast. */
   const run = useCallback(
@@ -307,6 +306,7 @@ export default function ProjectMenu() {
     if (folder) params.path = `${folder.replace(/\/+$/, "")}/${values.name}`;
     const created = Boolean(await run("project.new", params, (info) => `Created project ${info.name}`));
     if (afterCreate(created).closeDialog) {
+      usePending.setState({ project: useStore.getState().project?.path ?? "", template: values.template });
       switched();
       select(null);
       setPrompt(null);
@@ -353,19 +353,6 @@ export default function ProjectMenu() {
   const saveAs = useCallback((path: string) => run("project.save", { path }, (info) => `Saved to ${info.path ?? path}`), [run]);
 
   /**
-   * **`Save a copy` stays where it is** (the menu spec): `project.save_copy` copies the whole
-   * project - imports, cache, runs, cases - and does NOT switch the session to it.
-   *
-   * This is also the entry the busy refusal names: `saveAs` is refused while a run is in flight,
-   * and "use Save a copy" is only actionable if the entry exists beside it.
-   */
-  const saveCopy = useCallback(
-    (folder: string, name: string) =>
-      run("project.save_copy", { path: folder, name }, () => `Copy saved to ${folder}`),
-    [run],
-  );
-
-  /**
    * **Close asks about unsaved work first** (menu spec rule 2), because a project with model changes
    * that simply vanished is the one loss a user cannot undo.
    *
@@ -384,24 +371,12 @@ export default function ProjectMenu() {
 
   /** Asks for a folder: the host's native dialog when there is one, else the in-app prompt. */
   const askPath = useCallback(
-    (which: "open" | "save-as" | "save-copy") => {
+    (which: "open" | "save-as") => {
       if (!host.canPickFolders) {
         setPrompt(which);
         return;
       }
       const start = project?.path ?? "";
-      if (which === "save-copy") {
-        // **A copy is not a switch**, so the dialog asks where to put it and nothing about the
-        // session changes. `project.save_copy` names the destination; the name stays the project's.
-        const where = host.pickSaveFolder(
-          "Save a copy in",
-          `${project?.name ?? "project"}-copy`,
-        );
-        void where.then((folder) => {
-          if (folder) void saveCopy(folder, project?.name ?? "project");
-        });
-        return;
-      }
       const picked = which === "open" ? host.pickFolder("Open project", start) : host.pickSaveFolder("Save project as", start || `${project?.name ?? "project"}.stokes`);
       void picked.then((path) => {
         if (!path) return;
@@ -436,26 +411,6 @@ export default function ProjectMenu() {
       useStore.getState().log("info", `the project thumbnail was not stored: ${String(error).slice(0, 120)}`);
     });
   }, [execute]);
-
-  /**
-   * Export one STL per part, into the project's `exports/` folder.
-   *
-   * `geometry.export_stl` takes tags or parts and writes INTO the project - the spec's "the OpenFOAM
-   * case folder" and the CSV/data entries are not built yet, so they are listed disabled with a
-   * reason rather than left out: an entry that vanishes teaches a user nothing, and one that says
-   * why teaches them what to do.
-   */
-  const exportParts = useCallback(() => {
-    const ids = Object.keys(parts);
-    void run(
-      "geometry.export_stl",
-      { path: "parts", parts: ids },
-      (info) => {
-        const files = (info as unknown as { files?: unknown[] }).files ?? [];
-        return `Exported ${files.length} STL file${files.length === 1 ? "" : "s"}`;
-      },
-    );
-  }, [parts, run]);
 
   const save = useCallback(() => {
     if (!hasProject) return;
@@ -588,6 +543,34 @@ export default function ProjectMenu() {
   }, [importGeometry]);
 
 
+  /**
+   * A project folder dropped on the window. Unsaved work is asked about first, as Close does; a folder the
+   * server does not know opens the Open dialog, where it can be browsed to.
+   */
+  const openDropped = useCallback(
+    async (folder: DroppedFolder) => {
+      let paths: string[];
+      try {
+        paths = locatedPaths(await execute("project.locate", { name: folder.name, sha256: await projectDigest(folder) }, { silent: true }));
+      } catch {
+        pushToast("error", `${folder.name} could not be read as a Stokes project.`);
+        return;
+      }
+      if (paths.length !== 1) {
+        pushToast("info", paths.length === 0 ? `Browse to ${folder.name}: a dropped folder does not say where it is.` : `There are ${paths.length} identical copies of ${folder.name}. Choose one.`);
+        refreshLists();
+        setPrompt("open");
+        return;
+      }
+      if (hasProject && dirty) {
+        afterClose.current = paths[0];
+        setPrompt("close");
+      } else void openProject(paths[0]);
+    },
+    [execute, pushToast, refreshLists, hasProject, dirty, openProject],
+  );
+  useEffect(() => setProjectDropHandler((folder) => void openDropped(folder)), [openDropped]);
+
   // A file dropped on the viewport comes through the same upload as the picker's.
   useEffect(() => setImportHandler((file) => void importUploaded(file)), [importUploaded]);
 
@@ -599,11 +582,14 @@ export default function ProjectMenu() {
       registerAction("project.saveAs", () => {
         if (hasProject) askPath("save-as");
       }),
+      registerAction("project.saveCopy", () => {
+        if (hasProject) openExport("copy");
+      }),
       registerAction("project.open", () => askPath("open")),
       registerAction("project.importStep", importGeometry),
     ];
     return () => stops.forEach((stop) => stop());
-  }, [save, hasProject, askPath, importGeometry]);
+  }, [save, hasProject, askPath, openExport, importGeometry]);
 
   const openKeys = useShortcut("project.open");
   const importKeys = useShortcut("project.importStep");
@@ -671,8 +657,13 @@ export default function ProjectMenu() {
       // refusal says "use Save a copy" - so this must be reachable for that sentence to mean
       // anything.
       disabled: !hasProject,
-      onSelect: () => askPath("save-copy"),
+      // The session stays in this project: the copy is written and left where it is.
+      onSelect: () => openExport("copy"),
     },
+    { id: "duplicate", label: "Duplicate…", icon: <CopyPlus size={14} />, disabled: !hasProject, description: "A second project with everything, or the set-up alone.", onSelect: () => project && openDuplicate(project.name, null) },
+    { type: "separator", id: "sep-template" },
+    { id: "template", label: "Set-up template…", icon: <LayoutTemplate size={14} />, disabled: !hasProject, description: "Set up a kind of case in one step, after you have read it.", onSelect: () => openTemplateDialog() },
+    { id: "template-save", label: "Save set-up as template…", icon: <BookmarkPlus size={14} />, disabled: !hasProject, description: "Keep this set-up for another geometry.", onSelect: openSaveTemplate },
     { type: "separator", id: "sep-close" },
     {
       id: "close",
@@ -687,48 +678,7 @@ export default function ProjectMenu() {
     },
     // Settings needs no project: it is the user's, not the project's.
     { type: "separator", id: "sep-export" },
-    {
-      id: "export",
-      label: "Export",
-      icon: <Download size={14} />,
-      description: "Write files into the project folder.",
-      items: [
-        {
-          id: "export-stl",
-          label: "Part STL…",
-          // **Disabled with a reason, not hidden** (the spec): an entry that disappears when it
-          // cannot run leaves a user wondering whether they imagined it.
-          disabled: partCount === 0,
-          description:
-            partCount === 0
-              ? "There are no parts to export yet."
-              : `One STL for each of the ${partCount} parts, in exports/parts/.`,
-          onSelect: exportParts,
-        },
-        {
-          id: "export-mesh",
-          label: "Mesh (OpenFOAM polyMesh)…",
-          disabled: true,
-          description: hasMesh
-            ? "Writing the case folder is not built yet."
-            : "Generate a mesh first.",
-        },
-        {
-          id: "export-case",
-          label: "OpenFOAM case folder…",
-          disabled: true,
-          description: hasMesh
-            ? "Writing the case folder is not built yet."
-            : "Generate a mesh and a case first.",
-        },
-        {
-          id: "export-results",
-          label: "Results as CSV…",
-          disabled: true,
-          description: "Exporting result data is not built yet; the Reports drawer shows the numbers.",
-        },
-      ],
-    },
+    exporting.item,
     { type: "separator", id: "sep-settings" },
     { id: "settings", label: "Settings…", icon: <Settings2 size={14} />, hint: settingsKeys.hint, onSelect: () => runAction("app.settings") },
   ];
@@ -737,9 +687,17 @@ export default function ProjectMenu() {
   // `new` (New project), `open` (the project browser) and `close` (the dirty prompt). Measured with
   // `open` missing from this list: the file-prompt dialog drew ON TOP of the browser and swallowed
   // every click, so the Samples tab could not be reached at all.
-  const spec = prompt && !["new", "open", "close"].includes(prompt) ? PROMPTS[prompt] : null;
+  const spec = prompt && !["new", "open", "close"].includes(prompt) ? (PROMPTS[prompt] ?? null) : null;
   const initial = prompt === "units" ? importUnit : prompt === "save-as" && project ? (project.path ?? `${project.name}.stokes`) : "";
+  /** Leaves the open project: for the one that was dropped, else for the start screen. */
+  const leave = () => {
+    const next = afterClose.current;
+    afterClose.current = null;
+    if (next !== null) void openProject(next);
+    else void run("project.close", {}, () => "Project closed");
+  };
   const cancel = () => {
+    afterClose.current = null;
     // The units question is the one prompt with a file waiting behind it: backing out of it ends an import, and says so.
     const waiting = awaitingUnits.current;
     awaitingUnits.current = null;
@@ -805,7 +763,7 @@ export default function ProjectMenu() {
         <div
           className="scrim"
           onPointerDown={(e) => {
-            if (e.target === e.currentTarget) setPrompt(null);
+            if (e.target === e.currentTarget) cancel();
           }}
         >
           <div className="dialog glass" role="dialog" aria-modal="true" aria-labelledby="close-title">
@@ -816,7 +774,7 @@ export default function ProjectMenu() {
               Closing without saving loses your changes.
             </p>
             <div className="flex justify-end gap-2">
-              <button type="button" className="btn no-drag" onClick={() => setPrompt(null)}>
+              <button type="button" className="btn no-drag" onClick={cancel}>
                 Cancel
               </button>
               <button
@@ -825,7 +783,7 @@ export default function ProjectMenu() {
                 data-ws="close-discard"
                 onClick={() => {
                   setPrompt(null);
-                  void run("project.close", {}, () => "Project closed");
+                  leave();
                 }}
               >
                 Don't save
@@ -837,10 +795,13 @@ export default function ProjectMenu() {
                 onClick={() => {
                   setPrompt(null);
                   if (hasPath) {
-                    void run("project.save", {}, () => "Saved").then(() => {
-                      void run("project.close", {}, () => "Project closed");
+                    // Only a save that worked may leave: a failed one would lose the work it was asked to keep.
+                    void run("project.save", {}, () => "Saved").then((ok) => {
+                      if (ok) leave();
+                      else afterClose.current = null;
                     });
                   } else {
+                    afterClose.current = null;
                     askPath("save-as");
                   }
                 }}
@@ -879,6 +840,7 @@ export default function ProjectMenu() {
         defaultFolder={newDefaults.folder}
         resolvedPath={newDefaults.path}
         collides={newDefaults.exists}
+        templates={templates}
         problem={newDefaults.problem}
         // **Browse is always offered.** With a native host dialog it opens that; without one - the
         // browser, which is where the owner works - it opens the in-app browser over
@@ -901,6 +863,7 @@ export default function ProjectMenu() {
         onSubmit={create}
         onCancel={cancel}
       />
+      {exporting.dialog}
       <PromptDialog
         key={prompt ?? "none"}
         open={spec !== null}

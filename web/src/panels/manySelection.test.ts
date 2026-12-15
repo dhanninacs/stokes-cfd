@@ -10,8 +10,11 @@ import { bulkActionsFor, bulkCall, editableParameters, fieldValues, manyTitle, s
  * Pure, so the pane has no judgement of its own and these can be checked without a browser.
  */
 describe("bulkActionsFor", () => {
-  it("offers show, hide and delete for anything", () => {
-    expect(bulkActionsFor(["boundary"])).toEqual(["show", "hide", "delete"]);
+  it("offers show, hide and isolate for anything drawn, and delete", () => {
+    expect(bulkActionsFor(["boundary"])).toEqual(["show", "hide", "isolate", "delete"]);
+    expect(bulkActionsFor(["part", "part"])).toContain("isolate");
+    // A material is drawn nowhere, so there is nothing to hide.
+    expect(bulkActionsFor(["part", "material"])).toEqual(["delete"]);
   });
 
   it("offers 'In simulation' only when EVERY row is a part", () => {
@@ -40,6 +43,7 @@ describe("manyTitle", () => {
 
   it("says '2 items' for a mixed selection, because no single type is true", () => {
     // A part and a tag cannot be edited together, so naming one of them would be a lie about the other.
+    expect(manyTitle(["boundary", "boundary"], 2)).toBe("2 boundaries");
     expect(manyTitle(["part", "tag"], 2)).toBe("2 items");
   });
 });
@@ -79,13 +83,14 @@ describe("editableParameters", () => {
 });
 
 describe("bulkCall", () => {
-  it("hides and shows through geometry.style, which already takes a LIST", () => {
-    // No new verb was needed for these: the command takes `nodes` as an array.
-    expect(bulkCall("hide", ["a", "b"], { visible: true })).toEqual({
+  it("hides and isolates in the view alone, and shows saved-hidden rows through geometry.style", () => {
+    // Hide means one thing everywhere: a view filter, so it journals nothing and undoes nothing.
+    expect(bulkCall("hide", ["a", "b"], { visible: true })).toBeNull();
+    expect(bulkCall("isolate", ["a", "b"], { visible: true })).toBeNull();
+    expect(bulkCall("show", ["a", "b"], { visible: false })).toEqual({
       command: "geometry.style",
-      params: { nodes: ["a", "b"], visible: false },
+      params: { nodes: ["a", "b"], visible: true },
     });
-    expect(bulkCall("show", ["a"], { visible: false })?.params.visible).toBe(true);
   });
 
   it("puts bodies back in the simulation through geometry.simulate", () => {

@@ -1,0 +1,123 @@
+/* The Assistant panel (ADR-0056): set-up on top, the chat filling the rest, the question pinned. */
+.assistant-panel {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  font-size: 12.5px;
+  max-height: calc(100vh - 290px);
+}
+.assistant-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px 8px;
+  border-bottom: 1px solid var(--panel-border);
+}
+.assistant-setup {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--panel-border);
+}
+.assistant-field {
+  display: grid;
+  grid-template-columns: 52px 1fr;
+  align-items: center;
+  gap: 8px;
+}
+.assistant-actions,
+.assistant-own-row {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.assistant-own-row input {
+  flex: 1;
+  min-width: 0;
+}
+.assistant-own summary {
+  cursor: pointer;
+  color: var(--text-muted, inherit);
+  font-size: 11.5px;
+}
+.assistant-progress {
+  margin: 0;
+  font-size: 11.5px;
+}
+.assistant-alert {
+  margin: 0;
+  color: var(--danger, #e5484d);
+  font-size: 11.5px;
+}
+.assistant-chat {
+  flex: 1;
+  min-height: 80px;
+  overflow-y: auto;
+  padding: 8px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.assistant-hint {
+  margin: 0;
+}
+.assistant-line {
+  margin: 2px 0;
+  white-space: pre-wrap;
+  line-height: 1.4;
+}
+.assistant-line.is-user {
+  align-self: flex-end;
+  max-width: 90%;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: var(--accent-soft, rgba(80, 140, 255, 0.15));
+}
+.assistant-line.is-note {
+  color: var(--text-muted, inherit);
+  font-size: 11px;
+}
+.assistant-tool {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 11px;
+  color: var(--text-muted, inherit);
+}
+.assistant-tool.is-error {
+  color: var(--danger, #e5484d);
+}
+.assistant-tool-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.assistant-tool-dot[data-state="run"] {
+  animation: assistant-pulse 1s ease-in-out infinite;
+}
+.assistant-tool-dot[data-state="ok"] {
+  background: var(--ok, #30a46c);
+}
+@keyframes assistant-pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+.assistant-ask {
+  display: flex;
+  gap: 6px;
+  align-items: flex-end;
+  padding: 8px 12px 10px;
+  border-top: 1px solid var(--panel-border);
+}
+.assistant-ask textarea {
+  flex: 1;
+  resize: none;
+}
+.assistant-undo {
+  align-self: flex-start;
+  font-size: 11.5px;
+}

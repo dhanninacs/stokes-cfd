@@ -131,9 +131,15 @@ def _parse_cached(text: str) -> Any:  # Any: lark.Tree
     try:
         return _parser().parse(text)
     except UnexpectedInput as exc:
+        # **Say what is wrong** (ADR-0056): `{U_in} * 1.5` used to be told about units in
+        # brackets, and a small model retried the same text until its step limit.
+        hint = (
+            "refer to a parameter by its bare name, e.g. U_in * 1.5 (no braces or $)"
+            if any(c in text for c in "{}$")
+            else "units belong in square brackets, e.g. 2 [m/s]"
+        )
         raise ExpressionError(
-            f"cannot parse expression {text!r} at column {exc.column}: "
-            "units belong in square brackets, e.g. 2 [m/s]",
+            f"cannot parse expression {text!r} at column {exc.column}: {hint}",
             details={"text": text, "column": exc.column},
         ) from exc
 

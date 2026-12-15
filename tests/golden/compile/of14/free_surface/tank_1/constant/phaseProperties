@@ -1,0 +1,11 @@
+FoamFile
+{
+    format          ascii;
+    class           dictionary;
+    location        "constant";
+    object          phaseProperties;
+}
+
+phases          (heavy light);
+
+sigma           0.072;

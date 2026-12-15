@@ -140,18 +140,28 @@ DEFAULT_REGION = "fluid"
 CONDITION_KINDS: tuple[str, ...] = (
     "velocity_inlet",
     "mass_flow_inlet",
+    "volume_flow_inlet",
     "pressure_inlet",
     "pressure_outlet",
+    "mass_flow_outlet",
     "wall",
     "symmetry",
     "cyclic",
     "interface",
+    "device_intake",
+    "device_exhaust",
 )
 """The choices of ``boundary.kind``: the ids of the condition catalogue, in its order."""
 DEFAULT_CONDITION = "wall"
 DIRECTIONS: tuple[str, ...] = ("normal", "components", "vector")
 TURBULENCE_INPUTS: tuple[str, ...] = ("intensity_ratio", "intensity_length")
-SHEARS: tuple[str, ...] = ("no_slip", "slip")
+#: no_slip stands still, slip has no friction, moving slides along itself and rotating turns about
+#: an axis (ADR-0022 addendum 2026-12-15).
+SHEARS: tuple[str, ...] = ("no_slip", "slip", "moving", "rotating")
+#: How the flow enters an opening: the same speed everywhere, or the developed profile.
+INLET_SHAPES: tuple[str, ...] = ("uniform", "developed")
+#: What a mass-flow outlet is given: kg/s, or a fraction of the flow that comes in.
+OUTLET_FLOWS: tuple[str, ...] = ("mass_flow", "fraction")
 THERMALS: tuple[str, ...] = ("adiabatic", "temperature", "heat_flux", "convection")
 #: The characters of a species composition (ADR-0052): 'SPECIES: fraction' pairs. The grammar is
 #: checked against the mechanism by stokes.physics.species.composition.
@@ -512,7 +522,13 @@ def geometry_specs() -> tuple[NodeSpec, ...]:
 
 
 def _region_spec() -> NodeSpec:
-    from stokes.model.schema import NodeSpec, ParamSpec
+    from stokes.geometry.two_fluids import region_params
+    from stokes.model.schema import (
+        NodeSpec,
+        ParamSpec,
+        validate_absorption,
+        validate_emissivity,
+    )
 
     return NodeSpec(
         REGION_TYPE,
@@ -542,6 +558,44 @@ def _region_spec() -> NodeSpec:
                 ref_type="material",
                 doc="The material of the region's bodies; null until one is assigned.",
             ),
+            ParamSpec(
+                "start_temperature",
+                # No default on purpose, like a boundary's `mesh_size`: its absence is "automatic".
+                "quantity",
+                label="Starting temperature",
+                dimension="temperature",
+                doc="With energy on: the temperature this region's solve starts from; empty is "
+                "automatic (the solver settings' starting fields; in a case of several regions, "
+                "a fluid's inlet temperature and, for a solid, the fluids' mean).",
+            ),
+            ParamSpec(
+                "emissivity",
+                "number",
+                label="Emissivity",
+                optional=True,
+                validate=validate_emissivity,
+                doc="With radiation on, a solid's: the emissivity of its surfaces where a fluid "
+                "touches them, above 0 and at most 1; empty takes the solver settings' wall "
+                "emissivity.",
+            ),
+            ParamSpec(
+                "absorption_coefficient",
+                "quantity",
+                label="Absorption coefficient",
+                dimension="absorption_coefficient",
+                validate=validate_absorption,
+                doc="With radiation on, a fluid's: how much of a ray it absorbs per length; zero "
+                "takes the solver settings' value.",
+            ),
+            ParamSpec(
+                "radiates",
+                "bool",
+                label="Takes part in radiation",
+                default=True,
+                doc="With radiation on and several regions, a fluid's: off leaves it out, as for a "
+                "liquid, which stops thermal radiation close to its surface.",
+            ),
+            *region_params(),  # ADR-0059: two fluids with a free surface
         ),
         children=("group",),
         doc="A mesh region: the bodies of a region-kind tag, fluid or "
@@ -559,7 +613,8 @@ def _check_profiles(node: Any, value: Any) -> Any:  # Any: Node and JSON
 
 def _boundary_spec() -> NodeSpec:
     """ADR-0022 decision 2.4's parameters, in its order; each doc names the kinds that use it."""
-    from stokes.model.schema import NodeSpec, ParamSpec, validate_layer_count
+    from stokes.geometry.two_fluids import opening_params, wall_params
+    from stokes.model.schema import NodeSpec, ParamSpec, validate_emissivity, validate_layer_count
 
     def quantity(name: str, label: str, dimension: str, default: float, doc: str) -> ParamSpec:
         return ParamSpec(
@@ -575,7 +630,9 @@ def _boundary_spec() -> NodeSpec:
             f"Velocity {axis}",
             "velocity",
             0.0,
-            f"Velocity inlet with direction components: the {axis} component of the velocity.",
+            f"Velocity inlet with direction components: the {axis} component of the velocity. Wall "
+            f"with shear moving: the {axis} component of the wall's own velocity, which acts along "
+            "the wall.",
         )
 
     return NodeSpec(
@@ -612,7 +669,8 @@ def _boundary_spec() -> NodeSpec:
                 "Velocity",
                 "velocity",
                 0.0,
-                "Velocity inlet with direction normal or vector: the speed of the inflow.",
+                "Velocity inlet with direction normal or vector: the speed of the inflow (the mean "
+                "speed with a developed profile).",
             ),
             component("x"),
             component("y"),
@@ -626,12 +684,28 @@ def _boundary_spec() -> NodeSpec:
                 doc="Velocity inlet with direction vector: the flow direction as three numbers, "
                 "of any nonzero length.",
             ),
+            switch(
+                "outlet_flow",
+                "Outlet flow",
+                OUTLET_FLOWS,
+                "Mass-flow outlet: its flow given as a mass flow, or as a fraction of the flow "
+                "that comes in through the region's inlets.",
+            ),
             quantity(
                 "mass_flow",
                 "Mass flow",
                 "mass_flow",
                 0.0,
-                "Mass-flow inlet: the mass flow rate through all of its faces.",
+                "Mass-flow inlet or outlet: the mass flow rate through all of its faces.",
+            ),
+            ParamSpec(
+                "flow_fraction",
+                "number",
+                label="Fraction of the inflow",
+                default=0.0,
+                doc="Mass-flow outlet with outlet_flow fraction: the share of the region's whole "
+                "inflow that leaves here (0.5 is half). At least one other outlet must be a "
+                "pressure outlet, which takes the rest.",
             ),
             quantity(
                 "pressure",
@@ -656,11 +730,55 @@ def _boundary_spec() -> NodeSpec:
                 "of the wall.",
             ),
             quantity(
+                "volume_flow",
+                "Volumetric flow",
+                "volume_flow",
+                0.0,
+                "Volumetric-flow inlet: the flow through all of its faces. Device exhaust: the air "
+                "the device moves, drawn in at its intake and blown out here.",
+            ),
+            switch(
+                "inlet_profile",
+                "Inlet profile",
+                INLET_SHAPES,
+                "Inlets normal to their faces: uniform, the same speed on every face; or "
+                "developed, the profile of a flow that has already run along a duct, at the same "
+                "mean speed: a parabola in the distance to the wall for a laminar flow (exact for "
+                "round pipes and between parallel plates, close for a rectangle), the 1/7 power "
+                "law for a turbulent one.",
+            ),
+            quantity(
+                "swirl_speed",
+                "Swirl",
+                "angular_velocity",
+                0.0,
+                "Mass-flow and volumetric-flow inlets: the inflow turns at this speed about the "
+                "line through the opening's centre, right-handed along the flow ('300 [rpm]'); "
+                "zero is no swirl.",
+            ),
+            quantity(
+                "heat",
+                "Heat",
+                "power",
+                0.0,
+                "Device exhaust: the heat the device adds to the air it moves (a server rack's "
+                "power).",
+            ),
+            quantity(
                 "backflow_temperature",
                 "Backflow temperature",
                 "temperature",
                 300.0,
                 "Pressure outlet: the temperature of fluid that flows back in.",
+            ),
+            quantity(
+                "radiation_temperature",
+                "Radiation temperature",
+                "temperature",
+                0.0,
+                "Inlet or outlet, with radiation on: the temperature of what is seen through the "
+                "opening, which radiates in as a black surface; zero takes the gas temperature at "
+                "the opening.",
             ),
             # ADR-0052: the species engine's mixtures, as 'SPECIES: fraction' text checked against
             # the mechanism when the case is built (stokes.physics.species.composition).
@@ -683,6 +801,7 @@ def _boundary_spec() -> NodeSpec:
                 doc="Pressure outlet, species engine only: the mixture of fluid that flows back "
                 "in; empty takes the initial composition.",
             ),
+            *opening_params(),  # ADR-0059: two fluids with a free surface
             switch(
                 "turbulence",
                 "Turbulence",
@@ -714,7 +833,39 @@ def _boundary_spec() -> NodeSpec:
                 "Inlets and the pressure outlet's backflow with turbulence intensity_length: "
                 "the turbulence length scale.",
             ),
-            switch("shear", "Shear", SHEARS, "Wall: no_slip or slip."),
+            switch(
+                "shear",
+                "Shear",
+                SHEARS,
+                "Wall: no_slip stands still; slip has no friction; moving slides along itself at "
+                "velocity_x, velocity_y, velocity_z (a belt, the ground under a car); rotating "
+                "turns about an axis (a shaft, a disc).",
+            ),
+            quantity(
+                "rotation_speed",
+                "Rotation speed",
+                "angular_velocity",
+                0.0,
+                "Wall with shear rotating: its speed ('1500 [rpm]' or '157 [rad/s]'); negative "
+                "turns the other way.",
+            ),
+            ParamSpec(
+                "rotation_axis",
+                "array",
+                label="Rotation axis",
+                dimension="dimensionless",
+                default=(0.0, 0.0, 1.0),
+                doc="Wall with shear rotating: the direction of the axis as three numbers, of any "
+                "nonzero length; the wall turns right-handed about it.",
+            ),
+            ParamSpec(
+                "rotation_origin",
+                "array",
+                label="Rotation origin",
+                dimension="length",
+                default=(0.0, 0.0, 0.0),
+                doc="Wall with shear rotating: a point on the axis.",
+            ),
             switch(
                 "thermal",
                 "Thermal",
@@ -734,7 +885,9 @@ def _boundary_spec() -> NodeSpec:
                 "Heat transfer coefficient",
                 "heat_transfer_coefficient",
                 10.0,
-                "Wall with thermal convection: the heat transfer coefficient to the ambient.",
+                "Wall with thermal convection: the heat transfer coefficient to the ambient. For a "
+                "wall with a layer of its own, give the overall one: 1 / (1/h + thickness / "
+                "conductivity).",
             ),
             quantity(
                 "ambient_temperature",
@@ -743,13 +896,42 @@ def _boundary_spec() -> NodeSpec:
                 300.0,
                 "Wall with thermal convection: the temperature of the ambient.",
             ),
+            quantity(
+                "roughness_height",
+                "Roughness height",
+                "length",
+                0.0,
+                "Wall, with a turbulence model that uses wall functions: the sand-grain roughness "
+                "height; zero is smooth. The cell at the wall should be thicker than twice it. "
+                "Choose a k-epsilon model with it: the k-omega ones give a rough wall about 40 % "
+                "too little friction. A laminar flow does not feel it.",
+            ),
+            ParamSpec(
+                "roughness_constant",
+                "number",
+                label="Roughness constant",
+                default=0.5,
+                doc="Wall with a roughness height: 0.5 for sand grains spread evenly, up to 1 for "
+                "other shapes.",
+            ),
+            ParamSpec(
+                "emissivity",
+                # No default on purpose, like `layers`: its absence is the settings' wall value.
+                "number",
+                label="Emissivity",
+                optional=True,
+                validate=validate_emissivity,
+                doc="Wall, with radiation on: the share of a black surface's radiation it gives "
+                "off, above 0 and at most 1; empty takes the solver settings' wall emissivity.",
+            ),
+            *wall_params(),  # ADR-0059
             ParamSpec(
                 "partner",
                 "ref",
                 label="Partner",
                 ref_type=BOUNDARY_TYPE,
-                doc="Cyclic and fluid-solid interface: the matching boundary, which names this "
-                "one back; null until set.",
+                doc="Cyclic, fluid-solid interface and device intake or exhaust: the matching "
+                "boundary, which names this one back; null until set.",
             ),
             ParamSpec(
                 "layers",

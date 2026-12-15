@@ -4,13 +4,15 @@
  * When the server's contract changes this is the only file that has to.
  *
  * Import rule: no React, no store, no DOM. The store and the pure models import this file; this file
- * imports nothing of ours, so there is no cycle however the other modules grow.
+ * imports nothing of ours but `monitors/readings.ts`, which imports nothing, so there is no cycle however the
+ * other modules grow.
  *
  * The source of the shapes is `.mailbox/plan/e2e/T214-CONTRACTS.md` (as implemented and tested) and
  * the T-214b update: the states, `run.residuals` with `null` where the solver did not report a field,
  * and the events. Everything read from the wire is data: a missing or mistyped field gives a neutral
  * value, never an exception.
  */
+import { readReadings, type MonitorReading } from "./monitors/readings";
 
 // ---------------------------------------------------------------------------------------------- names
 /** The commands the Run and Solve panels send. */
@@ -87,12 +89,39 @@ export function isRunActive(state: RunState): boolean {
 /**
  * What a finished run measured on one patch (`monitors` of the run record: `{"<patch>": {flow_rate, p_mean}}`):
  * the volumetric flow through it and its mean pressure, each null when the solver did not report it.
- * An incompressible solver's pressure is kinematic (p/rho, m2/s2).
+ * An incompressible solver's pressure is kinematic (p/rho, m2/s2); when the server knows the run's density it
+ * gives the pressure in Pa too (`p_mean_pa`), which is then `pMean`, with the solver's number in `pKinematic`.
  */
 export interface MonitorValue {
   patch: string;
   flowRate: number | null;
   pMean: number | null;
+  /** The solver's own p/rho, m2/s2, when `pMean` is the server's Pa. */
+  pKinematic?: number | null;
+}
+
+/** A patch's pressure as a `MonitorValue` holds it: the server's Pa when it gives one, else what the solver said. */
+export function readMonitorPressure(entry: Record<string, unknown>): Pick<MonitorValue, "pMean" | "pKinematic"> {
+  const pascals = num(entry.p_mean_pa);
+  return pascals === null ? { pMean: num(entry.p_mean) } : { pMean: pascals, pKinematic: num(entry.p_mean) };
+}
+
+/** How fast a running solve goes and how long it has left (`run.status` `pace`). */
+export interface RunPace {
+  /** Iterations (or time steps) per second. */
+  rate: number;
+  /** Seconds left, or null when nothing says where the run ends. */
+  remaining: number | null;
+  /** What `remaining` counts to: the iteration limit, the end time, or the target by the residuals' slope. */
+  basis: "limit" | "time" | "residual" | null;
+}
+
+function readPace(raw: unknown): RunPace | null {
+  if (!isRecord(raw)) return null;
+  const rate = num(raw.rate);
+  if (rate === null || rate <= 0) return null;
+  const basis = raw.basis === "limit" || raw.basis === "time" || raw.basis === "residual" ? raw.basis : null;
+  return { rate, remaining: basis === null ? null : num(raw.remaining), basis };
 }
 
 /** What a run record says, trimmed to what the panels show. */
@@ -120,6 +149,8 @@ export interface RunSummary {
   stopped?: boolean;
   /** The run this one continued (`run.resume`), or "". */
   resumedFrom?: string;
+  /** The run whose last fields this one started from (`run.start`'s `start_from`), or "". */
+  startedFrom?: string;
   /** `mesh` for an imported case's mesh-only run (the Mesh step's Generate); otherwise a simulation. */
   kind?: string;
   /** A transient run: its iterations are time steps and it ends at `endTime` seconds (ADR-0022 addendum 2026-11-24). */
@@ -127,6 +158,16 @@ export interface RunSummary {
   /** A transient run's end time and the time it reached, in seconds; 0 when unknown. */
   endTime?: number;
   simTime?: number;
+  /** kg/m3, the density the run was started with; 0 when unknown. */
+  density?: number;
+  /** The rate and the time left of a running solve; null before they are known and once it has ended. */
+  pace?: RunPace | null;
+  /** A running solve that is lost (no numbers, or no mass balance): the solver goes on, and nothing good comes of it. */
+  diverged?: boolean;
+  /** The user's monitors this run measures, with their last values once it has ended; absent for none. */
+  userMonitors?: MonitorReading[];
+  /** The monitors whose criterion ended the run; absent when the residual target did, or nothing. */
+  convergedOn?: string[];
 }
 
 /** A record of an imported case's mesh-only run, which builds the mesh and solves nothing. */
@@ -140,7 +181,7 @@ export function readMonitors(raw: unknown): MonitorValue[] {
   const out: MonitorValue[] = [];
   for (const [patch, entry] of Object.entries(raw)) {
     if (!isRecord(entry)) continue;
-    out.push({ patch, flowRate: num(entry.flow_rate), pMean: num(entry.p_mean) });
+    out.push({ patch, flowRate: num(entry.flow_rate), ...readMonitorPressure(entry) });
   }
   return out.sort((a, b) => a.patch.localeCompare(b.patch));
 }
@@ -175,10 +216,16 @@ export function readRunRecord(raw: unknown): RunSummary | null {
     monitors: readMonitors(raw.monitors),
     stopped: raw.stopped === true,
     resumedFrom: text(raw.resumed_from),
+    startedFrom: text(raw.started_from),
     kind: text(raw.kind) || "simulation",
     transient: raw.transient === true,
     endTime: num(raw.end_time) ?? 0,
     simTime: num(raw.sim_time) ?? 0,
+    density: num(raw.density) ?? 0,
+    pace: readPace(raw.pace),
+    diverged: raw.diverged === true,
+    ...(Array.isArray(raw.user_monitors) && raw.user_monitors.length > 0 ? { userMonitors: readReadings(raw.user_monitors) } : {}),
+    ...(strings(raw.converged_on).length > 0 ? { convergedOn: strings(raw.converged_on) } : {}),
   };
 }
 

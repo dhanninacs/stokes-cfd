@@ -121,6 +121,12 @@ class _Geometry:
         from stokes.geometry.errors import SelectionError
         from stokes.geometry.store import parts_under
 
+        found_node = self.project.find(ref)
+        if found_node is None:
+            # A part's name ("duct") where an id or path is wanted: the part, when only one has it.
+            named = [n for n in self.project.nodes() if n.type == "part" and n.name == ref]
+            if len(named) == 1:
+                return named
         node = self.project.get(ref)
         if node.type == "part":
             return [node]

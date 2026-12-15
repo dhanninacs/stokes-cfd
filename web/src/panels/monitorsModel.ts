@@ -5,10 +5,10 @@
  * run record's `monitors` (`runApi.ts`), so every number and every refusal is tested in Node.
  *
  * Units: the flow rate is volumetric (m3/s). An incompressible solver's pressure is kinematic, p/rho
- * (m2/s2), so the drop is Delta p / rho and says so: the density is the material's, not the monitor's. The
- * energy engine's pressure is in Pa and is named `p` (`pressureLabel`).
+ * (m2/s2); the server gives it in Pa when it knows the density the run was started with, and otherwise the drop
+ * is Delta p / rho and says so. The energy engine's pressure is in Pa and is named `p` (`pressureLabel`).
  */
-import type { MonitorValue, RunSummary } from "./runApi";
+import { readMonitorPressure, type MonitorValue, type RunSummary } from "./runApi";
 import { pressureLabel } from "./fieldsModel";
 
 export const FLOW_UNITS = "m3/s";
@@ -24,6 +24,15 @@ export function formatMonitor(value: number | null): string {
     return `${mantissa.replace(/\.?0+$/, "")}e${Number(exponent)}`;
   }
   return String(Number(value.toPrecision(4)));
+}
+
+/**
+ * The unit the monitors' pressures are in: Pa when the server converted them, else the run's own (`fallback`, what
+ * `run.fields` says of `p`). Asked of the monitors themselves, so a table can never head one run's number with
+ * another's unit.
+ */
+export function monitorPressureUnits(monitors: readonly MonitorValue[], fallback: string): string {
+  return monitors.some((m) => m.pKinematic !== undefined) ? "Pa" : fallback;
 }
 
 export interface MonitorRow {
@@ -72,6 +81,8 @@ export interface PressureDrop {
   value: number;
   text: string;
   units: string;
+  /** The same drop as the solver's p/rho, when `value` is the server's Pa. */
+  kinematic?: number;
 }
 
 function isNamed(patch: string, word: "inlet" | "outlet"): boolean {
@@ -101,7 +112,8 @@ export function pressureDrop(monitors: readonly MonitorValue[], units = PRESSURE
   if (inlet === null || outlet === null || inlet.pMean === null || outlet.pMean === null) return null;
   const value = inlet.pMean - outlet.pMean;
   if (!Number.isFinite(value)) return null;
-  return { inlet: inlet.patch, outlet: outlet.patch, value, text: `${formatMonitor(value)} ${units}`, units };
+  const kinematic = typeof inlet.pKinematic === "number" && typeof outlet.pKinematic === "number" ? { kinematic: inlet.pKinematic - outlet.pKinematic } : {};
+  return { inlet: inlet.patch, outlet: outlet.patch, value, text: `${formatMonitor(value)} ${units}`, units, ...kinematic };
 }
 
 /**
@@ -142,7 +154,7 @@ export function readMonitorsAt(raw: unknown): MonitorsAt | null {
   for (const [patch, entry] of Object.entries(table as Record<string, unknown>)) {
     if (typeof entry !== "object" || entry === null) continue;
     const e = entry as Record<string, unknown>;
-    monitors.push({ patch, flowRate: num(e.flow) ?? num(e.flow_rate), pMean: num(e.p_mean) });
+    monitors.push({ patch, flowRate: num(e.flow) ?? num(e.flow_rate), ...readMonitorPressure(e) });
   }
   monitors.sort((a, b) => a.patch.localeCompare(b.patch));
   return { time: num(r.sampled), monitors };

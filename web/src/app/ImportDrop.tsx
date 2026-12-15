@@ -4,6 +4,7 @@
  *
  * * A drag that carries files outlines the viewport in the accent colour; the drop hands its one file to
  *   the same flow the project menu's picker uses (`importBridge.ts`), several files are refused with a toast.
+ * * A dropped `.stokes` folder is a project, not geometry: it is opened (`projectDrop.ts`).
  * * An open project with no part shows "Drop a CAD file here" with the way to the menu entry; the hint is
  *   gone the moment a part exists or an upload or import is under way.
  * * While a file goes up, a small card says "Uploading part.step 12 MB / 40 MB", draws the bar and offers Cancel.
@@ -20,6 +21,7 @@ import { useGuidedMode } from "../guided/modeStore";
 import { Button } from "../components/ui";
 import { runAction } from "./actions";
 import { importFileObject } from "./importBridge";
+import { droppedProject, openDroppedProject } from "./projectDrop";
 import { useUpload } from "./upload";
 import { currentGhost, subscribeGhost } from "../direct/ghostState";
 import { chooseFile, dragHasFiles, progressFraction, progressText, showImportHint } from "./uploadModel";
@@ -53,6 +55,11 @@ export default function ImportDrop() {
       if (!dragHasFiles(e.dataTransfer?.types)) return;
       e.preventDefault();
       setDragging(false);
+      const folder = droppedProject(e.dataTransfer);
+      if (folder !== null) {
+        if (!openDroppedProject(folder)) pushToast("error", "The project menu is hidden from the top bar, so a project cannot be opened by dropping it.");
+        return;
+      }
       const files = Array.from(e.dataTransfer?.files ?? []);
       if (files.length !== 1) {
         const refused = chooseFile(files, []);

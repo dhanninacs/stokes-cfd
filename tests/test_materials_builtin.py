@@ -198,6 +198,6 @@ def test_unknown_materials_and_absent_providers_are_typed_errors(
     with pytest.raises(ProviderMissing) as missing:
         get_provider("coolprop")
     assert missing.value.code == "materials.provider_missing"
-    assert available_providers() == ["builtin"]
+    assert available_providers() == ["builtin", "user_library"]
     with pytest.raises(ValidationError):
         get_provider("nonsense")

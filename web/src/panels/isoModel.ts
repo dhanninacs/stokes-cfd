@@ -14,13 +14,14 @@
  *
  * Import rule: no React, no store, no DOM. Everything read from the wire is data.
  */
+import { PHASE_FIELD, SURFACE_VALUE } from "./freeSurfaceModel";
 import type { RunFields } from "./resultsApi";
 
 export const ISO_COMMAND = "run.iso_surface";
 export const ISO_EVENTS = { ready: "run.iso_ready", failed: "run.iso_failed" } as const;
 
 /** The fields a contour can be cut through (`stokes.run.iso.ISO_FIELDS`): one component each. */
-export const ISO_FIELDS: readonly string[] = ["U_mag", "T", "p", "Q", "vorticity_mag", "k", "omega", "epsilon", "nut"];
+export const ISO_FIELDS: readonly string[] = ["U_mag", "T", "p", "Q", "vorticity_mag", "k", "omega", "epsilon", "nut", "alpha.heavy"];
 
 /**
  * How long the control waits for the event before asking again, and how much longer each time after. The
@@ -43,7 +44,7 @@ export function isoFields(data: RunFields | null): IsoField[] {
   const out: IsoField[] = [];
   for (const name of ISO_FIELDS) {
     const found = data.fields.find((f) => f.name === name);
-    if (found !== undefined) out.push({ name, units: found.units, min: found.min, max: found.max });
+    if (found !== undefined) out.push({ name, units: found.units === "1" ? "" : found.units, min: found.min, max: found.max });
   }
   return out;
 }
@@ -161,7 +162,8 @@ function count(n: number): string {
 
 /** `T = 300 K`: the field, the value to six significant digits, and its unit. */
 function isoAt(summary: IsoSummary): string {
-  return `${summary.field} = ${Number(summary.value.toPrecision(6))}${summary.units !== "" ? ` ${summary.units}` : ""}`;
+  if (summary.field === PHASE_FIELD && summary.value === SURFACE_VALUE) return "free surface";
+  return `${summary.field} = ${Number(summary.value.toPrecision(6))}${summary.units !== "" && summary.units !== "1" ? ` ${summary.units}` : ""}`;
 }
 
 /** The state line under the control. */

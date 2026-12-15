@@ -1,6 +1,9 @@
-"""Assistant: provider abstraction (Anthropic, OpenAI, Gemini, local
-OpenAI-compatible servers) and the tool-use loop (ADR-0010).
+"""The on-device assistant (ADR-0010, ADR-0056): a model catalogue (`catalogue`), checked downloads
+(`store`), the llama.cpp runtime (`runtime`), an OpenAI-compatible client (`provider`) and the
+tool-use loop over the MCP tools (`agent`). Its commands (`assistant.*`, `commands`) are
+registered by the server (`stokes.server.app`); the API may not import
+this package.
 
-Import rule: headless; a client of stokes.api; gated by the assistant feature.
-Planned: M6.
+Import rule: headless, stdlib only (plus `stokes.api` and `stokes.mcp` in `agent`); a client of
+stokes.api.
 """

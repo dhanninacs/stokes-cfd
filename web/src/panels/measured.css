@@ -1,0 +1,70 @@
+/* Measured data on a plot: its points, the rows under the plot and the import form. Theme tokens only. */
+.measured {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.measured-point {
+  fill: none;
+  stroke-width: 1.25;
+}
+.measured-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+}
+.measured-row .btn {
+  flex: none;
+  height: 20px;
+  padding: 0 4px;
+}
+.measured-mark {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border: 1.5px solid;
+  border-radius: 50%;
+}
+.measured-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.measured-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.measured-form textarea {
+  min-height: 84px;
+  resize: vertical;
+}
+.measured-grid {
+  display: grid;
+  grid-template-columns: 72px 1fr 96px;
+  gap: 8px;
+  align-items: center;
+}
+.measured-grid .wide {
+  grid-column: 2 / -1;
+}
+.measured-preview {
+  overflow-x: auto;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-sm);
+  background: var(--track);
+}
+.measured-preview table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+.measured-preview th,
+.measured-preview td {
+  padding: 3px 6px;
+  text-align: right;
+  white-space: nowrap;
+}

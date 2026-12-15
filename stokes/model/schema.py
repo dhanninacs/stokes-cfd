@@ -245,6 +245,31 @@ class ParamSpec:
         return schema
 
 
+def validate_emissivity(_node: object, value: Any) -> Any:  # Any: stored JSON
+    """An emissivity is above 0 and at most 1, or unset (None)."""
+    if value is None:
+        return value
+    if isinstance(value, bool) or not 0.0 < value <= 1.0:
+        raise ValidationError(
+            f"an emissivity must be above 0 and at most 1; got {value}",
+            details={"code": "solve.invalid", "emissivity": value},
+        )
+    return value
+
+
+def validate_absorption(_node: object, value: Any) -> Any:  # Any: stored value
+    """An absorption coefficient is zero (a transparent gas) or more."""
+    number = getattr(value, "value", value)
+    if number is None:
+        return value
+    if isinstance(number, str) or not 0.0 <= number < float("inf"):
+        raise ValidationError(
+            f"an absorption coefficient must be zero or more; got {number}",
+            details={"code": "solve.invalid", "absorption_coefficient": number},
+        )
+    return value
+
+
 def validate_layer_count(node: Node, value: Any) -> Any:  # Any: JSON
     """A ``validate`` hook bounding a layer count to **0..10** (brief M-504; review R13b uses the
     same range for the settings' default, not 0..20).
@@ -706,6 +731,15 @@ def register_builtin_types(target: NodeTypeRegistry) -> None:
     from stokes.model.field_functions import register_field_function_types  # standard library only
 
     register_field_function_types(target)
+    from stokes.model.monitors import register_monitor_types  # ADR-0023; standard library only
+
+    register_monitor_types(target)
+    from stokes.model.reference_data import register_reference_types  # standard library only
+
+    register_reference_types(target)
+    from stokes.physics.zones.model import register_zone_types  # ADR-0057; standard library only
+
+    register_zone_types(target)
     for old, new in NODE_TYPE_ALIASES.items():
         target.alias(old, new)
 

@@ -14,6 +14,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, CircleAlert, CircleCheck, CircleHelp, CircleX, LoaderCircle } from "lucide-react";
 import { StokesApiError } from "../api/client";
+import { Note } from "../components/Note";
 import { Button } from "../components/ui";
 import { meshPatchesOf, type MeshDisplay } from "../state/meshPatches";
 import { hiddenPatchIds, meshOnScreen } from "../state/meshReveal";
@@ -46,6 +47,8 @@ import {
   type Tone,
   type Verdict,
 } from "./meshPanelModel";
+import { adviceOf, withGrades } from "./meshGrades";
+import { useMeshGrades } from "./useMeshGrades";
 import { cancelMesh, generateMesh, loadMeshContext, useGenerateState, useMeshContext } from "./meshRun";
 import MeshPreparing from "./MeshPreparing";
 import MeshBasic from "./MeshBasic";
@@ -128,7 +131,9 @@ export default function MeshPanel({ hideInAdvanced = [] }: {
   const stale = isStale(view);
   // A run that has started and reports nothing yet (the first step, no fraction) shows a sliding bar rather than an empty one.
   const indeterminate = (phase === "running" || phase === "cancelling") && (progress.fraction === null || progress.fraction === 0);
-  const rows = useMemo(() => qualityRows(view), [view]);
+  const grades = useMeshGrades();
+  const rows = useMemo(() => withGrades(qualityRows(view), grades), [view, grades]);
+  const advice = useMemo(() => adviceOf(grades), [grades]);
   // **The fidelity block, separate from the quality rows on purpose** (Claude's 1115): OpenFOAM's
   // checks say whether the mesh is well formed, these say whether it is the RIGHT SHAPE.
   const fid = useMemo(() => fidelityRows(view), [view]);
@@ -377,7 +382,7 @@ export default function MeshPanel({ hideInAdvanced = [] }: {
                 {rows.map((r) => {
                   const VIcon = VERDICT_ICON[r.verdict];
                   return (
-                    <tr key={r.key} data-verdict={r.verdict}>
+                    <tr key={r.key} data-verdict={r.verdict} title={r.tip}>
                       <th scope="row">{r.label}</th>
                       <td className="mesh-q-value">{r.valueText}</td>
                       <td className="muted mesh-q-limit">{r.limitText}</td>
@@ -391,6 +396,11 @@ export default function MeshPanel({ hideInAdvanced = [] }: {
               </tbody>
             </table>
           )}
+          {advice.map((a) => (
+            <Note key={a.text} tip={a.advice} data-ws="mesh-advice">
+              {a.text}
+            </Note>
+          ))}
           {fid.length > 0 && (
             <div className="mesh-fidelity" data-ws="mesh-fidelity">
               <div className="mesh-fidelity-head">

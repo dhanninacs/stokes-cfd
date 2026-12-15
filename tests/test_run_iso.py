@@ -90,6 +90,13 @@ class IsoRunner(FakeRunner):
         return super().call(method, timeout=timeout, **params)
 
 
+@pytest.fixture(autouse=True)
+def _no_density_on_the_record(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These runs are from before a run kept its density, so their pressure stays kinematic; the
+    pascals are `tests/test_run_pressure.py`."""
+    monkeypatch.setattr("stokes.run.pressure.density_used", lambda _snap: 0.0)
+
+
 @pytest.fixture
 def session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Session:
     monkeypatch.setenv("STOKES_HOME", str(tmp_path / "home"))

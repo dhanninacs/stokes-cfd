@@ -167,6 +167,9 @@ def mesh_basis_parts(snap: MeshSnapshot, driver_version: str, engine: str) -> di
     if two_d:
         # Only when 2D is on (ADR-0031): a 3D project's geometry part is unchanged.
         geometry["two_d"] = two_d
+    inner = [zone.basis() for zone in getattr(snap, "inner_zones", ()) or ()]
+    if inner:
+        geometry["inner_zones"] = inner  # ADR-0057; only when a zone lies inside the flow
     parts: dict[str, str] = {"geometry": _hash(geometry)}
 
     sizing: dict[str, Any] = {"base_size": snap.base_size, "max_cells": snap.max_cells}

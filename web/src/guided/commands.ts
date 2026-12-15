@@ -10,6 +10,7 @@
 import { StokesApiError } from "../api/client";
 import type { ConditionKind, NodeSummary } from "../api/types";
 import { assignCommand, assignTarget } from "../panels/assignTarget";
+import { setCall } from "../panels/boundaryTogether";
 import { droppedOf, toastChange } from "../panels/droppedProfiles";
 import { useStore } from "../state/store";
 import type { Role } from "../panels/meshTaskPages/bodiesModel";
@@ -73,6 +74,13 @@ export const QUICK_SOLIDS: readonly QuickMaterial[] = [
  * else add it, then `region.assign` to the body. Returns the material's name in the project.
  */
 export async function assignLibraryMaterial(partId: string, material: QuickMaterial): Promise<string> {
+  const name = await projectMaterial(material);
+  await call("region.assign", { material: name, target: [{ part: partId, faces: "all" }] });
+  return refreshed(name);
+}
+
+/** The project's own copy of a library material, added when it has none: its name. */
+async function projectMaterial(material: QuickMaterial): Promise<string> {
   const known = (await call("material.list")) as { name: string; provider?: string | null; fluid?: string | null }[];
   const existing = known.find((m) => m.provider === material.provider && m.fluid === material.fluid);
   let name = existing?.name ?? "";
@@ -81,8 +89,27 @@ export async function assignLibraryMaterial(partId: string, material: QuickMater
     if (typeof added.name !== "string" || added.name === "") throw new Error("The material was added, but the server did not say what it is called.");
     name = added.name;
   }
-  await call("region.assign", { material: name, target: [{ part: partId, faces: "all" }] });
-  return refreshed(name);
+  return name;
+}
+
+/**
+ * Two fluids with a free surface in a region, or one again (`fluids.free_surface`). The first time, the second fluid is
+ * air beside a liquid and water beside air: the pair most people mean, changed in the fields that open.
+ */
+export async function setTwoFluids(regionId: string, on: boolean): Promise<void> {
+  if (!on) {
+    await refreshed(await call("fluids.free_surface", { on: false, region: regionId }));
+    return;
+  }
+  const regions = useStore.getState().tree?.children?.find((c) => c.path === "/regions")?.children ?? [];
+  const region = regions.find((r) => r.id === regionId);
+  let second: string | null = null;
+  if (typeof region?.params.second_material !== "string" || region.params.second_material === "") {
+    const known = (await call("material.list")) as { id?: string; name: string; fluid?: string | null }[];
+    const first = known.find((m) => m.id === region?.params.material);
+    second = await projectMaterial(QUICK_MATERIALS[first?.fluid === "air" ? 0 : 1]!);
+  }
+  await refreshed(await call("fluids.free_surface", { region: regionId, ...(second === null ? {} : { second_fluid: second }) }));
 }
 
 /** The density and the viscosity of a project material at its reference temperature, as text. */
@@ -125,9 +152,13 @@ export async function assignPickedFaces(kind: ConditionKind, values: Record<stri
   return answer.boundary?.name ?? kind.label;
 }
 
-/** Change one value of a boundary (the inlet speed, the outlet pressure): `boundary.set`. */
-export async function setBoundaryValue(boundaryId: string, param: string, value: number | string): Promise<void> {
-  await refreshed(await call("boundary.set", { boundary: boundaryId, values: { [param]: value } }));
+/**
+ * Change one value of a boundary (the inlet speed, the outlet pressure), or of several at once: `boundary.set`, or
+ * `boundary.set_many` as one undo step.
+ */
+export async function setBoundaryValue(boundaryIds: string | readonly string[], param: string, value: number | string): Promise<void> {
+  const made = setCall(typeof boundaryIds === "string" ? [boundaryIds] : boundaryIds, param, value);
+  await refreshed(await call(made.command, made.params));
 }
 
 /**

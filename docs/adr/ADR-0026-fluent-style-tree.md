@@ -114,3 +114,37 @@ volume, measured where the data is:
 4. **A cache written before this has no `volume`** and is checked against the recorded range, as
    before; re-collecting the run's fields adds it.
 
+## Amendment 3 (2026-12-15): profiles from a wall, measured data, animations and the report
+
+1. **A wall profile is a cut, not a new host operation.** `results.wall_profile` cuts the fluid with one
+   plane that holds the wall's normal (amendment 1's cut, cached with the slices) and takes its samples
+   where the line crosses the cut's triangles. There is no spacing to choose and no new agent op, and the
+   first sample is as close to the wall as the mesh is. `y+` and `u+` use the wall shear stress the run
+   stored and the material's viscosity at its reference temperature.
+2. **Measured data is model state**, one `reference_data` node a set, so a comparison is in the project,
+   the journal and the report. The server reads the table and computes the difference
+   (`results.reference_compare`, against the curve the plot was answered); the client only draws.
+   A cloud of a surface's points has no single value at an x, so it is drawn with the measured points and
+   gets no difference.
+3. **An animation is view state** and no command: the client puts each frame on screen, draws it with the
+   image export and puts the stores back. The video is encoded with WebCodecs (VP9 or VP8) and written
+   as a WebM by `web/src/util/webm.ts`. `MediaRecorder` was tried first and dropped: it records against the
+   clock and lost every frame of a short one without an error. A window without an encoder gets the PNGs
+   and is told so.
+4. **The report's tables are the server's and its pictures the client's** (`run.report` `figures`), since
+   only the window can draw a saved view.
+5. **The tree's Plots folder gains Lines and surfaces**, which opens the same plots in the Results panel
+   that the Guided card has.
+
+**Measured** on a square duct, 20 mm by 200 mm, air at a mean 0.075 m/s (Re 95), solved with
+FoamWin's `foamRun`: the profile from the middle of a wall at x = 180 mm against the analytic developed
+profile (the series solution for a square duct) as measured data, 20 points:
+
+| Mesh | Largest difference | RMS | Wall shear stress / rho (analytic 5.61e-4 m2/s2) |
+|---|---|---|---|
+| 2 mm, 10,100 cells | 0.0088 m/s (5.6 % of the peak) | 0.0063 m/s (4.0 %) | 4.67e-4 |
+| 1.25 mm, 24,576 cells, 120 mm long, at x = 110 mm | 0.0069 m/s (4.4 %) | 0.0040 m/s (2.6 %) | 5.13e-4 |
+
+The second station is 5.5 diameters from the inlet, about where a duct at this Re becomes developed, so part
+of its difference is the flow's own. The formulas (difference, wall units, uniformity index) are to be
+checked by a person against the sources their docstrings name.

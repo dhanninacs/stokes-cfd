@@ -83,7 +83,13 @@ DIMENSIONS: dict[str, Dimension] = {
         _dim("specific_entropy", "J/(kg*K)", "J/(kg*K)", "BTU/(lb*delta_degF)"),
         _dim("specific_volume", "m**3/kg", "m**3/kg", "ft**3/lb"),
         _dim("sutherland_coefficient", "kg/(m*s*K**0.5)", "kg/(m*s*K**0.5)", "kg/(m*s*K**0.5)"),
+        # Body zones (ADR-0057).
+        _dim("power_density", "W/m**3", "W/m**3", "BTU/(h*ft**3)"),
+        _dim("inverse_length", "1/m", "1/m", "1/ft"),
+        _dim("inverse_area", "1/m**2", "1/m**2", "1/ft**2"),
         _dim("surface_tension", "N/m", "N/m", "lbf/ft"),
+        # Radiation (ADR-0058): how much of a ray a gas absorbs per length.
+        _dim("absorption_coefficient", "1/m", "1/m", "1/ft"),
     )
 }
 

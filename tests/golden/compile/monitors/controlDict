@@ -1,0 +1,61 @@
+FoamFile
+{
+    format          ascii;
+    class           dictionary;
+    location        "system";
+    object          controlDict;
+}
+
+solver          incompressibleFluid;
+
+startFrom       startTime;
+
+startTime       0;
+
+stopAt          endTime;
+
+endTime         500;
+
+deltaT          1;
+
+writeControl    timeStep;
+
+writeInterval   100;
+
+purgeWrite      2;
+
+writeFormat     ascii;
+
+writePrecision  8;
+
+writeCompression off;
+
+timeFormat      general;
+
+timePrecision   6;
+
+runTimeModifiable false;
+
+functions
+{
+    #includeFunc stopAtFile(action=writeNow)  // Stop writes the current iteration and ends the run
+    #includeFunc patchFlowRate(patch=inlet)  // volumetric flow rate through inlet
+    #includeFunc patchAverage(patch=inlet, fields=(p))  // area-averaged p (p/rho) on inlet
+    #includeFunc patchFlowRate(patch=outlet)  // volumetric flow rate through outlet
+    #includeFunc patchAverage(patch=outlet, fields=(p))  // area-averaged p (p/rho) on outlet
+    #includeFunc probes(funcName=mon_mid, points=((0.05 0.005 -1e-05)), fields=(p))  // monitor mid
+    #includeFunc probes(funcName=mon_mid_speed, points=((0.05 0.005 0.005)), fields=(U))  // monitor mid_speed
+    #includeFunc patchAverage(funcName=mon_avg, patch=inlet, fields=(p))  // monitor avg
+    #includeFunc mag(funcName=monitorSpeed, U, result=monitorSpeed, executeControl=timeStep, writeControl=none)  // the speed, for the monitors below
+    #includeFunc patchAverage(funcName=mon_bulk, patch=outlet, fields=(monitorSpeed), operation=average, weightField=phi)  // monitor bulk
+    #includeFunc patchAverage(funcName=mon_low, patch=walls, fields=(p), operation=min)  // monitor low
+    #includeFunc patchAverage(funcName=mon_high, patch=walls, fields=(p), operation=max)  // monitor high
+    #includeFunc patchIntegrate(funcName=mon_total, patch=inlet, fields=(p))  // monitor total
+    #includeFunc patchFlowRate(funcName=mon_flow, patch="(inlet|outlet)")  // monitor flow
+    #includeFunc patchDifference(funcName=mon_drop, patch1=inlet, patch2=outlet, fields=(p))  // monitor drop
+    #includeFunc volAverage(funcName=mon_mean_x, fields=(U))  // monitor mean_x
+    #includeFunc cellMax(funcName=mon_peak, fields=(monitorSpeed))  // monitor peak
+    #includeFunc cellMin(funcName=mon_least, fields=(p))  // monitor least
+    #includeFunc forcesIncompressible(funcName=mon_drag, patches=(walls), CofR=(0.0 0.0 0.0), pitchAxis=(0 0 1), rhoInf=2.0)  // monitor drag
+    #includeFunc forcesIncompressible(funcName=mon_twist, patches=(walls), CofR=(0.0 -0.5 0.0), pitchAxis=(0 0 1), rhoInf=2.0)  // monitor twist
+}

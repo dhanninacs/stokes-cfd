@@ -1,5 +1,6 @@
 /** Pure helpers over the node tree that the tree and properties panels share. */
 
+import { isZoneType } from "./zonesModel";
 import { implicitTreeValue } from "../state/implicitFields";
 import type { NodeSummary, NodeTypeSchema, ParamValue } from "../api/types";
 import { isQuantity } from "../api/types";
@@ -127,6 +128,8 @@ export function treeValue(node: NodeSummary): string {
     const size = node.params.mesh_size;
     return isQuantity(size) && size.value > 0 ? prettyDisplay(node.displays?.mesh_size ?? "") : "";
   }
+  // A zone's first quantity may be one its way of being given does not read: its name and icon say what it is.
+  if (isZoneType(node.type)) return "";
   const displays = node.displays ?? {};
   const key = "value" in displays ? "value" : Object.keys(displays)[0];
   if (key !== undefined) {

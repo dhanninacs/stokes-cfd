@@ -21,8 +21,14 @@ from stokes.compile.foam import (
     Word,
     render_file,
 )
-from stokes.compile.snapshot import CONSTRAINT_KINDS, PatchCondition, SolveSnapshot
+from stokes.compile.snapshot import CONSTRAINT_KINDS, DEVICE_KINDS, PatchCondition, SolveSnapshot
 from stokes.engines.turbulence import TurbulenceSpec, model
+
+from . import viscosity
+
+#: The kinds that bring turbulence in: each has an intensity and a scale, and a speed of its own
+#: (a velocity inlet's, else the snapshot's `reference_speed`).
+INLET_KINDS: tuple[str, ...] = ("velocity_inlet", "mass_flow_inlet", "pressure_inlet")
 
 _LOW_RE = frozenset({"LaunderSharmaKE", "LamBremhorstKE", "LienLeschziner", "kkLOmega", "qZeta"})
 _DIMS = {
@@ -75,17 +81,36 @@ def validate(snap: SolveSnapshot) -> None:
             )
     if snap.initial_intensity > 1:
         raise CompileInvalid("initial_intensity must be a fraction in (0, 1]")
-    if not any(patch.kind == "velocity_inlet" for patch in snap.patches):
-        raise CompileInvalid("a turbulence model needs a velocity inlet to start from")
+    driven = any(
+        patch.kind in INLET_KINDS
+        or patch.wall_velocity is not None
+        or patch.rotation_speed is not None
+        or patch.mrf_zone is not None
+        for patch in snap.patches
+    )
+    if not driven:
+        raise CompileInvalid("a turbulence model needs an inlet or a moving wall to start from")
     for patch in snap.patches:
-        if patch.kind == "mass_flow_inlet":
-            # The inflow k and omega come from a speed, which a mass flow does not give.
+        if patch.roughness_height is not None and not rough_walls(snap):
             raise CompileUnsupported(
-                f"turbulence needs a velocity inlet; {patch.name!r} is a mass-flow inlet",
-                details={"code": "compile.unsupported", "kind": patch.kind, "patch": patch.name},
+                f"{spec.name} resolves the flow at the wall and has no rough wall function "
+                f"({patch.name!r}): choose a model with wall functions, such as kOmegaSST or "
+                "kEpsilon, or set its roughness height to 0",
+                details={
+                    "code": "compile.unsupported",
+                    "turbulence": spec.name,
+                    "patch": patch.name,
+                },
             )
-        if patch.kind != "velocity_inlet":
+        if patch.kind not in INLET_KINDS:
             continue
+        if patch.kind == "mass_flow_inlet" and patch.reference_speed is None:
+            # The inflow k and omega come from a speed; the snapshot works out a mass flow's mean
+            # one from the faces' area and the density.
+            raise CompileInvalid(
+                f"the mass-flow inlet {patch.name!r} has no mean speed to size its turbulence",
+                details={"code": "compile.invalid", "kind": patch.kind, "patch": patch.name},
+            )
         if patch.turbulence_mode not in ("intensity_ratio", "intensity_length"):
             raise CompileInvalid(f"inlet {patch.name!r} needs a turbulence input mode")
         if patch.intensity is None or not 0 < patch.intensity <= 1:
@@ -99,9 +124,24 @@ def validate(snap: SolveSnapshot) -> None:
             raise CompileInvalid(f"inlet {patch.name!r} needs a positive turbulence scale")
 
 
+def low_re_wall(snap: SolveSnapshot) -> bool:
+    """Whether the model's eddy viscosity at a wall is the resolved one (no wall function in k)."""
+    name = snap.turbulence
+    return name in _LOW_RE or "SpalartAllmaras" in name or _spec(snap).family == "LES"
+
+
+def rough_walls(snap: SolveSnapshot) -> bool:
+    """Whether the model takes `nutkRoughWallFunction`: the ones whose walls use
+    `nutkWallFunction`, which it is the rough form of."""
+    return _spec(snap).family != "laminar" and not low_re_wall(snap)
+
+
 def momentum_transport(snap: SolveSnapshot) -> Dict:
     """Momentum family, exact model name, and required LES filter/delta settings."""
     spec = _spec(snap)
+    if snap.viscosity_law is not None:
+        viscosity.validate(snap)
+        return viscosity.laminar_model(snap.viscosity_law)
     if spec.family == "laminar":
         return Dict((Entry("simulationType", Word("laminar")),))
     controls: list[Entry] = [Entry("model", Word(spec.name)), Entry("turbulence", Word("on"))]
@@ -123,7 +163,11 @@ def _values(snap: SolveSnapshot, patch: PatchCondition | None = None) -> dict[st
     ratio, length = snap.initial_viscosity_ratio, snap.initial_length_scale
     mode = "intensity_ratio"
     if patch is not None:
-        speed = max(math.hypot(*(patch.velocity or (0.0, 0.0, 0.0))), speed * 1e-6)
+        # A reference speed goes first: a pressure inlet's `velocity` is only where it starts.
+        given = patch.reference_speed
+        if given is None and patch.velocity is not None:
+            given = math.hypot(*patch.velocity)
+        speed = max(speed if given is None else given, speed * 1e-6)
         intensity = patch.intensity or intensity
         mode = patch.turbulence_mode or mode
         ratio, length = patch.viscosity_ratio or ratio, patch.length_scale or length
@@ -172,7 +216,9 @@ def _fixed(name: str, value: float, kind: str = "fixedValue") -> Dict:
     return Dict((Entry("type", Word(kind)), Entry("value", _uniform(name, value))))
 
 
-def _wall(snap: SolveSnapshot, field: str, value: float) -> Dict:  # noqa: PLR0911 - one return per wall function
+def _wall(  # noqa: PLR0911 - one return per wall function
+    snap: SolveSnapshot, field: str, value: float, patch: PatchCondition
+) -> Dict:
     name = snap.turbulence
     if field == "alphat":
         return Dict(
@@ -183,8 +229,20 @@ def _wall(snap: SolveSnapshot, field: str, value: float) -> Dict:  # noqa: PLR09
             )
         )
     if field == "nut":
-        low_re = name in _LOW_RE or "SpalartAllmaras" in name or _spec(snap).family == "LES"
-        return _fixed(field, 0.0, "nutLowReWallFunction" if low_re else "nutkWallFunction")
+        if patch.roughness_height is not None:
+            # Sand-grain roughness in the log law (OpenFOAM 14's `nutkRoughWallFunction`, keywords
+            # from its header: `Ks` the height, `Cs` the constant, both fields on the patch).
+            return Dict(
+                (
+                    Entry("type", Word("nutkRoughWallFunction")),
+                    Entry("Ks", Raw(f"uniform {patch.roughness_height}")),
+                    Entry("Cs", Raw(f"uniform {patch.roughness_constant or 0.5}")),
+                    Entry("value", _uniform(field, 0.0)),
+                )
+            )
+        return _fixed(
+            field, 0.0, "nutLowReWallFunction" if low_re_wall(snap) else "nutkWallFunction"
+        )
     if field in ("nuTilda", "kt", "kl"):
         return _fixed(field, 0.0)
     if field in ("gammaInt", "ReThetat", "flm", "fmm"):
@@ -222,7 +280,7 @@ def field_files(snap: SolveSnapshot) -> dict[str, str]:
     validate(snap)
     initial = _values(snap)
     inlet_values = {
-        patch.name: _values(snap, patch) for patch in snap.patches if patch.kind == "velocity_inlet"
+        patch.name: _values(snap, patch) for patch in snap.patches if patch.kind in INLET_KINDS
     }
     if inlet_values:
         initial = {
@@ -237,12 +295,29 @@ def field_files(snap: SolveSnapshot) -> dict[str, str]:
             if patch.kind in CONSTRAINT_KINDS:
                 condition = Dict((Entry("type", Word(patch.patch_type)),))
             elif patch.kind in ("wall", "unassigned"):
-                condition = _wall(snap, name, initial[name])
+                condition = _wall(snap, name, initial[name], patch)
+            elif patch.kind in DEVICE_KINDS and name in ("nut", "alphat"):
+                # **No turbulent diffusion through a device's faces** (ADR-0022 addendum
+                # 2026-12-13). The exhaust's temperature is its intake's mean and the device's
+                # heat goes into the cells beside it, so with the interior's eddy diffusivity the
+                # heat diffused straight back out through the exhaust: measured on a 16k-cell room,
+                # 35 % of a 10 kW device reached the outlet. With 0 here, 99.4 % did.
+                condition = _fixed(name, 0.0)
             elif name in ("nut", "alphat"):
                 condition = _fixed(
-                    name, initial[name] if patch.kind == "velocity_inlet" else 0.0, "calculated"
+                    name, initial[name] if patch.kind in INLET_KINDS else 0.0, "calculated"
                 )
-            elif patch.kind == "velocity_inlet":
+            elif patch.kind == "pressure_inlet":
+                # The flow through a pressure opening may turn round.
+                inflow = _uniform(name, inlet_values[patch.name][name])
+                condition = Dict(
+                    (
+                        Entry("type", Word("inletOutlet")),
+                        Entry("inletValue", inflow),
+                        Entry("value", inflow),
+                    )
+                )
+            elif patch.kind in INLET_KINDS:
                 condition = _fixed(name, inlet_values[patch.name][name])
             else:
                 condition = Dict((Entry("type", Word("zeroGradient")),))

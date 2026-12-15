@@ -2,16 +2,17 @@
 ``boundary`` parameters it uses and when, and what it means for the solver, the check and the
 viewport.
 
-:data:`KINDS` holds the eight rows of the ADR's kinds table, in its order. One ``boundary`` node
-type carries the union of their parameters (``stokes.geometry.model``), as one ``property`` type
-carries every material method's; a kind reads only the parameters its :class:`ParamUse` entries
-name, and a parameter with a ``when`` only while each switch it names holds one of the listed
-choices: ``direction: components`` uses ``velocity_x``, ``velocity_y`` and ``velocity_z`` instead
-of ``velocity``. Unused parameters keep their values and are ignored. The kind ids and the choices
-of the boundary's other enums belong to the node type (``CONDITION_KINDS``, ``DIRECTIONS``,
-``TURBULENCE_INPUTS``, ``SHEARS`` and ``THERMALS`` in ``stokes.geometry.model``); the catalogue
-imports them, so that the schema and the ``when`` mappings share one vocabulary, and refuses to
-load when its kinds differ from ``CONDITION_KINDS``.
+:data:`KINDS` holds the rows of the ADR's kinds table, in its order, the kinds its addenda add
+beside the ones they resemble, then the device pair.
+One ``boundary`` node type carries the union of their parameters (``stokes.geometry.model``), as
+one ``property`` type carries every material method's; a kind reads only the parameters its
+:class:`ParamUse` entries name, and a parameter with a ``when`` only while each switch it names
+holds one of the listed choices: ``direction: components`` uses ``velocity_x``, ``velocity_y`` and
+``velocity_z`` instead of ``velocity``. Unused parameters keep their values and are ignored. The
+kind ids and the choices of the boundary's other enums belong to the node type
+(``CONDITION_KINDS``, ``DIRECTIONS``, ``TURBULENCE_INPUTS``, ``SHEARS`` and ``THERMALS`` in
+``stokes.geometry.model``); the catalogue imports them, so that the schema and the ``when``
+mappings share one vocabulary, and refuses to load when its kinds differ from ``CONDITION_KINDS``.
 
 Who reads what: ``boundary.kinds`` returns the table with each parameter's JSON schema;
 ``boundary.assign`` and ``boundary.set`` (T-036) refuse kinds and values through :func:`kind`,
@@ -39,31 +40,39 @@ from typing import Any, Literal, get_args
 from stokes.geometry.model import (
     CONDITION_KINDS,
     DIRECTIONS,
+    OUTLET_FLOWS,
     SELECTION_PALETTE,
+    SHEARS,
     THERMALS,
     TURBULENCE_INPUTS,
 )
 from stokes.physics.conditions import ConditionError, InvalidKind
 from stokes.physics.conditions.profiles import PROFILED
 
-Rule = Literal["any", "positive", "nonnegative", "nonzero", "fraction"]
+Rule = Literal["any", "positive", "nonnegative", "nonzero", "fraction", "share", "positive_share"]
 Family = Literal["inlet", "outlet", "wall", "constraint", "interface"]
 Glyph = Literal["arrow_in", "arrow_out", "plane", "pair", "diamond", "none"]
 
 RULES: tuple[str, ...] = get_args(Rule)
-"""Checks on a parameter's SI value (:func:`check_rule`): ``fraction`` is 0 < x < 1, and a vector
-is judged by its length."""
+"""Checks on a parameter's SI value (:func:`check_rule`): ``fraction`` is 0 < x < 1, ``share`` is
+0 <= x <= 1, ``positive_share`` is 0 < x <= 1, and a vector is judged by its length."""
 FAMILIES: tuple[str, ...] = get_args(Family)
 GLYPHS: tuple[str, ...] = get_args(Glyph)
 """The viewport markers of ADR-0022 decision 8.1: one instance per boundary, never per face;
 ``none`` draws nothing (the tag's tint suffices)."""
 FIELDS: tuple[str, ...] = ("U", "p", "T", "turbulence")
 """The solver fields a kind may fix; ``turbulence`` stands for k, epsilon, omega and nut."""
-PHYSICS: tuple[str, ...] = ("energy", "turbulence", "species")
+PHYSICS: tuple[str, ...] = ("energy", "turbulence", "species", "two_fluids")
 """The physics models a parameter may need (decision 2.7); the models node arrives in M3."""
 
 SWITCHES: Mapping[str, tuple[str, ...]] = MappingProxyType(
-    {"direction": DIRECTIONS, "turbulence": TURBULENCE_INPUTS, "thermal": THERMALS}
+    {
+        "direction": DIRECTIONS,
+        "turbulence": TURBULENCE_INPUTS,
+        "thermal": THERMALS,
+        "shear": SHEARS,
+        "outlet_flow": OUTLET_FLOWS,
+    }
 )
 """The enum parameters of ``boundary`` that a ``when`` may name, with their choices. The first
 choice is the parameter's default, and :meth:`ParamUse.applies` assumes it when a switch is not
@@ -217,8 +226,11 @@ _INFLOW_NEEDS = {
     "energy": ("temperature",),
     "turbulence": _TURBULENCE_NAMES,
     "species": ("composition",),
+    "two_fluids": ("phase_fraction",),
 }
 _COMPONENTS = ("components",)
+_FRICTION = ("no_slip", "moving", "rotating")
+"""The walls a roughness means something on: every one but a slip wall."""
 
 KINDS: tuple[ConditionSpec, ...] = (
     ConditionSpec(
@@ -232,8 +244,11 @@ KINDS: tuple[ConditionSpec, ...] = (
             _use("velocity_y", required=True, direction=_COMPONENTS),
             _use("velocity_z", required=True, direction=_COMPONENTS),
             _use("direction_vector", "nonzero", direction=("vector",)),
+            _use("inlet_profile", direction=("normal",)),
             _use("temperature", "positive"),
+            _use("radiation_temperature", "nonnegative"),
             _use("composition"),
+            _use("phase_fraction", "share"),
             *_TURBULENCE,
         ),
         ("U", "T", "turbulence"),
@@ -250,8 +265,12 @@ KINDS: tuple[ConditionSpec, ...] = (
         "inlet",
         (
             _use("mass_flow", "positive", required=True),
+            _use("inlet_profile"),
+            _use("swirl_speed"),
             _use("temperature", "positive"),
+            _use("radiation_temperature", "nonnegative"),
             _use("composition"),
+            _use("phase_fraction", "share"),
             *_TURBULENCE,
         ),
         ("U", "T", "turbulence"),
@@ -261,20 +280,45 @@ KINDS: tuple[ConditionSpec, ...] = (
         note="mass_flow is the total through every face of the tag.",
     ),
     ConditionSpec(
+        "volume_flow_inlet",
+        "Volumetric-flow inlet",
+        "inlet",
+        (
+            _use("volume_flow", "positive", required=True),
+            _use("inlet_profile"),
+            _use("swirl_speed"),
+            _use("temperature", "positive"),
+            _use("radiation_temperature", "nonnegative"),
+            _use("composition"),
+            _use("phase_fraction", "share"),
+            *_TURBULENCE,
+        ),
+        ("U", "T", "turbulence"),
+        _INFLOW_NEEDS,
+        INLET_COLOR,
+        "arrow_in",
+        note="volume_flow is the total through every face of the tag, normal to the faces; the "
+        "speed is volume_flow over their area.",
+    ),
+    ConditionSpec(
         "pressure_inlet",
         "Pressure inlet",
         "inlet",
         (
             _use("total_pressure"),
             _use("temperature", "positive"),
+            _use("radiation_temperature", "nonnegative"),
             _use("composition"),
+            _use("phase_fraction", "share"),
             *_TURBULENCE,
         ),
         ("p", "T", "turbulence"),
         _INFLOW_NEEDS,
         INLET_COLOR,
         "arrow_in",
-        note="total_pressure is gauge, relative to the operating pressure.",
+        note="total_pressure is gauge, relative to the operating pressure: the pressure of the "
+        "still fluid the inflow comes from, so the static pressure at the opening is lower by "
+        "rho U^2 / 2. The flow rate is a result.",
     ),
     ConditionSpec(
         "pressure_outlet",
@@ -283,7 +327,9 @@ KINDS: tuple[ConditionSpec, ...] = (
         (
             _use("pressure"),
             _use("backflow_temperature", "positive"),
+            _use("radiation_temperature", "nonnegative"),
             _use("backflow_composition"),
+            _use("backflow_phase_fraction", "share"),
             *_TURBULENCE,
         ),
         ("p", "T", "turbulence"),
@@ -291,6 +337,7 @@ KINDS: tuple[ConditionSpec, ...] = (
             "energy": ("backflow_temperature",),
             "turbulence": _TURBULENCE_NAMES,
             "species": ("backflow_composition",),
+            "two_fluids": ("backflow_phase_fraction",),
         },
         OUTLET_COLOR,
         "arrow_out",
@@ -298,16 +345,43 @@ KINDS: tuple[ConditionSpec, ...] = (
         "and the turbulence parameters apply to fluid that flows back in.",
     ),
     ConditionSpec(
+        "mass_flow_outlet",
+        "Mass-flow outlet",
+        "outlet",
+        (
+            _use("outlet_flow"),
+            _use("mass_flow", "positive", required=True, outlet_flow=("mass_flow",)),
+            _use("flow_fraction", "fraction", required=True, outlet_flow=("fraction",)),
+            _use("radiation_temperature", "nonnegative"),
+        ),
+        ("U",),
+        {},
+        OUTLET_COLOR,
+        "arrow_out",
+        note="Takes the given flow out, whatever the pressure there; another opening of the region "
+        "must fix the pressure and take the rest.",
+    ),
+    ConditionSpec(
         "wall",
         "Wall",
         "wall",
         (
             _use("shear"),
+            _use("velocity_x", required=True, shear=("moving",)),
+            _use("velocity_y", required=True, shear=("moving",)),
+            _use("velocity_z", required=True, shear=("moving",)),
+            _use("rotation_speed", "nonzero", required=True, shear=("rotating",)),
+            _use("rotation_axis", "nonzero", shear=("rotating",)),
+            _use("rotation_origin", shear=("rotating",)),
             _use("thermal"),
             _use("temperature", "positive", thermal=("temperature",)),
             _use("heat_flux", thermal=("heat_flux",)),
             _use("heat_transfer_coefficient", "positive", thermal=("convection",)),
             _use("ambient_temperature", "positive", thermal=("convection",)),
+            _use("roughness_height", "nonnegative", shear=_FRICTION),
+            _use("roughness_constant", "positive", shear=_FRICTION),
+            _use("emissivity", "positive_share"),
+            _use("contact_angle"),
         ),
         ("U", "T"),
         {
@@ -316,7 +390,8 @@ KINDS: tuple[ConditionSpec, ...] = (
                 "heat_flux",
                 "heat_transfer_coefficient",
                 "ambient_temperature",
-            )
+            ),
+            "two_fluids": ("contact_angle",),
         },
         "#7f8c99",
         "none",
@@ -349,8 +424,41 @@ KINDS: tuple[ConditionSpec, ...] = (
         note="Arrives with fluid-solid interface detection; partner is the boundary on the "
         "other region's side.",
     ),
+    # A device that moves air through itself and heats it: a server rack, a fan coil, an in-row
+    # cooler (ADR-0022 addendum 2026-12-13). The exhaust holds the airflow and the heat; the
+    # intake draws the same airflow and names the exhaust as its partner.
+    ConditionSpec(
+        "device_intake",
+        "Device intake",
+        "outlet",
+        (_use("partner", required=True),),
+        ("U", "T", "turbulence"),
+        {},
+        OUTLET_COLOR,
+        "arrow_out",
+        note="Where a device (a server rack, a fan coil) draws its air: the airflow its partner "
+        "exhaust names. partner is the device's exhaust, which names this one back.",
+    ),
+    ConditionSpec(
+        "device_exhaust",
+        "Device exhaust",
+        "inlet",
+        (
+            _use("volume_flow", "positive", required=True),
+            _use("heat", "nonnegative"),
+            _use("partner", required=True),
+        ),
+        ("U", "T", "turbulence"),
+        {"energy": ("heat",)},
+        INLET_COLOR,
+        "arrow_in",
+        note="Where a device blows its air out: volume_flow is the airflow through it and heat "
+        "what it adds, so the air leaves at the intake's mean temperature plus heat / (rho cp "
+        "volume_flow). partner is the device's intake.",
+    ),
 )
-"""The eight kinds of ADR-0022 decision 2.3, in its order."""
+"""The kinds of ADR-0022 decision 2.3, in its order, with its addenda's: the volumetric-flow inlet
+and the mass-flow outlet beside their like (2026-12-15), the device pair last (2026-12-13)."""
 
 BY_ID: Mapping[str, ConditionSpec] = MappingProxyType({spec.id: spec for spec in KINDS})
 KIND_IDS: tuple[str, ...] = tuple(BY_ID)
@@ -361,10 +469,18 @@ if KIND_IDS != CONDITION_KINDS:  # the node type's choices and this table must b
     )
 
 
+def _normal_kind(text: str) -> str:
+    """`velocity-inlet`, `Velocity Inlet` and `velocityInlet` all as `velocity_inlet`."""
+    import re
+
+    snake = re.sub(r"(?<=[a-z0-9])([A-Z])", r"_\1", text.strip())
+    return re.sub(r"[-\s]+", "_", snake).lower()
+
+
 def kind(kind_id: str) -> ConditionSpec:
     """The catalogue entry, or :class:`InvalidKind` (``boundary.invalid_kind``) for an unknown id.
     A kind that is not available yet is returned too: its ``arrives`` says when."""
-    found = BY_ID.get(kind_id)
+    found = BY_ID.get(kind_id) or BY_ID.get(_normal_kind(kind_id))
     if found is None:
         raise InvalidKind(
             f"no condition kind {kind_id!r}; known: {', '.join(KIND_IDS)}",
@@ -379,6 +495,8 @@ _RULE_TEXT: Mapping[str, str] = MappingProxyType(
         "nonnegative": "must not be negative",
         "nonzero": "must not be zero",
         "fraction": "must lie between 0 and 1, both excluded",
+        "share": "must be between 0 and 1",
+        "positive_share": "must be above 0 and at most 1",
     }
 )
 
@@ -392,6 +510,8 @@ def _breaks(rule: str, value: float) -> bool:
         return value == 0.0
     if rule == "fraction":
         return not 0.0 < value < 1.0
+    if rule in ("share", "positive_share"):
+        return not 0.0 <= value <= 1.0 or (rule == "positive_share" and value == 0.0)
     return False  # "any"
 
 

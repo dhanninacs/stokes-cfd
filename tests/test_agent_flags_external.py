@@ -144,13 +144,17 @@ def test_current_profile_lists_are_unchanged() -> None:
         "gpuSimpleFoam",
         "foamPostProcess",
         "chemkinToFoam",  # ADR-0052: the species engine's mechanism conversion
+        "potentialFoam",  # ADR-0022 addendum 2026-12-15: a solve's start; arguments pinned
+        "mapFieldsPar",
+        "setFields",  # ADR-0059: where each of two fluids starts; it takes no argument
     }
     assert current == jobs.ALLOWED_UTILITIES
-    solvers = r"^(incompressibleFluid|fluid|multicomponentFluid)$"
+    solvers = r"^(incompressibleFluid|fluid|multicomponentFluid|incompressibleVoF)$"
     assert ALLOWED_FLAGS["foamRun"]["-solver"].pattern == solvers
     assert ALLOWED_FLAGS["blockMesh"] == {}
-    # ADR-0042: `topoSet` runs on a Stokes case too now, and still takes no argument there.
-    assert ALLOWED_FLAGS["topoSet"] == {}
+    # ADR-0042: `topoSet` runs on a Stokes case too now; ADR-0057 lets it name one region, a word.
+    assert set(ALLOWED_FLAGS["topoSet"]) == {"-region"}
+    assert ALLOWED_FLAGS["topoSet"]["-region"].pattern == r"^[A-Za-z][A-Za-z0-9_]{0,63}$"
     assert set(ALLOWED_FLAGS["splitMeshRegions"]) == {"-cellZones", "-defaultRegion"}
     assert ALLOWED_FLAGS["splitMeshRegions"]["-cellZones"].pattern == r"^all$"
     assert "-dict" not in ALLOWED_FLAGS["blockMesh"]

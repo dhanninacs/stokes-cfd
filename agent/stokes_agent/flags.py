@@ -79,6 +79,15 @@ PINNED_ARGV: dict[str, tuple[str, ...]] = {
         "constant/reactions",
         "constant/thermo",
     ),
+    # ADR-0022 addendum 2026-12-15: the potential flow a solve starts from, with the inlets'
+    # conditions evaluated first; it reads only the case.
+    "potentialFoam": ("-initialiseUBCs",),
+    # The same addendum: a finished run's fields onto another mesh. The source is the folder the
+    # `start_fields` action staged inside this job (`start_fields.SOURCE`), never another path.
+    "mapFieldsPar": ("startFrom", "-sourceTime", "latestTime", "-noLagrangian"),
+    # ADR-0059: where each of two fluids is at the start. It reads only the case's own
+    # `system/setFieldsDict`, so it is given nothing (`-dict` and `-region` name other files).
+    "setFields": (),
 }
 
 
@@ -177,7 +186,14 @@ ALLOWED_FLAGS: dict[str, dict[str, FlagSpec]] = {
     # no argument. `splitMeshRegions` is given the two it needs and no other: every cell zone
     # becomes a region, and the cells in none belong to the named one (a plain word, so it
     # cannot be a path).
-    "topoSet": {},
+    # ADR-0057 adds the one region of a multi-region case whose cells it names, a plain word too.
+    "topoSet": {
+        "-region": FlagSpec(
+            1,
+            pattern=r"^[A-Za-z][A-Za-z0-9_]{0,63}$",
+            why="the fluid region whose every cell becomes one cell zone (a porous region)",
+        ),
+    },
     "splitMeshRegions": {
         "-cellZones": FlagSpec(1, pattern=r"^all$", why="one region per cell zone"),
         "-defaultRegion": FlagSpec(
@@ -213,12 +229,20 @@ ALLOWED_FLAGS: dict[str, dict[str, FlagSpec]] = {
             pattern=r"^[A-Za-z][A-Za-z0-9_]{0,63}$",
             why="a conjugate case's monitors are on its fluid region (ADR-0049)",
         ),
+        # A force needs the viscous stress, so the solver's own models: one solver name, pinned.
+        "-solver": FlagSpec(
+            1,
+            pattern=r"^incompressibleFluid$",
+            why="the forces on walls after a run of an incompressible solver",
+        ),
         # ADR-0055: a coupled multi-region case keeps each fluid's monitors in its own file,
         # evaluated after the solve. Only that one file name, in a region's system folder.
         "-dict": FlagSpec(
             1,
-            pattern=r"^system/[A-Za-z][A-Za-z0-9_]{0,63}/monitors$",
-            why="a fluid region's monitors in a coupled multi-region case (ADR-0055)",
+            pattern=r"^system/(?:[A-Za-z][A-Za-z0-9_]{0,63}/monitors"
+            r"|(?:[A-Za-z][A-Za-z0-9_]{0,63}/)?user_(?:monitors|forces))$",
+            why="a fluid region's monitors in a coupled multi-region case (ADR-0055), and the "
+            "user's monitors where the solver cannot evaluate them while solving",
         ),
     },
     # **The one flag with a value**, and its value is pinned: `foamRun` cannot run without a
@@ -227,9 +251,9 @@ ALLOWED_FLAGS: dict[str, dict[str, FlagSpec]] = {
     "foamRun": {
         "-solver": FlagSpec(
             1,
-            pattern=r"^(incompressibleFluid|fluid|multicomponentFluid)$",
+            pattern=r"^(incompressibleFluid|fluid|multicomponentFluid|incompressibleVoF)$",
             why="the solvers Stokes writes a case for (incompressibleFluid, fluid, "
-            "multicomponentFluid)",
+            "multicomponentFluid, incompressibleVoF)",
         ),
     },
 }

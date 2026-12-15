@@ -142,10 +142,16 @@ def untagged(mesh: PartMesh, assigned: dict[str, list[int]]) -> list[int]:
     return sorted(set(faces) - taken)
 
 
-def apply_rules(mesh: PartMesh, rules: Sequence[Rule]) -> dict[str, list[int]]:
+def apply_rules(
+    mesh: PartMesh, rules: Sequence[Rule], *, moved: bool = False
+) -> dict[str, list[int]]:
     """Each rule's face ids on the rebuilt ``mesh``. A face in the plane of several plane rules
     goes to the one whose centre is nearest. A plane rule left with no face is refused: the inlet
-    would be lost, and the run would answer another question."""
+    would be lost, and the run would answer another question.
+
+    ``moved`` is for a study that changes a dimension (a longer duct moves its outlet): a plane
+    rule left with no face takes the one other flat end that faces the same way. Two such ends
+    could each be it, so that is refused."""
     import numpy as np
 
     faces, extent = faces_of(mesh)
@@ -167,6 +173,9 @@ def apply_rules(mesh: PartMesh, rules: Sequence[Rule]) -> dict[str, list[int]]:
     out: dict[str, list[int]] = {}
     for rule in planes:
         found = sorted(i for i, r in owner.items() if r is rule)
+        if not found and moved:
+            found = _moved_end(faces, rule, owner, extent)
+            owner.update(dict.fromkeys(found, rule))
         if not found:
             raise OperationInvalid(
                 "a boundary plane is gone from the rebuilt part: the variables moved it",
@@ -177,3 +186,19 @@ def apply_rules(mesh: PartMesh, rules: Sequence[Rule]) -> dict[str, list[int]]:
         if rule.kind == "rest":
             out[rule.tag] = sorted(set(faces) - set(owner))
     return out
+
+
+def _moved_end(
+    faces: dict[int, Face], rule: Rule, owner: dict[int, Rule], extent: float
+) -> list[int]:
+    """The free faces that face ``rule``'s way, when they all lie in one plane; else none."""
+    import numpy as np
+
+    free = {
+        i: float(np.dot(rule.normal, f.centroid))
+        for i, f in faces.items()
+        if i not in owner and float(np.dot(rule.normal, f.normal)) >= ANGLE_COS
+    }
+    if not free or max(free.values()) - min(free.values()) > PLANE_TOLERANCE * extent:
+        return []
+    return sorted(free)

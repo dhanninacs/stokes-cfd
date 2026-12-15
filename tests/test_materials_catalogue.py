@@ -77,7 +77,7 @@ def test_every_method_has_an_evaluator_or_says_when_it_arrives() -> None:
             with pytest.raises(InvalidMethod):
                 _ = spec.evaluate
     unavailable = {m.id for m in catalogue.METHODS if not m.available}
-    assert unavailable == NON_NEWTONIAN | {"real_gas_table"}
+    assert unavailable == {"real_gas_table"}
 
 
 def test_every_method_names_its_openfoam_selection_and_fluent_method() -> None:
@@ -108,8 +108,8 @@ def test_lookups_refuse_unknown_and_foreign_methods() -> None:
     assert unknown.value.code == "materials.invalid_method"
     with pytest.raises(InvalidMethod):
         catalogue.check_choice(catalogue.method("density", "ideal_gas"), "solid")
-    with pytest.raises(InvalidMethod, match="a later release"):
-        catalogue.check_choice(catalogue.method("viscosity", "carreau"), "fluid")
+    with pytest.raises(InvalidMethod, match=r"v1\.5"):
+        catalogue.check_choice(catalogue.method("density", "real_gas_table"), "fluid")
     with pytest.raises(InvalidMethod):
         catalogue.catalogue("mixture")
     with pytest.raises(InvalidMethod):
@@ -457,4 +457,4 @@ def test_a_method_foreign_to_the_material_kind_is_refused() -> None:
     with pytest.raises(InvalidMethod):
         run("density", "ideal_gas", kind="solid", molar_mass=0.027)
     with pytest.raises(InvalidMethod):
-        run("viscosity", "carreau", {"value": 1.0})
+        run("density", "real_gas_table")

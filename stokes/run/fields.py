@@ -179,6 +179,8 @@ def _check_fields(fields: Any, position: int, available: int, *, points: int) ->
                 )
         if offset + points * components * 4 > available:
             raise MeshFormatError(f"entry {position}: {name} runs past the end of the artifact")
+        # A file cannot say how its own values are scaled: that is the store's decision.
+        field.pop("scale", None)
 
 
 def _check_slice(entry: Any, available: int) -> None:
@@ -247,6 +249,8 @@ def field_array(
 ) -> np.ndarray:
     """One field of one patch (or the slice at :data:`SLICE_INDEX`) as a **view** of ``data``.
 
+    (A pressure shown in pascals is a scaled copy: `stokes.run.pressure`.)
+
     Shape ``(points,)`` for one component and ``(points, 3)`` for three, which is what a renderer
     consumes. ``header`` must be the result of :func:`read_header` of the same buffer. Raises
     :class:`MeshFormatError` for an unknown patch, a field the patch does not have (a patch with no
@@ -254,6 +258,7 @@ def field_array(
     does not fit.
     """
     entry = _field(header, patch_index, field)
+    scale = entry.get("scale")  # set by `stokes.run.pressure.in_pascals`, never read from a file
     base = int(header.get("data_start", 0))
     points = (
         int(header["slice"]["points"])
@@ -262,6 +267,8 @@ def field_array(
     )
     described = {**entry, "_base": base}
     values = _view(data, described, points)
+    if scale is not None:
+        values = (values * float(scale)).astype(_F4)
     components = int(entry["components"])
     return values if components == 1 else values.reshape(points, components)
 

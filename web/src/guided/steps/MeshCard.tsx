@@ -21,7 +21,9 @@ import GuidedCard from "../GuidedCard";
 import { ErrorLine, Note } from "../controls";
 import CaseMeshCard from "./CaseMeshCard";
 import FinenessSlider from "./FinenessSlider";
+import MeshMore from "./MeshMore";
 import TwoDControls from "../../panels/TwoDControls";
+import MeshGradeLines from "../../panels/MeshGradeLines";
 import MeshPreparing from "../../panels/MeshPreparing";
 import { baseSizeOf, chooseMeshResult, configureMesh, coresOf, layersOf, mesherOf, setMeshCores, setMesher } from "../commands";
 import type { GuidedStep } from "../guidedModel";
@@ -69,6 +71,7 @@ export default function MeshCard({ step }: { step: GuidedStep }) {
   const connected = useStore((s) => s.connected);
   const execute = useStore((s) => s.execute);
   const [estimate, setEstimate] = useState<string>("");
+  const refinements = useMemo(() => tree?.children?.find((c) => c.path === "/mesh")?.children?.find((c) => c.path === "/mesh/refinements") ?? null, [tree]);
   useEffect(() => {
     if (!connected || active || fluidId === null) return;
     let alive = true;
@@ -85,7 +88,7 @@ export default function MeshCard({ step }: { step: GuidedStep }) {
       alive = false;
       clearTimeout(timer);
     };
-  }, [settings, fluidId, connected, active, execute]);
+  }, [settings, refinements, fluidId, connected, active, execute]);
   const layers = layersOf(settings);
   const cores = coresOf(settings);
   const fast = settings?.params.speed === "fast";
@@ -265,6 +268,7 @@ export default function MeshCard({ step }: { step: GuidedStep }) {
           ))}
         </div>
       )}
+      {done && !active && <MeshGradeLines />}
       {done && !active && lost.length > 0 && (
         <ErrorLine
           text={`The mesh has no faces for ${lost.join(", ")}: the mesher lost ${lost.length === 1 ? "it" : "them"}. Make the cells smaller than ${lost.length === 1 ? "its" : "their"} width or use snappyHexMesh, then generate again.`}
@@ -279,6 +283,7 @@ export default function MeshCard({ step }: { step: GuidedStep }) {
           onChange={(on) => useStore.getState().setMeshDisplay(on ? "cells" : "surface")}
         />
       )}
+      <MeshMore mesher={mesherId} disabled={action.busy || active} />
       <ErrorLine text={action.error} />
     </GuidedCard>
   );

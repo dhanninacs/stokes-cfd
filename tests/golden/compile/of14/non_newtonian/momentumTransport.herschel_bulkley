@@ -1,0 +1,18 @@
+FoamFile
+{
+    format          ascii;
+    class           dictionary;
+    location        "constant";
+    object          momentumTransport;
+}
+
+simulationType  laminar;
+
+laminar
+{
+    model           generalisedNewtonian;
+    viscosityModel  HerschelBulkley;
+    k               0.001;
+    n               0.6;
+    tau0            0.005;
+}
