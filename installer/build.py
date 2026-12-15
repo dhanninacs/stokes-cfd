@@ -2,8 +2,9 @@
 
 ``python installer/build.py`` compiles Stokes with Nuitka into ``build/installer/Stokes``, adds the
 files that are not Python, and packs the folder with Inno Setup. It needs MSVC, Nuitka, Inno Setup,
-``web/dist`` and the shape mesher already built; it downloads nothing. The result is **unsigned**
-and says so in its name.
+``web/dist`` and the shape mesher already built. Nuitka also needs Dependency Walker, which it
+downloads itself, only when ``--allow-downloads`` is given. The result is **unsigned** and says so
+in its name.
 """
 
 from __future__ import annotations
@@ -39,7 +40,17 @@ PACKAGES = (
 #: Packages that read data files of their own.
 PACKAGE_DATA = ("stokes", "cantera", "CoolProp", "wgpu", "pint", "pymoo", "SALib")
 #: Never needed by the application.
-LEFT_OUT = ("tkinter", "pytest", "hypothesis", "mypy", "ruff", "IPython", "pip", "setuptools")
+LEFT_OUT = (
+    "tkinter",
+    "pytest",
+    "hypothesis",
+    "mypy",
+    "ruff",
+    "IPython",
+    "pip",
+    "setuptools",
+    "vtkmodules.test",
+)
 #: What a Linux Python needs to run the agent in WSL: no compiled module is any use to it.
 REMOTE_AGENT = ("stokes/__init__.py", "stokes/errors.py", "stokes/log.py")
 
@@ -59,7 +70,7 @@ def windows_version(text: str) -> str:
     return ".".join(parts[:4])
 
 
-def nuitka_command() -> list[str]:
+def nuitka_command(downloads: bool = False) -> list[str]:
     number = windows_version(version())
     return [
         sys.executable,
@@ -67,6 +78,7 @@ def nuitka_command() -> list[str]:
         "nuitka",
         "--standalone",
         "--msvc=latest",
+        *(["--assume-yes-for-downloads"] if downloads else []),
         f"--output-dir={OUT}",
         "--output-filename=Stokes.exe",
         "--windows-console-mode=disable",
@@ -141,6 +153,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--iscc", default="iscc", help="Inno Setup's command-line compiler")
     parser.add_argument("--no-setup", action="store_true", help="stop at the application folder")
+    parser.add_argument(
+        "--allow-downloads", action="store_true", help="let Nuitka download the tools it needs"
+    )
     args = parser.parse_args()
     for needed, how in (
         (ROOT / "web" / "dist" / "index.html", "npm run build in web/"),
@@ -151,7 +166,8 @@ def main() -> int:
     OUT.mkdir(parents=True, exist_ok=True)
     if APP.exists():
         raise SystemExit(f"{APP} exists: remove it first")
-    subprocess.run(nuitka_command(), check=True, cwd=ROOT)  # noqa: S603 - argv list, no shell
+    command = nuitka_command(args.allow_downloads)
+    subprocess.run(command, check=True, cwd=ROOT)  # noqa: S603 - argv list, no shell
     (OUT / "stokes_main.dist").rename(APP)
     add_files(APP)
     if args.no_setup:

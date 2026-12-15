@@ -51,7 +51,7 @@ jobs:
       - name: Build
         env:
           PYTHONPATH: ${{ github.workspace }};${{ github.workspace }}\agent
-        run: python installer/build.py --iscc "$env:ISCC"
+        run: python installer/build.py --allow-downloads --iscc "$env:ISCC"
       - name: Check the compiled application
         run: python installer/check.py build/installer/Stokes
       - uses: actions/upload-artifact@v4
