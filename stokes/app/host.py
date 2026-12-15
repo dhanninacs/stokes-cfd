@@ -10,10 +10,12 @@ else is the web app.
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QObject, Qt, QUrl, Signal, Slot
+from pathlib import Path
+
+from PySide6.QtCore import QEvent, QObject, QStandardPaths, Qt, QUrl, Signal, Slot
 from PySide6.QtGui import QGuiApplication, QPixmap
 from PySide6.QtWebChannel import QWebChannel
-from PySide6.QtWebEngineCore import QWebEngineSettings
+from PySide6.QtWebEngineCore import QWebEngineDownloadRequest, QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import QFileDialog, QMainWindow, QWidget
 
@@ -163,8 +165,36 @@ class HostWindow(QMainWindow):
         self.bridge = HostBridge(self)
         self.channel.registerObject("host", self.bridge)
         self.view.page().setWebChannel(self.channel)
+        # **Without a handler Qt WebEngine drops every download**: a picture, a video, an archive of
+        # frames or a report the page saves would vanish without a word.
+        self.view.page().profile().downloadRequested.connect(self._save_download)
         self.setCentralWidget(self.view)
         self.view.setUrl(QUrl(url))
+
+    def _save_download(self, download: QWebEngineDownloadRequest) -> None:
+        """Ask where to save what the page offers, and save it there; a cancel drops it.
+
+        Only what the page itself made (a ``blob:``) or its own server sent is taken. The name the
+        page suggests is cut to its last part, so it cannot place the file anywhere by itself.
+        """
+        if download.page() != self.view.page():
+            return  # another window's, on the profile they share: that window asks
+        source, page = download.url(), self.view.url()
+        own = source.scheme() == page.scheme() and source.authority() == page.authority()
+        if source.scheme() != "blob" and not own:
+            download.cancel()
+            return
+        name = Path(download.suggestedFileName().replace("\\", "/")).name or "stokes-export"
+        folder = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DownloadLocation)
+        suffix = Path(name).suffix
+        kinds = f"{suffix[1:].upper()} files (*{suffix});;All files (*)" if suffix else ""
+        chosen, _ = QFileDialog.getSaveFileName(self, "Save", str(Path(folder) / name), kinds)
+        if not chosen:
+            download.cancel()
+            return
+        download.setDownloadDirectory(str(Path(chosen).parent))
+        download.setDownloadFileName(Path(chosen).name)
+        download.accept()
 
     def run_on_load(self, script: str) -> None:
         """Run ``script`` in the page once it has loaded (T-088), for a review capture.

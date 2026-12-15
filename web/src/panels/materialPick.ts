@@ -211,11 +211,29 @@ export function providerChips(providers: readonly MaterialProvider[]): MaterialP
   return providers.filter((provider) => provider.available);
 }
 
+/** The kinds the library dialog narrows to; `any` is the server's word for both. */
+export type LibraryKind = "any" | "fluid" | "solid";
+
+const PROVIDER_LABELS: Readonly<Record<string, string>> = {
+  builtin: "Built in",
+  user_library: "My library",
+  coolprop: "CoolProp",
+  coolprop_incomp: "CoolProp liquids",
+  cantera: "Cantera",
+  refprop: "REFPROP",
+};
+
+/** A provider as a person reads it. */
+export function providerLabel(name: string): string {
+  return PROVIDER_LABELS[name] ?? name;
+}
+
 /** Parameters accepted by `material.library_search` (the API uses `providers`, plural). */
-export function librarySearchParams(query: string, provider: string | null): Record<string, unknown> {
+export function librarySearchParams(query: string, provider: string | null, kind: LibraryKind = "any"): Record<string, unknown> {
   return {
     query,
     ...(provider === null ? {} : { providers: [provider] }),
+    ...(kind === "any" ? {} : { kind }),
   };
 }
 

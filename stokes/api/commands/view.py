@@ -6,8 +6,11 @@ undo step (the `/views` group is created inside it when the project has none, as
 makes `/cases`), so undo takes a save back whole and a replay finds the same node ids. The server
 never reads a record.
 
-There is no `view.apply`: applying a view is the front end setting its own stores from the record
-(`web/src/panels/viewsModel.ts`), and the server has nothing to change.
+There is no `view.apply` that changes the project: applying a view is the front end setting its
+own stores from the record (`web/src/panels/viewsModel.ts`). **`view.show` asks every open window
+to do that** (ADR-0056): an agent names a saved view, or a field, colour map, range and
+streamlines, and the windows apply it as if the user had picked it from the Views menu. The
+server only checks and relays.
 """
 
 from __future__ import annotations
@@ -153,3 +156,148 @@ def view_remove(ctx: CommandContext, view: str) -> dict[str, Any]:  # Any: JSON
     result = ctx.session.undo.push(cmd, project)
     ctx.session.emit("node.removed", node_id=cmd.node_id, path=result["path"], parent=cmd.parent_id)
     return {"id": summary["id"], "name": summary["name"]}
+
+
+#: The colour maps the front end draws (`web/src/state/colormap.ts`, COLORMAP_IDS).
+COLORMAPS = (
+    "viridis",
+    "inferno",
+    "plasma",
+    "magma",
+    "cividis",
+    "mako",
+    "rocket",
+    "turbo",
+    "greys",
+    "aurora",
+    "ember",
+    "ocean",
+    "coolwarm",
+    "bluered",
+    "spectral",
+    "iceburn",
+)
+SEEDS = ("line", "plane", "rake", "sphere", "inlet")
+
+
+def _partial(
+    field: str | None,
+    colormap: str | None,
+    reverse: bool | None,
+    range_min: float | None,
+    range_max: float | None,
+    streamlines: bool | None,
+    seeds: str | None,
+    count: int | None,
+    mid_slice: bool | None,
+    fade_walls: bool | None,
+) -> dict[str, Any]:  # Any: JSON
+    """The sidecar's `stokes` part holding only the settings given."""
+    stokes: dict[str, Any] = {}  # Any: JSON, the sidecar's `stokes` part
+    if field:
+        stokes["field"] = {"name": field}
+    if colormap is not None:
+        stokes["map"] = colormap
+    if reverse is not None:
+        stokes["reverse"] = bool(reverse)
+    if range_min is not None and range_max is not None:
+        stokes["range"] = {"min": float(range_min), "max": float(range_max), "locked": True}
+    if streamlines is not None:
+        stokes["looks"] = {"streamlines": bool(streamlines)}
+    extras: dict[str, Any] = {}  # Any: JSON
+    if seeds is not None or count is not None:
+        extras["stream"] = {"seeds": seeds or "line", "count": int(count or 50)}
+    if mid_slice is not None:
+        extras["midSlice"] = bool(mid_slice)
+    if fade_walls is not None:
+        extras["fadeWalls"] = bool(fade_walls)
+    if extras:
+        stokes["extras"] = extras
+    return stokes
+
+
+@command(
+    "view.show",
+    params=(
+        ParamDef("view", "string", required=False, description="A saved view (id, path or name)."),
+        ParamDef(
+            "field", "string", required=False, description="The field to colour by (run.fields)."
+        ),
+        ParamDef(
+            "colormap", "string", required=False, description=f"One of {', '.join(COLORMAPS)}."
+        ),
+        ParamDef("reverse", "boolean", required=False, description="Reverse the colour map."),
+        ParamDef("range_min", "number", required=False, description="Fix the colour range (SI)."),
+        ParamDef("range_max", "number", required=False, description="Fix the colour range (SI)."),
+        ParamDef("streamlines", "boolean", required=False, description="Draw streamlines."),
+        ParamDef(
+            "seeds", "string", required=False, description=f"Streamline seeds: {', '.join(SEEDS)}."
+        ),
+        ParamDef(
+            "count", "integer", required=False, description="How many streamlines (1 to 2000)."
+        ),
+        ParamDef("mid_slice", "boolean", required=False, description="Show the mid-plane slice."),
+        ParamDef(
+            "fade_walls", "boolean", required=False, description="Fade the walls to see inside."
+        ),
+    ),
+    mutates=False,
+)
+def view_show(
+    ctx: CommandContext,
+    view: str | None = None,
+    field: str | None = None,
+    colormap: str | None = None,
+    reverse: bool | None = None,
+    range_min: float | None = None,
+    range_max: float | None = None,
+    streamlines: bool | None = None,
+    seeds: str | None = None,
+    count: int | None = None,
+    mid_slice: bool | None = None,
+    fade_walls: bool | None = None,
+) -> dict[str, Any]:  # Any: JSON
+    """Show a results view in every open window: a saved view, or the settings given (each one
+    left out keeps what the window shows). Raises the `view.show` event with the record and
+    changes nothing in the project. Reply `{record, name}`."""
+    if view is not None:
+        node = _view(ctx, view)
+        record = node.params.get("record")
+        if not isinstance(record, dict):
+            raise ValidationError(f"view {view!r} has no record", code="validation")
+        ctx.session.emit("view.show", record=record, name=node.params.get("name", ""))
+        return {"record": record, "name": node.params.get("name", "")}
+    if colormap is not None and colormap not in COLORMAPS:
+        raise ValidationError(
+            f"colormap must be one of {', '.join(COLORMAPS)}", details={"parameter": "colormap"}
+        )
+    if seeds is not None and seeds not in SEEDS:
+        raise ValidationError(
+            f"seeds must be one of {', '.join(SEEDS)}", details={"parameter": "seeds"}
+        )
+    if (range_min is None) != (range_max is None) or (
+        range_min is not None and range_max is not None and not range_min < range_max
+    ):
+        raise ValidationError(
+            "give range_min and range_max together, min below max",
+            details={"parameter": "range_min"},
+        )
+    if count is not None and not 1 <= int(count) <= 2000:
+        raise ValidationError("count must be 1 to 2000", details={"parameter": "count"})
+    stokes = _partial(
+        field,
+        colormap,
+        reverse,
+        range_min,
+        range_max,
+        streamlines,
+        seeds,
+        count,
+        mid_slice,
+        fade_walls,
+    )
+    if not stokes:
+        raise ValidationError("name a view or at least one setting to show", code="validation")
+    record = {"stokes": stokes, "partial": True}
+    ctx.session.emit("view.show", record=record, name="")
+    return {"record": record, "name": ""}

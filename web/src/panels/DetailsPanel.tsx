@@ -13,15 +13,19 @@ import LayersPage from "./meshTaskPages/LayersPage";
 import QualityPage from "./meshTaskPages/QualityPage";
 import { useStore } from "../state/store";
 import { findNode } from "../state/store";
+import { patchesOfRows } from "../viewport/hiddenNodes";
 import { useNextStep } from "../app/NextStep";
 import { STAGE_LEAD, STAGE_WORDS, stageOfStep } from "./stageLead";
 import { Note } from "../components/Note";
 import { bulkActionsFor, bulkCall, fieldValues, manyTitle, sameType, type BulkAction, type ChosenRow } from "./manySelection";
 import FieldsPanel from "./FieldsPanel";
+import { PickFacts } from "./MeasureFacts";
 import MeshPanel from "./MeshPanel";
+import MonitorsSection from "./monitors/MonitorsSection";
 import RunPanel from "./RunPanel";
 import { MESH_TASK_FIELDS } from "./settingsPresentation";
 import { typeWord } from "./typeWord";
+import BoundaryBulk from "./BoundaryBulk";
 
 /**
  * The Details pane: the full page for whatever the tree has selected (the layout decision 2026-10-18).
@@ -74,6 +78,7 @@ export const NARROW_PX = 1100;
 const BULK_LABEL: Record<BulkAction, string> = {
   show: "Show",
   hide: "Hide",
+  isolate: "Isolate",
   simulate: "In simulation",
   colour: "Colour and opacity",
   delete: "Delete",
@@ -83,6 +88,7 @@ function ManySelection({ rows, onPick }: { rows: readonly ChosenRow[]; onPick: (
   const execute = useStore((s) => s.execute);
   const pushToast = useStore((s) => s.pushToast);
   const [confirming, setConfirming] = useState(false);
+  const isolating = useStore((s) => s.isolatedPatches.length > 0);
   const runAction = async (action: BulkAction) => {
     // **Delete asks once, with the count** - the brief's words - and a second press is what acts.
     if (action === "delete") {
@@ -102,7 +108,22 @@ function ManySelection({ rows, onPick }: { rows: readonly ChosenRow[]; onPick: (
       useStore.getState().clearSelection();
       return;
     }
-    const call = bulkCall(action, rows.map((r) => r.id), { visible: true });
+    let ids = rows.map((r) => r.id);
+    // Show, Hide and Isolate filter the view, the same state as the tree's eye and the viewport's keys.
+    if (action === "show" || action === "hide" || action === "isolate") {
+      const s = useStore.getState();
+      if (action === "isolate") {
+        const names = patchesOfRows(s.tree, ids, s.geometry);
+        if (isolating) s.isolate(null);
+        else if (names.length > 0) s.isolate(names);
+        else pushToast("info", "None of these is drawn now.");
+        return;
+      }
+      s.setHiddenRows(ids, action === "hide");
+      // A row the project saved as not visible comes back through its own parameter.
+      ids = action === "show" ? ids.filter((id) => findNode(s.tree, id)?.params?.visible === false) : [];
+    }
+    const call = bulkCall(action, ids, { visible: true });
     if (call === null) return;
     try {
       await execute(call.command, call.params);
@@ -139,8 +160,8 @@ function ManySelection({ rows, onPick }: { rows: readonly ChosenRow[]; onPick: (
         brief's rule is "no entry that will be refused", and an entry that does nothing is refused
         silently.
 
-        `geometry.style` and `geometry.simulate` already take a LIST, so Hide, Show and In simulation need
-        no new command. **Delete asks ONCE, with the count**, and only then removes.
+        `geometry.simulate` already takes a LIST, so In simulation needs no new command; Show, Hide and
+        Isolate are the view filter every other Hide uses. **Delete asks ONCE, with the count**, and only then removes.
       */}
       <ul className="details-many-actions" aria-label="Actions for the selection">
         {actions.map((action) => (
@@ -151,7 +172,7 @@ function ManySelection({ rows, onPick }: { rows: readonly ChosenRow[]; onPick: (
               data-ws={`many-${action}`}
               onClick={() => void runAction(action)}
             >
-              {BULK_LABEL[action]}
+              {action === "isolate" && isolating ? "Show all" : BULK_LABEL[action]}
             </button>
           </li>
         ))}
@@ -160,6 +181,7 @@ function ManySelection({ rows, onPick }: { rows: readonly ChosenRow[]; onPick: (
         **The bulk field** (claude-win2's 1400 file): one value for every chosen row, "mixed" when they
         disagree, written as ONE undo step through `parameter.set_many`.
       */}
+      {one && types[0] === "boundary" && <BoundaryBulk ids={rows.map((r) => r.id)} />}
       {one && actions.includes("colour") && (
         <>
           <BulkColour rows={rows} />
@@ -325,7 +347,7 @@ export default function DetailsPanel({ overlay = false, onBack }: DetailsProps) 
    * double-click gives, so the two cannot disagree.
    */
   const rowNode = useDetailsRow(node === null ? markedId : null);
-  const opened = rowNode !== null ? openTargetOf(rowNode) : node?.type === "solver_settings" ? openTargetOf(node) : null;
+  const opened = rowNode !== null ? openTargetOf(rowNode) : node?.type === "solver_settings" || node?.type === "monitor" ? openTargetOf(node) : null;
   const markedNode = node ?? rowNode;
   // The Solve rows open their own section (`openTargetOf`: Initialisation opens the initial-turbulence fields).
   const solveSection = opened?.section;
@@ -413,7 +435,9 @@ export default function DetailsPanel({ overlay = false, onBack }: DetailsProps) 
         {TaskPage !== null && <TaskPage />}
         {/* **The Results page takes the row's section** (`openTargetOf`), so a selected field, slice or
            residual shows its own settings and not the whole panel. */}
-        {Page !== null && (target.kind === "panel" && target.id === "results" ? <FieldsPanel section={opened?.section} /> : target.kind === "panel" && target.id === "solve" ? <RunPanel key={solveSection ?? "overview"} section={solveSection} /> : target.kind === "panel" && target.id === "mesh" ? <MeshPanel hideInAdvanced={TaskPage !== null && meshTask !== null ? MESH_TASK_FIELDS[meshTask] : undefined} /> : <Page />)}
+        {Page !== null && (target.kind === "panel" && target.id === "results" ? <FieldsPanel section={opened?.section} /> : target.kind === "panel" && target.id === "solve" ? solveSection === "solve-monitors" ? <div className="mesh-panel"><MonitorsSection /></div> : <RunPanel key={solveSection ?? "overview"} section={solveSection} /> : target.kind === "panel" && target.id === "mesh" ? <MeshPanel hideInAdvanced={TaskPage !== null && meshTask !== null ? MESH_TASK_FIELDS[meshTask] : undefined} /> : <Page />)}
+        {/* Faces picked in the view select no row: what they measure stands above the step card. */}
+        {target.kind === "checklist" && <PickFacts titled />}
         {target.kind === "many" && (
           <ManySelection rows={selectedRows} onPick={onPickOne} />
         )}

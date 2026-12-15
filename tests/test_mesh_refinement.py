@@ -1,0 +1,277 @@
+"""Refinement regions: the commands, the records the snapshot carries and the dictionaries."""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from stokes.api import Session, journal
+from stokes.errors import StokesError
+from stokes.mesh.estimate import estimate
+from stokes.mesh.refinements import bounds_of, volume_in
+from stokes.mesh.snapshot import snapshot_for
+from stokes_agent.geo_lint import lint_geo
+from stokes_agent.lint import lint_text
+
+
+@pytest.fixture
+def duct(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Session, dict[str, str]]:
+    """The sample box duct (500 x 20 x 20 mm), meshed by snappyHexMesh at 2 mm."""
+    monkeypatch.setenv("STOKES_HOME", str(tmp_path / "home"))
+    monkeypatch.syspath_prepend(str(Path(__file__).parent.parent))
+    from tools.e2e_support import duct_project
+
+    session = Session()
+    made = duct_project(session, tmp_path / "duct.stokes")
+    session.execute("mesh.configure", mesher="snappy", values={"base_size": "2 [mm]"})
+    return session, made
+
+
+def _snap(session: Session) -> Any:
+    settings = session.require_project().find("/mesh/settings")
+    assert settings is not None
+    return snapshot_for(session, settings)
+
+
+def _files(session: Session) -> dict[str, str]:
+    from stokes.mesh.drivers import driver_for
+
+    snap = _snap(session)
+    files: dict[str, str] = driver_for(snap.mesher).write(snap)
+    return files
+
+
+def _squashed(text: str) -> str:
+    return " ".join(text.split())
+
+
+def test_a_bare_add_is_placed_on_the_part_and_refines(duct: tuple[Session, Any]) -> None:
+    session, _ = duct
+    for shape in ("box", "sphere", "cylinder"):
+        made = session.execute("mesh.refine_add", shape=shape)
+        assert made["cell_size"] == pytest.approx(0.001), "half the base size"
+        assert made["level"] == 1
+    snap = _snap(session)
+    assert len(snap.refinement_regions) == 3
+    for record in snap.refinement_regions:
+        box = bounds_of(record)
+        domain = snap.domain_bbox
+        assert all(domain[i] < box[i] < box[i + 3] < domain[i + 3] for i in range(3)), record
+    codes = {f["code"] for f in session.execute("mesh.precheck")["findings"]}
+    assert not codes & {"mesh.refinement_idle", "mesh.refinement_outside"}
+
+
+def test_a_volume_lands_on_the_picked_faces(duct: tuple[Session, dict[str, str]]) -> None:
+    from stokes.geometry.selection import load_members
+
+    session, made = duct
+    tag = session.require_project().get(made["inlet"])
+    faces = [int(i) for m in load_members(str(tag.params["members"])) for i in m.ids(None)]
+    placed = session.execute(
+        "mesh.refine_add", shape="sphere", at=[{"part": made["part"], "faces": faces}]
+    )
+    assert placed["centre"] == pytest.approx((0.0, 0.01, 0.01)), "the middle of the 20 mm inlet"
+    with pytest.raises(StokesError, match="not on the part"):
+        session.execute("mesh.refine_add", shape="box", at=[{"part": made["part"], "faces": [99]}])
+
+
+def test_the_snappy_dictionary_has_each_shape_and_passes_the_lint(
+    duct: tuple[Session, dict[str, str]],
+) -> None:
+    session, made = duct
+    centre = ["10 [mm]", "5 [mm]", "5 [mm]"]
+    session.execute(
+        "mesh.refine_add",
+        shape="box",
+        centre=centre,
+        size=["4 [mm]", "6 [mm]", "8 [mm]"],
+        cell_size="0.5 [mm]",
+    )
+    session.execute("mesh.refine_add", shape="sphere", centre=centre, radius="2 [mm]")
+    session.execute(
+        "mesh.refine_add", shape="cylinder", centre=centre, radius="1 [mm]", length="6 [mm]"
+    )
+    session.execute("mesh.refine_add", shape="near", tag=made["walls"], distance="1 [mm]")
+    session.execute(
+        "mesh.refine_add", shape="near", tag="walls", distance="0.4 [mm]", cell_size="0.5 [mm]"
+    )
+    files = _files(session)
+    text = _squashed(files["system/snappyHexMeshDict"])
+    assert "refine_1 { type box; min (0.008 0.002 0.001); max (0.012 0.008 0.009); }" in text
+    assert "refine_2 { type sphere; centre (0.01 0.005 0.005); radius 0.002; }" in text
+    assert "type cylinder; point1 (0.007 0.005 0.005); point2 (0.013 0.005 0.005);" in text
+    # `inside` takes one `level`, `distance` a `levels` list in increasing distance (the installed
+    # annotated dictionary).
+    assert "refine_1 { mode inside; level 2; }" in text
+    assert "walls { mode distance; levels ((0.0004 2) (0.001 1)); }" in text
+    for rel, body in files.items():
+        assert not lint_text(rel, body), rel
+
+
+def test_a_farther_finer_band_swallows_a_nearer_coarser_one(
+    duct: tuple[Session, dict[str, str]],
+) -> None:
+    session, _ = duct
+    session.execute("mesh.refine_add", shape="near", tag="walls", distance="1 [mm]")
+    session.execute(
+        "mesh.refine_add", shape="near", tag="walls", distance="3 [mm]", cell_size="0.5 [mm]"
+    )
+    text = _squashed(_files(session)["system/snappyHexMeshDict"])
+    assert "levels ((0.003 2));" in text
+
+
+def test_the_cfmesh_dictionary_has_each_shape_and_passes_the_lint(
+    duct: tuple[Session, dict[str, str]],
+) -> None:
+    session, _ = duct
+    session.execute("mesh.configure", mesher="cfmesh")
+    session.execute("mesh.refine_add", shape="box", size=["4 [mm]", "6 [mm]", "8 [mm]"])
+    session.execute("mesh.refine_add", shape="sphere", radius="2 [mm]")
+    session.execute("mesh.refine_add", shape="cylinder", radius="1 [mm]", length="6 [mm]")
+    session.execute("mesh.refine_add", shape="near", tag="walls", distance="1.5 [mm]")
+    files = _files(session)
+    text = _squashed(files["system/meshDict"])
+    assert "lengthX 0.004; lengthY 0.006; lengthZ 0.008; cellSize 0.001001;" in text
+    assert "type sphere;" in text and "type cone;" in text
+    assert "walls { cellSize 0.001; refinementThickness 0.0015; }" in text
+    for rel, body in files.items():
+        assert not lint_text(rel, body), rel
+    # One entry per patch is all cfMesh has: a second region on it is refused by name.
+    session.execute("mesh.refine_add", shape="near", tag="walls", distance="3 [mm]")
+    with pytest.raises(StokesError, match="one refinement near 'walls'"):
+        _files(session)
+
+
+def test_gmsh_takes_near_and_refuses_volumes_and_blockmesh_refuses_both(
+    duct: tuple[Session, dict[str, str]],
+) -> None:
+    session, _ = duct
+    near = session.execute("mesh.refine_add", shape="near", tag="walls", distance="1 [mm]")
+    session.execute("mesh.configure", mesher="gmsh")
+    files = _files(session)
+    assert "DistMin = 0.001;" in files["system/domain.geo"]
+    assert not lint_geo(files["system/domain.geo"])
+    session.execute("mesh.refine_add", shape="sphere", name="ball")
+    with pytest.raises(StokesError, match="Gmsh cannot refine inside a volume \\('ball'\\)") as e:
+        _files(session)
+    assert e.value.details["code"] == "mesh.refinement_unsupported"
+    session.execute("mesh.configure", mesher="blockmesh")
+    with pytest.raises(StokesError, match="blockMesh cannot"):
+        _files(session)
+    blocked = session.execute("mesh.precheck")["findings"]
+    assert any(f["code"] == "mesh.refinement_unsupported" for f in blocked)
+    session.execute("mesh.refine_remove", refinement="ball")
+    session.execute("mesh.refine_remove", refinement=near["id"])
+    _files(session)
+
+
+def test_no_region_leaves_the_dictionary_and_the_basis_alone(duct: tuple[Session, Any]) -> None:
+    from stokes.mesh.basis import changed_tasks, mesh_basis_parts
+
+    session, _ = duct
+    before, parts = _files(session), mesh_basis_parts(_snap(session), "d", "e")
+    made = session.execute("mesh.refine_add", shape="box")
+    with_region = mesh_basis_parts(_snap(session), "d", "e")
+    assert changed_tasks(parts, with_region) == ["sizing"]
+    session.execute("node.rename", node=made["id"], name="wake")
+    assert mesh_basis_parts(_snap(session), "d", "e") == with_region, "a name is not the mesh"
+    session.execute("mesh.refine_remove", refinement="wake")
+    assert _files(session) == before
+    assert mesh_basis_parts(_snap(session), "d", "e") == parts
+
+
+def test_the_estimate_counts_the_region(duct: tuple[Session, Any]) -> None:
+    """A 4 x 6 x 8 mm box at 0.5 mm instead of 2 mm: 1536 cells where 24 were."""
+    session, _ = duct
+    plain = estimate(_snap(session))
+    session.execute(
+        "mesh.refine_add",
+        shape="box",
+        size=["4 [mm]", "6 [mm]", "8 [mm]"],
+        cell_size="0.5 [mm]",
+    )
+    found = estimate(_snap(session))
+    assert found["regions"][0]["cells"] == 1512
+    middle = (found["low"] + found["high"] - plain["low"] - plain["high"]) / 2
+    assert middle == pytest.approx(1512, abs=2)
+
+
+def test_volumes_are_the_hand_calculated_ones() -> None:
+    domain = (0.0, 0.0, 0.0, 1.0, 1.0, 1.0)
+    ball = {"shape": "sphere", "centre": (0.5, 0.5, 0.5), "radius": 0.25}
+    assert volume_in(ball, domain) == pytest.approx(4 / 3 * math.pi * 0.25**3)
+    half = {"shape": "box", "min": (0.5, 0.0, 0.0), "max": (1.5, 1.0, 1.0)}
+    assert volume_in(half, domain) == pytest.approx(0.5)
+    rod = {
+        "shape": "cylinder",
+        "point1": (0.0, 0.5, 0.5),
+        "point2": (1.0, 0.5, 0.5),
+        "radius": 0.1,
+    }
+    assert volume_in(rod, domain) == pytest.approx(math.pi * 0.01)
+    assert bounds_of(rod) == pytest.approx((0.0, 0.4, 0.4, 1.0, 0.6, 0.6))
+
+
+def test_idle_and_outside_regions_are_said(duct: tuple[Session, Any]) -> None:
+    session, _ = duct
+    session.execute("mesh.refine_add", shape="box", name="coarse", cell_size="3 [mm]")
+    session.execute("mesh.refine_add", shape="box", name="away", centre=["1 [m]", "1 [m]", "1 [m]"])
+    found = {f["code"]: f["message"] for f in session.execute("mesh.precheck")["findings"]}
+    assert "coarse" in found["mesh.refinement_idle"]
+    assert "away" in found["mesh.refinement_outside"]
+
+
+def test_edits_are_single_undo_steps(duct: tuple[Session, dict[str, str]]) -> None:
+    session, _ = duct
+    made = session.execute("mesh.refine_add", shape="sphere", name="jet")
+    session.execute("mesh.refine_set", refinement="jet", radius="3 [mm]")
+    listed = session.execute("mesh.refine_list")["refinements"]
+    assert [(r["name"], r["radius"]) for r in listed] == [("jet", 0.003)]
+    session.execute("history.undo")
+    assert session.execute("mesh.refine_list")["refinements"][0]["radius"] != 0.003
+    session.execute("history.undo")
+    assert session.execute("mesh.refine_list")["refinements"] == []
+    session.execute("history.redo")
+    assert session.execute("mesh.refine_list")["refinements"][0]["id"] == made["id"]
+
+
+def test_refusals_leave_the_tree_alone(duct: tuple[Session, Any]) -> None:
+    session, _ = duct
+    made = session.execute("mesh.refine_add", shape="box")
+    before = session.require_project().to_json()
+    for call in (
+        {"shape": "cone"},
+        {"shape": "near"},
+        {"shape": "near", "tag": "nobody"},
+        {"shape": "sphere", "radius": "-1 [mm]"},
+        {"shape": "box", "size": ["1 [mm]", "0 [mm]", "1 [mm]"]},
+        {"shape": "box", "cell_size": 0},
+        {"shape": "box", "name": "box"},
+    ):
+        with pytest.raises(StokesError):
+            session.execute("mesh.refine_add", **call)
+    with pytest.raises(StokesError, match="has no radius"):
+        session.execute("mesh.refine_set", refinement=made["id"], radius="1 [mm]")
+    assert session.require_project().to_json() == before
+
+
+def test_a_replayed_journal_makes_the_same_regions(tmp_path: Path) -> None:
+    path = tmp_path / "j.jsonl"
+    first = Session(journal_path=path)
+    first.execute("project.new", name="a")
+    first.execute(
+        "mesh.refine_add",
+        shape="box",
+        centre=["1 [mm]", "2 [mm]", "3 [mm]"],
+        size=["4 [mm]", "5 [mm]", "6 [mm]"],
+    )
+    second = Session()
+    second.execute("project.new", name="a")
+    journal.replay(second, journal.Journal.read(path))
+    assert (
+        second.execute("mesh.refine_list")["refinements"]
+        == first.execute("mesh.refine_list")["refinements"]
+    )

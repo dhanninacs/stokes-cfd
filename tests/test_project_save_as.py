@@ -96,6 +96,16 @@ def test_SAVE_COPY_stays_and_leaves_the_original_untouched(home: Path) -> None:
     assert (home / "snapshot.stokes" / "project.json").is_file()
 
 
+def test_a_named_copy_opens_under_its_own_name(home: Path) -> None:
+    session = _project(home)
+    before = session.require_project().name
+    session.execute("project.save_copy", name="other", path=str(home / "other.stokes"))
+    assert session.require_project().name == before
+    fresh = Session()
+    fresh.execute("project.open", path=str(home / "other.stokes"))
+    assert fresh.require_project().name == "other"
+
+
 def test_the_copy_is_INDEPENDENT_of_the_original(home: Path) -> None:
     """A later edit in one must not appear in the other: they are folders, not links."""
     session = _project(home)

@@ -92,10 +92,12 @@ class CommandDef:
         known = {p.name: p for p in self.params}
         unknown = sorted(set(params) - set(known))
         if unknown:
+            hints = {u: m for u in unknown if (m := _closest(u, list(known)))}
+            meant = "".join(f" ({u}: did you mean {m!r}?)" for u, m in hints.items())
             raise ValidationError(
-                f"command {self.name!r} has no parameter(s) {', '.join(unknown)}; "
+                f"command {self.name!r} has no parameter(s) {', '.join(unknown)}{meant}; "
                 f"known: {', '.join(known) or 'none'}",
-                details={"unknown": unknown},
+                details={"unknown": unknown, "did_you_mean": hints},
             )
         result: dict[str, Any] = {}
         for pdef in self.params:
@@ -191,12 +193,26 @@ class CommandRegistry:
         try:
             return self._defs[current]
         except KeyError as exc:
-            details: dict[str, Any] = {"command": name, "known": self.names()}  # Any: JSON
+            # **Close matches, not the whole list** (ADR-0056): the list of 250 names filled a
+            # small model's context and still did not say which one it meant.
+            area = name.split(".", 1)[0] + "."
+            same_area = [n for n in self.names() if n.startswith(area)]
+            close = _closest_many(name, self.names())
+            details: dict[str, Any] = {  # Any: JSON
+                "command": name,
+                "did_you_mean": close,
+                "area": same_area,
+            }
             renamed = ""
             if current != name:
                 details["alias_of"] = current
                 renamed = f" (the old name of {current!r})"
-            raise UnknownCommand(f"unknown command {name!r}{renamed}", details=details) from exc
+            hint = f"; did you mean {' or '.join(repr(c) for c in close)}?" if close else ""
+            if not close and same_area:
+                hint = f"; {area}* has {', '.join(same_area[:12])}"
+            raise UnknownCommand(
+                f"unknown command {name!r}{renamed}{hint}", details=details
+            ) from exc
 
     def names(self) -> list[str]:
         """The registered commands; aliases are not listed."""
@@ -210,6 +226,41 @@ class CommandRegistry:
         return [
             {**self._defs[n].json_schema(), "aliases": old_names.get(n, [])} for n in self.names()
         ]
+
+
+#: Verbs a model reaches for, and the ones Stokes uses (`mesh.run` is `mesh.generate`).
+_VERB_SYNONYMS: dict[str, tuple[str, ...]] = {
+    "run": ("generate", "start"),
+    "solve": ("start",),
+    "begin": ("start",),
+    "make": ("new", "create", "generate"),
+    "create": ("new", "add"),
+    "add": ("create",),
+    "show": ("info", "get", "list"),
+    "get": ("info", "status", "list"),
+    "read": ("get", "info"),
+    "delete": ("remove",),
+    "remove": ("delete",),
+    "state": ("status",),
+}
+
+
+def _closest_many(word: str, choices: list[str], n: int = 3) -> list[str]:
+    import difflib
+
+    area, _, verb = word.rpartition(".")
+    by_verb = [
+        f"{area}.{other}"
+        for other in _VERB_SYNONYMS.get(verb, ())
+        if area and f"{area}.{other}" in choices
+    ]
+    close = difflib.get_close_matches(word, choices, n=n, cutoff=0.6)
+    return list(dict.fromkeys(by_verb + close))[:n]
+
+
+def _closest(word: str, choices: list[str]) -> str | None:
+    found = _closest_many(word, choices, 1)
+    return found[0] if found else None
 
 
 def _with_old_names(target: CommandRegistry) -> CommandRegistry:

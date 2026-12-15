@@ -17,7 +17,7 @@ from stokes.mesh.errors import MeshBusy, MeshError, MeshInvalid, MeshNotBuilt, N
 from stokes.mesh.model import RESULT_STATES, mesh_specs
 from stokes.model import registry
 
-MESH_TYPES = ("mesh_settings", "mesh_result", "mesh_patch")
+MESH_TYPES = ("mesh_settings", "mesh_result", "mesh_patch", "mesh_refinement")
 
 
 @pytest.mark.parametrize("type_name", MESH_TYPES)

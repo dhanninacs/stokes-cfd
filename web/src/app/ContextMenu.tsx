@@ -5,7 +5,8 @@ import { PromptDialog } from "../components/PromptDialog";
 import { useAssignMenu } from "../panels/AssignMenu";
 import { useMaterialMenu } from "../panels/MaterialMenu";
 import { useRelatedMenu } from "../panels/RelatedMenu";
-import { describePick, findNode, readablePick, useStore, type StokesState } from "../state/store";
+import { describePick, findNode, patchesNow, readablePick, useStore, type StokesState } from "../state/store";
+import { hiddenSet } from "../viewport/hiddenNodes";
 import { currentScene } from "../viewport/scene";
 import { directionVector, type ViewDirection } from "../viewport/viewDirections";
 import { panelShown } from "../workspace/geometry";
@@ -39,8 +40,10 @@ function contextInput(): ContextInput {
     faces,
     pickLabel: describePick(s.picked, s.pickMode),
     selectedPatch: s.selectedPatch,
-    hiddenPatches: s.hiddenPatches,
-    isolatedPatch: s.isolatedPatch,
+    hiddenPatches: [...hiddenSet(s)],
+    hiddenRows: s.hiddenNodes.length,
+    isolatedPatches: s.isolatedPatches,
+    patches: patchesNow(s),
     previousPicks: s.pickHistory.length,
     navMode: s.navMode,
     orbitMode: s.orbitMode,
@@ -274,7 +277,7 @@ export default function ContextMenu() {
       target,
       run: (id) => void runAction(id),
       chain,
-      ready: { assign: assign.ready, material: ctx.bodies > 0, prepare: prepare.ready, related: ctx.faces > 0 },
+      ready: { assign: assign.ready, material: ctx.bodies > 0, prepare: prepare.ready, related: ctx.faces > 0 || ctx.bodies > 0 },
       prepareWhy: prepare.why,
       has: hasAction,
       viewFrom,
@@ -295,7 +298,7 @@ export default function ContextMenu() {
       },
       isolate: (patch) => {
         const s = useStore.getState();
-        s.isolate(s.isolatedPatch ? null : patch);
+        s.isolate(s.isolatedPatches.length > 0 ? null : [patch]);
       },
       hide: (patch) => useStore.getState().toggleHidden(patch),
       hint: shortcutHint,

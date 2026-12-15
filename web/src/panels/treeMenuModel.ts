@@ -42,9 +42,9 @@ export function visibilityChangePlan(
 }
 
 export interface TreeBulkMenuAction {
-  id: "show-selected" | "hide-selected" | "simulate-selected" | "exclude-selected";
+  id: "show-selected" | "hide-selected" | "isolate-selected" | "simulate-selected" | "exclude-selected";
   label: string;
-  kind: "visibility" | "simulation";
+  kind: "visibility" | "isolation" | "simulation";
   value: boolean;
   nodeIds: readonly string[];
 }
@@ -58,6 +58,7 @@ export function bulkTreeMenuActions(nodeIds: readonly string[], canChangeVisibil
     actions.push(
       { id: "show-selected", label: `Show ${nodes.length} selected`, kind: "visibility", value: true, nodeIds: nodes },
       { id: "hide-selected", label: `Hide ${nodes.length} selected`, kind: "visibility", value: false, nodeIds: nodes },
+      { id: "isolate-selected", label: `Isolate ${nodes.length} selected`, kind: "isolation", value: true, nodeIds: nodes },
     );
   }
   if (allParts) {

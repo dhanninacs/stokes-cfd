@@ -861,8 +861,11 @@ def mesh_quality(ctx: CommandContext) -> dict[str, Any]:
     **Everything from one record**: the checkMesh numbers and the `cell_types` (Part A) from
     the result's `quality` parameter, the distributions and the worst faces (Part B) from
     `meta.quality_dist` — which says `{"pending": true}` until the follow-up fetch returns, and
-    `{"error": ...}` when it failed. The Quality page reads this one command.
+    `{"error": ...}` when it failed. The Quality page reads this one command. `grades` says how
+    good each worst value is (good, acceptable, poor), and what to do about a poor one.
     """
+    from stokes.mesh.grade import grades
+
     project = ctx.session.require_project()
     result = active_result(project.find(RESULTS_PATH))
     if result is None:
@@ -872,5 +875,6 @@ def mesh_quality(ctx: CommandContext) -> dict[str, Any]:
         "ok": True,
         "result": str(result.id),
         "checkmesh": quality,
+        "grades": grades(quality),
         "distributions": result.meta.get("quality_dist", {"pending": True}),
     }

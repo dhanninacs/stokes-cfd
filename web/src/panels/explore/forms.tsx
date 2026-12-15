@@ -15,10 +15,13 @@ import { Segmented } from "../../components/ui";
 import { findByPath, findNode, useStore } from "../../state/store";
 import { prettyUnit } from "../../util/units";
 import { uniqueName } from "../nodeRules";
-import { addPoint, createStudy, currentStudy, invoke } from "./commands";
+import { addPoint, addPoints, createStudy, currentStudy, invoke } from "./commands";
 import { openDialog } from "./dialogHost";
 import { FieldRow, FormDialog, SelectInput, TextInput, UnitInput, quantityText, wholeNumber } from "./formKit";
 import { displayUnitOf } from "./format";
+import { RUN_ENGINE, headed, parsePasted } from "./runEngine";
+import { useMeasures } from "./useRunEngine";
+import type { Column } from "./types";
 import { useExplore } from "./store";
 import { PARAMETERS_PATH, groupNodes, listStudies } from "./study";
 import { Note } from "../../components/Note";
@@ -36,6 +39,15 @@ const SAMPLERS: readonly (readonly [string, string])[] = [
 /** The samplers that take a number of points (the others place their own). */
 const SIZED = new Set(["latin_hypercube", "sobol", "halton", "optimal_space_filling", "monte_carlo"]);
 
+type Engine = "run" | "geometry" | "function";
+
+/** What evaluates a point (`study.create`'s engine). */
+const ENGINES: readonly { value: Engine; label: string; hint: string }[] = [
+  { value: "run", label: "Run the case", hint: "Each point is meshed when its shape changes, and solved. One at a time." },
+  { value: "geometry", label: "Rebuild the shape", hint: "Bodies made with Create are rebuilt and measured. Nothing is solved." },
+  { value: "function", label: "Formulas", hint: "Only expressions over the parameters. Nothing is solved." },
+];
+
 async function refreshTree(): Promise<void> {
   await useStore.getState().refresh();
 }
@@ -48,6 +60,7 @@ function NewStudyDialog({ onClose }: { onClose: () => void }) {
   const [sampler, setSampler] = useState("latin_hypercube");
   const [count, setCount] = useState("20");
   const [description, setDescription] = useState("");
+  const [engine, setEngine] = useState<Engine>("run");
 
   return (
     <FormDialog
@@ -63,11 +76,14 @@ function NewStudyDialog({ onClose }: { onClose: () => void }) {
           if (n === null || n < 1) throw new Error("Points must be a whole number of 1 or more.");
           points = n;
         }
-        await createStudy({ name: trimmed, type, description: description.trim(), sampler: type === "doe" ? sampler : undefined, count: points });
+        await createStudy({ name: trimmed, type, description: description.trim(), engine, sampler: type === "doe" ? sampler : undefined, count: points });
       }}
     >
       <FieldRow label="Name" htmlFor="xf-study-name" hint="Letters, digits and underscores.">
         <TextInput id="xf-study-name" value={name} onChange={setName} />
+      </FieldRow>
+      <FieldRow label="Each point" hint={ENGINES.find((e) => e.value === engine)?.hint}>
+        <Segmented label="What each point does" value={engine} onChange={setEngine} options={[...ENGINES]} />
       </FieldRow>
       <FieldRow label="Type" hint={type === "sweep" ? "Every combination of the variables' levels, or points you add by hand." : "A design of experiments: a sampler places the points."}>
         <Segmented
@@ -176,12 +192,38 @@ export function openAddPoint(): void {
   openDialog((close) => <AddPointDialog onClose={close} />);
 }
 
+// ---------------------------------------------------------------------------------------------- paste points
+function PastePointsDialog({ onClose }: { onClose: () => void }) {
+  const variables = useExplore((s) => s.results?.variables) ?? NO_COLUMNS;
+  const [pasted, setPasted] = useState("");
+  const order = variables.map((v) => (v.displayUnit ? `${v.name} [${prettyUnit(v.displayUnit)}]` : v.name)).join(", ");
+  return (
+    <FormDialog title="Paste points" submit="Add points" wide onClose={onClose} onSubmit={() => addPoints(parsePasted(pasted, variables))}>
+      <FieldRow label="One point per line" htmlFor="xf-paste" hint={`Columns: ${order}. A first line may name them in another order.`}>
+        <textarea id="xf-paste" className="field mono" rows={8} spellCheck={false} value={pasted} onChange={(e) => setPasted(e.target.value)} />
+      </FieldRow>
+    </FormDialog>
+  );
+}
+
+const NO_COLUMNS: readonly Column[] = [];
+
+export function openPastePoints(): void {
+  if (currentStudy()) openDialog((close) => <PastePointsDialog onClose={close} />);
+}
+
 // ---------------------------------------------------------------------------------------------- add a response
 function AddResponseDialog({ studyId, onClose }: { studyId: string; onClose: () => void }) {
   const tree = useStore((s) => s.tree);
+  const solves = findNode(tree, studyId)?.params.engine === RUN_ENGINE;
+  const measures = useMeasures(solves);
+  const [chosen, setChosen] = useState("");
   const [expression, setExpression] = useState("");
   const [label, setLabel] = useState("");
   const names = (findByPath(tree, PARAMETERS_PATH)?.children ?? []).filter((n) => n.type === "parameter").map((n) => n.name);
+  const measure = measures.find((m) => m.expression === chosen);
+  // A formula is typed for a study that solves nothing, and when the list does not have it.
+  const formula = !solves || chosen === FORMULA;
 
   return (
     <FormDialog
@@ -189,23 +231,43 @@ function AddResponseDialog({ studyId, onClose }: { studyId: string; onClose: () 
       submit="Add response"
       onClose={onClose}
       onSubmit={async () => {
-        if (!expression.trim()) throw new Error("Enter the expression the response records.");
-        const params: Record<string, unknown> = { study: studyId, expression: expression.trim() };
-        if (label.trim()) params.label = label.trim();
+        const text = formula ? expression.trim() : (measure?.expression ?? "");
+        if (!text) throw new Error(formula ? "Enter the expression the response records." : "Choose what each point records.");
+        const params: Record<string, unknown> = { study: studyId, expression: text };
+        const shown = label.trim() || (measure ? headed(measure.label) : "");
+        if (shown) params.label = shown;
         await invoke("study.add_response", params, { toast: false });
         await refreshTree();
       }}
     >
-      <FieldRow label="Expression" htmlFor="xf-resp-expression" hint="Evaluated for every design point, with the point's values in place of the varied parameters.">
-        <TextInput id="xf-resp-expression" value={expression} onChange={setExpression} placeholder="dp_dyn  or  0.5 * rho * U_in**2" mono />
-      </FieldRow>
+      {solves && (
+        <FieldRow label="What the run measures" htmlFor="xf-resp-measure" hint="Your monitors are in the list too.">
+          <SelectInput id="xf-resp-measure" value={chosen} onChange={setChosen}>
+            <option value="">Choose…</option>
+            {measures.map((m) => (
+              <option key={m.expression} value={m.expression}>
+                {headed(m.label)}
+              </option>
+            ))}
+            <option value={FORMULA}>A formula…</option>
+          </SelectInput>
+        </FieldRow>
+      )}
+      {formula && (
+        <FieldRow label="Expression" htmlFor="xf-resp-expression" hint="Evaluated for every design point, with the point's values in place of the varied parameters.">
+          <TextInput id="xf-resp-expression" value={expression} onChange={setExpression} placeholder={solves ? "run.pressure_drop * run.flow" : "dp_dyn  or  0.5 * rho * U_in**2"} mono />
+        </FieldRow>
+      )}
       <FieldRow label="Label" htmlFor="xf-resp-label" aside="optional" hint="The name the table and the plots show.">
-        <TextInput id="xf-resp-label" value={label} onChange={setLabel} />
+        <TextInput id="xf-resp-label" value={label} onChange={setLabel} placeholder={measure ? headed(measure.label) : undefined} />
       </FieldRow>
-      {names.length > 0 && <p className="muted mono text-[11.5px] leading-snug">Parameters: {names.join(", ")}</p>}
+      {formula && names.length > 0 && <p className="muted mono text-[11.5px] leading-snug">Parameters: {names.join(", ")}</p>}
+      {formula && measures.length > 0 && <p className="muted mono text-[11.5px] leading-snug">Measured: {measures.map((m) => m.expression).join(", ")}</p>}
     </FormDialog>
   );
 }
+
+const FORMULA = "formula";
 
 export function openAddResponse(studyId: string): void {
   openDialog((close) => <AddResponseDialog studyId={studyId} onClose={close} />);

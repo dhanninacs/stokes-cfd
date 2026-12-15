@@ -451,6 +451,8 @@ export interface UncoveredPart {
   total: number | null;
   faces: number | null;
   ranges: [number, number][];
+  /** Faces another simulated body shares: a conjugate case couples them by itself, so they are in no range. */
+  shared?: { with: string; faces: number; ranges: [number, number][] }[];
   /** With `describe`: what the first unassigned faces look like (SI units). */
   described?: FaceLook[];
 }

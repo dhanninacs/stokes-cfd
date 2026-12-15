@@ -13,12 +13,16 @@ flow-only project never reaches this module and its snapshot keeps every energy 
 | ``wall``, ``slip_wall`` | ``adiabatic`` | ``zeroGradient`` | |
 | ``wall``, ``slip_wall`` | ``temperature`` | ``fixedValue`` | ``temperature`` |
 | ``wall``, ``slip_wall`` | ``heat_flux`` | ``heatFlux`` | ``heat_flux`` |
-| ``wall``, ``slip_wall`` | ``convection`` | refused: ``solve.thermal_unsupported`` | |
+| ``wall``, ``slip_wall`` | ``convection`` | ``convection`` | ``h``, ``Ta`` |
+| ``pressure_inlet`` | (none) | ``inletOutlet`` | ``temperature`` |
+| ``mass_flow_outlet`` | (none) | ``zeroGradient`` | |
 | ``unassigned`` | (none) | ``zeroGradient`` | |
 | ``symmetry`` | (none) | ``None``: the patch type carries it | |
 
-**Convection is refused, not approximated.** A convective wall written as adiabatic converges to a
-plausible wrong temperature, which is the failure a refusal exists to prevent.
+**A switch this does not know is refused, not approximated.** A wall written as adiabatic in its
+place converges to a plausible wrong temperature, which is the failure a refusal exists to prevent.
+The coupled and GPU writers refuse convection by name for the same reason
+(`stokes.compile.of14.features`).
 """
 
 from __future__ import annotations
@@ -31,7 +35,9 @@ from stokes.run.errors import SolveInvalid
 _WALLS: tuple[str, ...] = ("wall", "slip_wall")
 
 
-def thermal_values(params: dict[str, Any] | None, kind: str, patch: str) -> dict[str, Any]:
+def thermal_values(  # noqa: PLR0911 - one return per condition kind
+    params: dict[str, Any] | None, kind: str, patch: str
+) -> dict[str, Any]:
     """`PatchCondition` keyword arguments for one patch's temperature condition.
 
     ``params`` is the boundary node's parameters, or `None` for a patch no boundary holds.
@@ -47,8 +53,18 @@ def thermal_values(params: dict[str, Any] | None, kind: str, patch: str) -> dict
             "thermal": "inletOutlet",
             "temperature": number(params.get("backflow_temperature")),
         }
+    if kind == "pressure_inlet":
+        # The flow through a pressure opening may turn round; the temperature is the inflow's.
+        return {"thermal": "inletOutlet", "temperature": number(params.get("temperature"))}
+    if kind == "mass_flow_outlet":
+        return {"thermal": "zeroGradient"}
     if kind in _WALLS:
         return _wall(params, patch)
+    if kind == "device_exhaust":
+        # The intake's mean temperature, heated by the device's own heat (ADR-0022 addendum).
+        return {"thermal": "deviceExhaust"}
+    if kind == "device_intake":
+        return {"thermal": "zeroGradient"}
     return {}
 
 
@@ -61,9 +77,15 @@ def _wall(params: dict[str, Any], patch: str) -> dict[str, Any]:
         return {"thermal": "fixedValue", "temperature": number(params.get("temperature"))}
     if switch == "heat_flux":
         return {"thermal": "heatFlux", "heat_flux": number(params.get("heat_flux"))}
+    if switch == "convection":
+        return {
+            "thermal": "convection",
+            "heat_transfer_coefficient": number(params.get("heat_transfer_coefficient")),
+            "ambient_temperature": number(params.get("ambient_temperature")),
+        }
     raise SolveInvalid(
-        f"the wall {patch!r} has thermal {switch!r}, which the energy equation cannot write yet; "
-        "use a fixed temperature, a heat flux or adiabatic until convection is supported",
+        f"the wall {patch!r} has thermal {switch!r}, which the energy equation cannot write; use "
+        "adiabatic, a fixed temperature, a heat flux or convection",
         code="solve.thermal_unsupported",
         details={"patch": patch, "thermal": switch},
     )

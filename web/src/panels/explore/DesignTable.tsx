@@ -9,20 +9,21 @@
  * shows its error on hover. Nothing in this file edits a model: every button is a `study.*` command.
  */
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode, type UIEvent } from "react";
-import { ChevronDown, Download, Eraser, FlaskConical, Play, Plus, SkipForward, Table2 } from "lucide-react";
+import { ChevronDown, ClipboardPaste, Download, Eraser, Eye, FlaskConical, Play, Plus, SkipForward, Square, Table2 } from "lucide-react";
 import { Button, Panel, StatusDot } from "../../components/ui";
 import { Menu, type MenuItemSpec } from "../../components/Menu";
 import { Tooltip } from "../../components/Tooltip";
 import { findNode, useStore } from "../../state/store";
-import { clearTable, exportTable, generateTable, updateTable } from "./commands";
+import { cancelStudy, clearTable, exportTable, generateTable, showPoint, updateTable } from "./commands";
 import type { DataColumn, Dataset } from "./dataset";
 import { Empty } from "./Empty";
-import { openAddPoint, openNewStudy } from "./forms";
+import { openAddPoint, openNewStudy, openPastePoints } from "./forms";
 import { formatCell, statusText } from "./format";
 import { useElementSize } from "./plotKit";
 import { useExplore, useExploreFeed } from "./store";
 import { listStudies } from "./study";
-import type { PointRow } from "./types";
+import { RUN_ENGINE, STEP_WORDS } from "./runEngine";
+import type { PointRow, StudyResults } from "./types";
 
 const ROW_HEIGHT = 26;
 /** Up to this many rows are all drawn; beyond it only the rows in view and a few around them. */
@@ -32,6 +33,17 @@ const COLUMN_MIN = 92;
 
 function dotStatus(status: PointRow["status"]): string {
   return status === "done" ? "ok" : status === "failed" ? "failed" : status === "running" ? "run" : "new";
+}
+
+const STALE = "The case has changed since this point was solved";
+
+/** What a row's tooltip says beside its dot; "" when the dot says it all. */
+function rowNote(row: PointRow, results: StudyResults, step: { index: number; step: string } | null): string {
+  if (row.status === "failed") return row.error ?? "";
+  if (row.status === "running") return step?.index === row.index ? (STEP_WORDS[step.step] ?? "") : "";
+  if (row.status !== "done") return "";
+  if (results.stale.has(row.index)) return STALE;
+  return results.details.get(row.index)?.converged === false ? "Stopped before it converged" : "";
 }
 
 function cellText(column: DataColumn, position: number): string {
@@ -45,14 +57,15 @@ interface RowProps {
   position: number;
   selected: boolean;
   dataset: Dataset;
+  /** More about the row's state than its dot says: what it is doing, why it failed, that it is out of date. */
+  note: string;
   onPick: (e: MouseEvent, row: PointRow) => void;
 }
 
-const Row = memo(function Row({ row, position, selected, dataset, onPick }: RowProps) {
-  const failed = row.status === "failed";
+const Row = memo(function Row({ row, position, selected, dataset, note, onPick }: RowProps) {
   const dot = (
-    <span className="dt-status" role="img" aria-label={failed && row.error ? `failed: ${row.error}` : row.status}>
-      {row.status === "running" ? <span className="dot dt-run" aria-hidden="true" /> : <StatusDot status={dotStatus(row.status)} />}
+    <span className="dt-status" role="img" aria-label={note ? `${row.status}: ${note}` : row.status}>
+      {row.status === "running" ? <span className="dot dt-run" aria-hidden="true" /> : <StatusDot status={row.status === "done" && note === STALE ? "stale" : dotStatus(row.status)} />}
     </span>
   );
   return (
@@ -73,8 +86,8 @@ const Row = memo(function Row({ row, position, selected, dataset, onPick }: RowP
       <span role="gridcell" className="dt-cell dt-index">
         {row.index}
       </span>
-      {failed && row.error ? (
-        <Tooltip label={row.error} side="top" describe={false}>
+      {note ? (
+        <Tooltip label={note} side="top" describe={false}>
           {dot}
         </Tooltip>
       ) : (
@@ -149,6 +162,7 @@ export default function DesignTable() {
   const selected = useExplore((s) => s.selected);
   const updating = useExplore((s) => s.updating > 0);
   const error = useExplore((s) => s.error);
+  const step = useExplore((s) => s.step);
 
   const studies = useMemo(() => listStudies(tree), [tree]);
   const study = findNode(tree, studyId);
@@ -272,12 +286,16 @@ export default function DesignTable() {
   // What "Update all" would evaluate: a point that is not done, or one done before a response was added.
   const needsUpdate = useMemo(() => {
     if (!dataset) return false;
+    if ((results?.stale.size ?? 0) > 0) return true;
     for (let i = 0; i < dataset.rows.length; i++) {
       if (dataset.rows[i].status !== "done") return true;
       for (const column of dataset.outputs) if (!Number.isFinite(column.values[i])) return true;
     }
     return false;
-  }, [dataset]);
+  }, [dataset, results]);
+  const solves = study?.params.engine === RUN_ENGINE;
+  // The one solved point that is selected: what "Show result" opens.
+  const shown = solves && selected.size === 1 ? (rows.find((r) => selected.has(r.index) && r.status === "done") ?? null) : null;
 
   // ------------------------------------------------------------------ body
   let body: ReactNode;
@@ -313,7 +331,7 @@ export default function DesignTable() {
   } else {
     const visible = [];
     for (let i = start; i < end; i++) {
-      visible.push(<Row key={rows[i].index} row={rows[i]} position={i} selected={selected.has(rows[i].index)} dataset={dataset} onPick={pick} />);
+      visible.push(<Row key={rows[i].index} row={rows[i]} position={i} selected={selected.has(rows[i].index)} dataset={dataset} note={rowNote(rows[i], results, step)} onPick={pick} />);
     }
     const wide = 70 + columns * COLUMN_MIN;
     body = (
@@ -370,22 +388,25 @@ export default function DesignTable() {
           <span className="dt-divider" aria-hidden="true" />
           <Tool label="Generate" icon={<Table2 size={14} />} disabled={!study || running} why={study ? "Wait for the update to finish" : "Create a study first"} title="Fill the table from the study's variables (study.generate)" onClick={() => void generateTable()} />
           <Tool
-            label="Update all"
+            label={solves ? "Run all" : "Update all"}
             icon={<Play size={14} />}
             disabled={!study || running || total === 0 || !needsUpdate}
             why={!study ? "Create a study first" : running ? "An update is running" : total === 0 ? "Generate the table first" : "Every point is done"}
-            title="Evaluate every point that is not done (study.update)"
+            title={solves ? "Mesh and solve every point that is not done, one after another" : "Evaluate every point that is not done (study.update)"}
             onClick={() => void updateTable("all")}
           />
+          {solves && running && <Tool label="Cancel" icon={<Square size={14} />} title="Stop the study; finished points are kept" onClick={() => void cancelStudy()} />}
           <Tool
-            label="Update selected"
+            label={solves ? "Run selected" : "Update selected"}
             icon={<SkipForward size={14} />}
             disabled={!study || running || selected.size === 0}
             why={running ? "An update is running" : "Select rows in the table first"}
-            title="Evaluate the selected points again (study.update)"
+            title={solves ? "Solve the selected points; unchanged ones are read again" : "Evaluate the selected points again (study.update)"}
             onClick={() => void updateTable(selectedList)}
           />
           <Tool label="Add point" icon={<Plus size={14} />} disabled={!study || !hasVariables} why={study ? "The study has no variables" : "Create a study first"} title="Add a design point by hand (study.add_point)" onClick={openAddPoint} />
+          <Tool label="Paste" icon={<ClipboardPaste size={14} />} disabled={!study || !hasVariables} why={study ? "The study has no variables" : "Create a study first"} title="Paste points from a spreadsheet" onClick={openPastePoints} />
+          {solves && <Tool label="Show result" icon={<Eye size={14} />} disabled={shown === null} why="Select one finished point" title="Show this point's result in the view" onClick={() => shown !== null && void showPoint(shown.index)} />}
           <Tooltip label={total === 0 ? "There are no points to clear" : "Reset or remove points (study.clear)"} side="top" describe={false}>
             <Button ref={clearButton} className="ws-small dt-tool" aria-haspopup="menu" aria-expanded={menu === "clear"} aria-disabled={total === 0 || undefined} onClick={() => total > 0 && setMenu(menu === "clear" ? null : "clear")}>
               <Eraser size={14} />
@@ -397,7 +418,7 @@ export default function DesignTable() {
           <Tool label="Export CSV" icon={<Download size={14} />} disabled={!study || total === 0} why={study ? "There are no points to export" : "Create a study first"} title="Save the table as CSV in SI units, or copy it when this window has no save dialog (study.export)" onClick={() => void exportTable()} />
           <span className="dt-grow" />
           <span className="dt-status-text muted" aria-live="polite">
-            {running ? "Updating…" : counts ? statusText(counts, total) : ""}
+            {running ? (solves && step !== null ? `Point ${step.index}: ${STEP_WORDS[step.step] ?? "running"}` : "Updating…") : counts ? statusText(counts, total) : ""}
           </span>
         </div>
         <div className="dt-content">{body}</div>

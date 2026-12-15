@@ -56,6 +56,7 @@ from stokes.compile.snapshot import (
 )
 
 from . import _control_dict, _fv_schemes, _fv_solution, _physical_properties, write
+from .features import refuse_openfoam_only
 
 type Item = Entry | Include | FuncInclude | Comment
 
@@ -92,6 +93,9 @@ def _base(snap: SolveSnapshot) -> SolveSnapshot:
             f"not {', '.join(unsupported)}",
             details={"code": "compile.unsupported", "kinds": unsupported},
         )
+    refuse_openfoam_only(
+        snap.patches, snap.initial, "the adjoint", "use plain conditions for it", ENGINE
+    )
     if "velocity_inlet" not in kinds or "pressure_outlet" not in kinds:
         raise CompileUnsupported(
             "the pressure-loss objective needs an inlet and an outlet",

@@ -34,9 +34,27 @@ export const MAX_LINE_POINTS = 1000;
  * server building the surface (retried by itself), `ready` has a plot, `outside` is a line that leaves the surface
  * (pick again), `failed` is anything else.
  */
-export type LinePhase = "idle" | "pickA" | "pickB" | "preparing" | "ready" | "outside" | "failed";
+export type LinePhase = "idle" | "pickA" | "pickB" | "pickWall" | "preparing" | "ready" | "outside" | "failed";
+
+/** A profile in wall units, as `results.wall_profile` answers it: one y+ and u+ for each sample. */
+export interface WallPlus {
+  yPlus: readonly number[];
+  uPlus: readonly number[];
+  /** The friction velocity, m/s. */
+  frictionVelocity: number;
+}
 
 export interface LineState {
+  /** Two clicked points, or a profile along the wall's normal from one point on a wall (`a`; `b` is where it ends). */
+  kind: "line" | "wall";
+  /** A wall profile in wall units, or null with the reason in `plusWhy`. */
+  plus: WallPlus | null;
+  plusWhy: string;
+  /** A wall profile's length as asked, metres; null for the server's own (half way across). */
+  length: number | null;
+  /** How the profile is drawn: a logarithmic distance, and y+ against u+. */
+  logX: boolean;
+  wallUnits: boolean;
   a: Vec3 | null;
   b: Vec3 | null;
   /** How many points the server samples along the line. */
@@ -55,11 +73,11 @@ export interface LineState {
   seq: number;
 }
 
-export const NO_LINE: LineState = { a: null, b: null, n: DEFAULT_LINE_POINTS, phase: "idle", along: [], values: [], field: null, message: "", patch: null, seq: 0 };
+export const NO_LINE: LineState = { kind: "line", plus: null, plusWhy: "", length: null, logX: false, wallUnits: false, a: null, b: null, n: DEFAULT_LINE_POINTS, phase: "idle", along: [], values: [], field: null, message: "", patch: null, seq: 0 };
 
 /** A line pick is waiting for a click (the Line button is lit). */
 export function isLinePicking(phase: LinePhase): boolean {
-  return phase === "pickA" || phase === "pickB";
+  return phase === "pickA" || phase === "pickB" || phase === "pickWall";
 }
 
 /** The line has both ends, so it is drawn in the viewport. */
@@ -70,6 +88,12 @@ export function lineDrawn(line: LineState): boolean {
 /** Pressing Line: a pick that is waiting is cancelled; otherwise (nothing, or a line already made) a new pick starts. */
 export function pressLine(line: LineState): LineState {
   return isLinePicking(line.phase) ? { ...NO_LINE, n: line.n } : { ...NO_LINE, n: line.n, phase: "pickA" };
+}
+
+/** Pressing Wall profile: as `pressLine`, with one click on a wall to wait for. The axes chosen for the last profile stay. */
+export function pressWall(line: LineState): LineState {
+  const fresh: LineState = { ...NO_LINE, n: line.n };
+  return line.phase === "pickWall" ? fresh : { ...fresh, kind: "wall", phase: "pickWall", logX: line.logX, wallUnits: line.wallUnits };
 }
 
 // ---------------------------------------------------------------------------------------------- the points
@@ -124,7 +148,7 @@ export function rayOnPlane(hit: { point: Vec3; ray?: { origin: Vec3; direction: 
 
 /** A line carried onto a (moved) slice plane: both ends keep their other two coordinates. */
 export function carryToPlane(line: LineState, plane: AxisPlane): LineState {
-  if (line.a === null || line.b === null) return line;
+  if (line.kind === "wall" || line.a === null || line.b === null) return line;
   const i = AXIS_INDEX[plane.axis];
   const move = (p: Vec3): Vec3 => (p[i] === plane.offset ? p : (p.map((c, k) => (k === i ? plane.offset : c)) as unknown as Vec3));
   const a = move(line.a);
@@ -139,6 +163,7 @@ export function carryToPlane(line: LineState, plane: AxisPlane): LineState {
  * chose (`"slice"` or a patch id) and is kept for the ask.
  */
 export function pickPoint(line: LineState, point: Vec3, patch: string): LineState {
+  if (line.phase === "pickWall") return { ...line, a: point, b: null, patch, message: "", phase: "preparing", along: [], values: [] };
   if (line.phase === "pickA") return { ...line, a: point, b: null, patch, message: "", phase: "pickB" };
   if (line.phase === "pickB" && line.a !== null) {
     if (lineLength(line.a, point) < 1e-12) return { ...line, message: "Pick a second point" };
@@ -154,12 +179,40 @@ export function lineAsk(line: LineState, field: string): { patch: string; field:
   return { patch: line.patch, field, polyline: [line.a, line.b], n: Math.min(MAX_LINE_POINTS, Math.max(2, Math.floor(line.n))) };
 }
 
+/** The `results.wall_profile` params for a wall profile, or null before the wall is clicked. */
+export function wallAsk(line: LineState, field: string): { patch: string; field: string; point: Vec3; length?: number } | null {
+  if (line.kind !== "wall" || line.a === null || line.patch === null) return null;
+  return { patch: line.patch, field, point: line.a, ...(line.length === null ? {} : { length: line.length }) };
+}
+
+function numbers(value: unknown): value is number[] {
+  return Array.isArray(value) && value.every((v) => typeof v === "number" && Number.isFinite(v));
+}
+
+/** What a wall profile's answer changes in the line, or null when it is not a profile. A sample with no value is a gap (NaN). */
+export function readWallReply(reply: unknown): Pick<LineState, "a" | "b" | "along" | "values" | "plus" | "plusWhy"> | null {
+  const r = reply as Record<string, unknown> | null;
+  if (r === null || typeof r !== "object" || !numbers(r.along) || !numbers(r.point) || !numbers(r.end)) return null;
+  if (!Array.isArray(r.values) || r.values.length !== r.along.length || r.along.length < 2) return null;
+  if (r.point.length !== 3 || r.end.length !== 3) return null;
+  const raw = r.plus as { y_plus?: unknown; u_plus?: unknown; friction_velocity?: unknown } | null | undefined;
+  const plus = raw != null && numbers(raw.y_plus) && numbers(raw.u_plus) && typeof raw.friction_velocity === "number" ? { yPlus: raw.y_plus, uPlus: raw.u_plus, frictionVelocity: raw.friction_velocity } : null;
+  return {
+    a: r.point as unknown as Vec3,
+    b: r.end as unknown as Vec3,
+    along: r.along,
+    values: (r.values as unknown[]).map((v) => (typeof v === "number" ? v : Number.NaN)),
+    plus,
+    plusWhy: plus !== null ? "" : typeof r.plus_why === "string" && r.plus_why !== "" ? r.plus_why : "The run has no wall shear stress here",
+  };
+}
+
 /**
  * True when a made line no longer matches what is on screen and must be asked again: it has both ends, is not
  * waiting on an answer already, and was read for another field or another set of results.
  */
 export function lineStale(line: LineState, field: string, seq: number): boolean {
-  if (line.a === null || line.b === null || line.patch === null) return false;
+  if (line.a === null || (line.b === null && line.kind === "line") || line.patch === null) return false;
   if (line.phase !== "ready" && line.phase !== "outside" && line.phase !== "failed") return false;
   return line.field !== field || line.seq !== seq;
 }
@@ -187,6 +240,8 @@ export function lineNote(line: LineState): { text: string; tip: string } | null 
   switch (line.phase) {
     case "pickA":
       return { text: "Click point A", tip: "Click the model where the line starts" };
+    case "pickWall":
+      return { text: line.message !== "" ? line.message : "Click a wall", tip: "Click the wall where the profile starts; it runs straight into the fluid from there" };
     case "pickB":
       return { text: line.message !== "" ? line.message : "Click point B", tip: "Click the model where the line ends" };
     case "preparing":
@@ -219,8 +274,8 @@ export function lineCsv(field: string, units: string, along: readonly number[], 
 }
 
 /** `<project>-<run>-<field>-line.csv` (or `.png`) with safe characters; an empty part is left out. */
-export function lineFileName(parts: { project: string; run: string; field: string }, extension: "csv" | "png"): string {
-  const pieces = [safeNamePart(parts.project) || "stokes", safeNamePart(parts.run), safeNamePart(parts.field), "line"].filter((p) => p !== "");
+export function lineFileName(parts: { project: string; run: string; field: string }, extension: "csv" | "png" | "svg", what = "line"): string {
+  const pieces = [safeNamePart(parts.project) || "stokes", safeNamePart(parts.run), safeNamePart(parts.field), what].filter((p) => p !== "");
   return `${pieces.join("-")}.${extension}`;
 }
 

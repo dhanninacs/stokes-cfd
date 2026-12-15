@@ -27,7 +27,7 @@ def _licensed() -> Session:
     return Session(features=Features({"assistant"}))
 
 
-def test_initialize_carries_instructions_and_lists_four_tools() -> None:
+def test_initialize_carries_instructions_and_lists_five_tools() -> None:
     server = build_server(_licensed())
     init = server.handle(
         {
@@ -45,6 +45,7 @@ def test_initialize_carries_instructions_and_lists_four_tools() -> None:
         "stokes_describe",
         "stokes_run",
         "stokes_events",
+        "stokes_wait",
     ]
     assert server.handle({"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
 

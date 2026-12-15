@@ -7,21 +7,16 @@ import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ChevronsUpDown } from "lucide-react";
 import { Dialog } from "../../components/Dialog";
 import { describeError } from "./commands";
+import { isBareNumber } from "./quantityOf";
 
-const BARE_NUMBER = /^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/;
-
-/** A bare number is in the unit the field shows; anything else (a quantity, an expression) carries its own. */
-export function quantityText(text: string, unit: string): string {
-  const value = text.trim();
-  return BARE_NUMBER.test(value) && unit ? `${value} [${unit}]` : value;
-}
+export { quantityOf as quantityText } from "./quantityOf";
 
 /** A list the way people type it: "1, 2, 3" or "1 2 3"; an item with its own unit ("2 [m/s]") stays whole. */
 export function splitList(text: string): string[] {
   const trimmed = text.trim();
   if (!trimmed) return [];
   const tokens = trimmed.split(/[\s,;]+/).filter(Boolean);
-  if (!/[,;]/.test(trimmed) && tokens.every((t) => BARE_NUMBER.test(t))) return tokens;
+  if (!/[,;]/.test(trimmed) && tokens.every(isBareNumber)) return tokens;
   return trimmed.split(/[,;]/).map((s) => s.trim()).filter(Boolean);
 }
 

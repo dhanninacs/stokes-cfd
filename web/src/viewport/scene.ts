@@ -79,12 +79,14 @@ import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import type { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import type { GizmoPlacement } from "../workspace/gizmoSlot";
 import type { HoverInfo, NavMode, PickMode } from "../state/store";
-import { leftPressOrbits } from "./leftDrag";
+import { armedRelease, leftPressOrbits } from "./leftDrag";
 import { BatchedMeshPool, type BatchedPart } from "./batch";
 import { CameraRig, type FitFrame, type ProjectionCamera } from "./camera";
 import { disposeGhost } from "../direct/ghost";
 import { edgeLines, featureEdges, MergedEdges } from "./edges";
+import { drawnInView } from "./hiddenNodes";
 import { LineLayer } from "./lineLayer";
+import { MarkLayer, type Mark, type PlacedMark } from "./markLayer";
 import { MeshCutLayer, type MeshCut } from "./meshCut";
 import { SolidCutLayer, type SolidCut } from "./solidCut";
 import { streamlineLines } from "./streamlineLayer";
@@ -390,7 +392,7 @@ interface Part {
   vertexTinted: boolean;
   /** Bounds in world space. */
   box: THREE.Box3;
-  /** True unless hidden, or another patch is isolated, or the source's `visible` is off. */
+  /** True unless hidden, or other patches are isolated, or the source's `visible` is off. */
   shown: boolean;
   /** The source's own visibility. */
   enabled: boolean;
@@ -762,7 +764,8 @@ export class SceneManager {
   private theme: SceneTheme;
   private viewMode: ViewMode = "shaded";
   private hidden = new Set<string>();
-  private isolated: string | null = null;
+  /** The isolated patches; empty when nothing is. */
+  private isolated: ReadonlySet<string> = new Set();
   private hovered: string | null = null;
   private selected: string | null = null;
   /** The pick the store holds, as the scene draws it (ADR-0021 3.5). */
@@ -887,6 +890,10 @@ export class SceneManager {
   private measureDots: THREE.Points | null = null;
   /** The plot-over-line's segment and end markers (`lineLayer.ts`), set from the store's `line`. */
   private readonly lineLayer: LineLayer;
+  /** The marked points with a label each (`markLayer.ts`): the minimum and maximum of the shown field. */
+  private readonly markLayer: MarkLayer;
+  /** The refinement regions' outlines, while their list is on screen: the same layer, its own instance. */
+  private readonly regionLayer: LineLayer;
   /** The volume mesh where the section cuts it (`meshCut.ts`), on the Mesh stage. */
   private readonly meshCut = new MeshCutLayer();
   /** The modeller bodies' own filled sections (`solidCut.ts`), in place of their stencil caps. */
@@ -1026,6 +1033,8 @@ export class SceneManager {
    * when there is none (T-098). Like `onScale`, called only when the readout actually moves or
    * changes, so an orbit that leaves it where it was does not re-render the overlay.
    */
+  /** Where the labels of the marked points belong now; called when that changed. */
+  onMarks: (marks: readonly PlacedMark[]) => void = () => undefined;
   onMeasure: (readout: MeasureReadout | null) => void = () => undefined;
   /** The Measure panel's content, sent whenever a click changes the measurement (null: tool off). */
   onMeasureDetails: (details: MeasureDetails | null) => void = () => undefined;
@@ -1170,6 +1179,9 @@ export class SceneManager {
     this.glyphs = new GlyphLayer(this.scene, GLYPH_LAYER, this.rig.camera);
     this.topologyOverlay.setResolution(Math.max(1, this.width), Math.max(1, this.height));
     this.lineLayer = new LineLayer(this.scene, theme.accent, this.width, this.height);
+    this.markLayer = new MarkLayer(this.scene, theme.accent);
+    this.markLayer.onPlaced = (marks) => this.onMarks(marks);
+    this.regionLayer = new LineLayer(this.scene, theme.accent, this.width, this.height);
     this.scene.add(this.meshCut.object);
     this.scene.add(this.solidCut.object);
     this.scene.add(this.selection.mesh);
@@ -1316,7 +1328,7 @@ export class SceneManager {
     ];
     if (this.measureLine !== null) hidden.push(this.measureLine);
     if (this.measureDots !== null) hidden.push(this.measureDots);
-    hidden.push(...this.lineLayer.objects);
+    hidden.push(...this.lineLayer.objects, ...this.markLayer.objects, ...this.regionLayer.objects);
     if (this.sectionHandle !== null) hidden.push(this.sectionHandle);
     const shown = hidden.map((object) => object.visible);
     const lifted = [...this.parts.values()].filter((part) => part.lift > 0);
@@ -1386,6 +1398,7 @@ export class SceneManager {
     this.measureLineMaterial.resolution.set(Math.max(1, width), Math.max(1, height));
     this.topologyOverlay.setResolution(Math.max(1, width), Math.max(1, height));
     this.lineLayer.setResolution(width, height);
+    this.regionLayer.setResolution(width, height);
     this.setStreamlineResolution(width, height);
     // A glyph's world size is a pixel size over the canvas height, so a new height needs new glyphs even when the
     // camera stays where it is (the frame loop rescales them only on a camera move).
@@ -1410,6 +1423,8 @@ export class SceneManager {
     this.measureLineMaterial.color.set(this.accent);
     this.measureDotMaterial.color.set(this.accent);
     this.lineLayer.setAccent(this.accent);
+    this.markLayer.setAccent(this.accent);
+    this.regionLayer.setAccent(this.accent);
     this.faces.setAccent(theme.accent);
     this.selection.setAccent(theme.accent);
     for (const part of this.parts.values()) this.paint(part);
@@ -1450,6 +1465,8 @@ export class SceneManager {
     this.measureLineMaterial.dispose();
     this.measureDotMaterial.dispose();
     this.lineLayer.dispose();
+    this.markLayer.dispose();
+    this.regionLayer.dispose();
     this.meshCut.dispose();
     this.solidCut.clear();
     this.gizmo.dispose();
@@ -1603,7 +1620,7 @@ export class SceneManager {
     const follow = (name: string | null): string | null => (name === null ? null : (renames.get(name) ?? name));
     this.selected = follow(this.selected);
     this.hovered = follow(this.hovered);
-    this.isolated = follow(this.isolated);
+    this.isolated = new Set([...this.isolated].map((name) => follow(name) ?? name));
     this.hidden = new Set([...this.hidden].map((name) => follow(name) ?? name));
     this.applyVisibility();
     this.applyHighlights();
@@ -2357,10 +2374,10 @@ export class SceneManager {
     return false;
   }
 
-  /** Hidden patches are neither drawn nor picked; an isolated patch hides every other one. */
-  setVisibility(hidden: readonly string[], isolated: string | null): void {
+  /** Hidden patches are neither drawn nor picked; isolated patches (one or many) hide every other one. */
+  setVisibility(hidden: Iterable<string>, isolated: readonly string[]): void {
     this.hidden = new Set(hidden);
-    this.isolated = isolated;
+    this.isolated = new Set(isolated);
     this.applyVisibility();
     // A hidden part is no longer capped (defect 4): the marks are child meshes of the parts it no
     // longer draws, and the signature below sees the change in `shown`.
@@ -2634,6 +2651,17 @@ export class SceneManager {
   /** The plot-over-line's segment and end markers: both points draw the line, one draws its marker, null takes them away. */
   setPlotLine(a: readonly number[] | null, b: readonly number[] | null): void {
     this.lineLayer.set(a, b);
+    this.needsRender = true;
+  }
+
+  /** The marked points; an empty list takes them away. */
+  setMarks(marks: readonly Mark[]): void {
+    this.markLayer.set(marks);
+  }
+
+  /** The refinement regions' outlines, six numbers per segment in metres; an empty list takes them away. */
+  setRegionOutlines(segments: readonly number[]): void {
+    this.regionLayer.setSegments(segments);
     this.needsRender = true;
   }
 
@@ -3087,7 +3115,7 @@ export class SceneManager {
       this.applyOpacity(part);
       changed = true;
     }
-    const shown = this.wantsShown(part, this.isolatedName());
+    const shown = this.wantsShown(part, this.isolating());
     if (part.shown !== shown) {
       part.shown = shown;
       this.showPart(part);
@@ -3999,15 +4027,20 @@ export class SceneManager {
   }
 
   // ------------------------------------------------------------------ state that derives from the parts
-  /** The isolated patch, unless it is gone or its layer is off (isolating a part must not blank what the view shows instead). */
-  private isolatedName(): string | null {
-    if (this.isolated === null) return null;
-    const part = this.parts.get(this.isolated);
-    return part !== undefined && this.layerOn(part) ? this.isolated : null;
+  /**
+   * Whether an isolation is in force: at least one isolated patch is still here with its layer on (isolating a part
+   * must not blank what the view shows instead). Stops at the first, so a restyle of thousands of parts stays cheap.
+   */
+  private isolating(): boolean {
+    for (const name of this.isolated) {
+      const part = this.parts.get(name);
+      if (part !== undefined && this.layerOn(part)) return true;
+    }
+    return false;
   }
 
-  private wantsShown(part: Part, isolated: string | null): boolean {
-    return part.enabled && this.layerOn(part) && (isolated !== null ? part.name === isolated : !this.hidden.has(part.name));
+  private wantsShown(part: Part, isolating: boolean): boolean {
+    return part.enabled && this.layerOn(part) && drawnInView(part.name, this.hidden, this.isolated, isolating);
   }
 
   /** True for a patch of a mesh (kind `mesh`, from `/api/mesh`), as opposed to a part of the geometry. */
@@ -4021,9 +4054,9 @@ export class SceneManager {
   }
 
   private applyVisibility(): void {
-    const isolated = this.isolatedName();
+    const isolating = this.isolating();
     for (const part of this.parts.values()) {
-      part.shown = this.wantsShown(part, isolated);
+      part.shown = this.wantsShown(part, isolating);
       this.showPart(part);
       if (part.edges) part.edges.visible = part.shown && this.viewMode === "edges";
     }
@@ -5939,8 +5972,10 @@ export class SceneManager {
       const marquee = this.marquee;
       this.endMarquee();
       const dragged = down !== null && Math.hypot(e.clientX - down.x, e.clientY - down.y) > POINTER_SLOP;
-      if (dragged && marquee !== null && e.button === 0) this.selectMarquee(marquee, e);
-      return;
+      const onPatch = !dragged && (this.cycleHit(e.clientX, e.clientY) !== null || this.pick(e.clientX, e.clientY) !== null);
+      const release = armedRelease({ dragged, onPatch });
+      if (release === "box" && marquee !== null && e.button === 0) this.selectMarquee(marquee, e);
+      if (release !== "click") return;
     }
     if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > POINTER_SLOP) return;
     if (e.button !== 0) return;
@@ -6255,6 +6290,7 @@ export class SceneManager {
     this.updateAnchor();
     // The measurement's label is at a projected 3D point, so it moves with the camera too (T-098).
     this.reportMeasure();
+    this.markLayer.report(camera, this.width, this.height);
     this.frameCost = this.frameCost === 0 ? performance.now() - started : 0.7 * this.frameCost + 0.3 * (performance.now() - started);
   }
 

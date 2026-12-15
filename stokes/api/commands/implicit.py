@@ -158,7 +158,10 @@ def implicit_gradient(
 )
 def geometry_measure(ctx: CommandContext, part: str) -> dict[str, Any]:
     """What a part's current mesh measures (SI): volume, area, centroid, bounding box, extent, and
-    whether the surface is closed. A study names the same values geometry.parts.<name>.volume."""
+    whether the surface is closed. Any part, imported or made here; on a curved one the numbers are
+    the tessellation's. `displays` has volume, area and centroid as text in the project's display
+    units. A study names the same values geometry.parts.<name>.volume."""
+    from stokes.api.commands.geometry_faces import measure_displays
     from stokes.geometry.measure import measure_part
     from stokes.geometry.store import GeometryStore
 
@@ -169,7 +172,9 @@ def geometry_measure(ctx: CommandContext, part: str) -> dict[str, Any]:
     mesh = GeometryStore.of(ctx.session).mesh(node.id)
     if mesh is None:
         raise OperationInvalid(f"{node.path} has no mesh yet", details={"part": node.id})
-    return {"part": node.id, "path": node.path, **measure_part(mesh).to_json()}
+    found = measure_part(mesh).to_json()
+    displays = measure_displays(found, project.display_units)
+    return {"part": node.id, "path": node.path, **found, "displays": displays}
 
 
 # ---------------------------------------------------------------------- shape optimisation

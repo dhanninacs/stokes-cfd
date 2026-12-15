@@ -65,10 +65,9 @@ SKELETON: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("physics", ("parameters", "materials")),
     ("regions", ()),
     ("solver", ()),
-    # **No `monitors` group** (claude-win2's 0530 item 1): nothing created or read one. The
-    # evidence was a search rather than an impression - no command writes a node in it and none
-    # reads one, and the only other `monitors` in the codebase is `monitors/residuals.jsonl`
-    # INSIDE a run's case directory, which is a file path and not this folder.
+    # **No `monitors` group in a new project**: the first `monitor.create` makes it in its own
+    # undo step (`stokes.model.monitors`), as `/views` is made. `monitors/residuals.jsonl` inside
+    # a run's case directory is a file path and not this folder.
     ("scenes", ()),
     ("runs", ()),
     ("studies", ()),
@@ -106,6 +105,10 @@ _PATH_FOLDERS: tuple[str, ...] = (
     "/views",
     # `field_function.save` finds its group by path, as `view.save` does.
     "/field_functions",
+    # `monitor.create` finds its group by path, as `view.save` does.
+    "/monitors",
+    # `results.reference_add` finds its group by path in the same way.
+    "/reference_data",
 )
 #: **`/mesh/settings` and `/solver/settings` are NOT here**, a correction the suite made: a
 #: rename of those was already made safe - `ensure_stage_settings` looks the node up by its
@@ -209,7 +212,12 @@ class Project:
     def get(self, ref: str) -> Node:
         node = self.find(ref)
         if node is None:
-            raise UnknownNode(f"no node {ref!r}", details={"ref": ref})
+            # **Name the paths it could mean** (ADR-0056): an assistant passes a node's name
+            # ("tmp1") where an id or path is wanted; the path it meant is in the message.
+            leaf = ref.rstrip("/").rsplit("/", 1)[-1]
+            near = [n.path for n in self.nodes() if n.name == leaf][:5] if leaf else []
+            hint = f"; did you mean {' or '.join(near)}?" if near else ""
+            raise UnknownNode(f"no node {ref!r}{hint}", details={"ref": ref, "did_you_mean": near})
         return node
 
     def _by_path(self, path: str) -> Node | None:
@@ -981,7 +989,12 @@ class Project:
             stack.extend(self._deps.get(current, ()))
         return False
 
-    def _recompute_dependents(self, key: ParamKey) -> None:
+    def dependents(self, ref: str, name: str) -> list[ParamKey]:
+        """Every ``(node id, parameter)`` whose expression follows this quantity, directly or
+        through others. The quantity itself is not in it."""
+        return self._followers((self.get(ref).id, name))
+
+    def _followers(self, key: ParamKey) -> list[ParamKey]:
         order: list[ParamKey] = []
         seen: set[ParamKey] = set()
         stack = list(self._rev.get(key, ()))
@@ -992,7 +1005,10 @@ class Project:
             seen.add(current)
             order.append(current)
             stack.extend(self._rev.get(current, ()))
-        for node_id, pname in order:
+        return order
+
+    def _recompute_dependents(self, key: ParamKey) -> None:
+        for node_id, pname in self._followers(key):
             node = self._index.get(node_id)
             if node is not None:
                 self._reevaluate(node, pname)

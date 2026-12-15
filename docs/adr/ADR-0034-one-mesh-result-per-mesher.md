@@ -57,3 +57,46 @@ for every mesh to stay viewable, and chose this design over keeping them for vie
   `/mesh/results` from user edits does.
 - Full mode has the tree rows and their "in use" mark, but not yet a picker of its own. `mesh.use`
   is the API for it.
+
+## Addendum (2026-12-15): Full mode's picker
+
+The Mesh panel's Basic block has "Mesh to use" too (`web/src/panels/MeshPicker.tsx`), through the same
+call as the Guided card: `mesh.use`, then the settings take that mesher. It is disabled while a mesh runs
+and absent with one mesh. The kept result reads as stale when the settings' sizes have changed since.
+
+## Addendum · 2026-12-15 · A mesh independence study owns three results of one mesher
+
+**Context.** Whether the answer still changes with the mesh is asked by solving the same case on three meshes of the
+**same** mesher, which decision 1 ("one `mesh_result` per mesher") does not allow to exist side by side.
+
+**Decision.**
+
+1. Decision 1 stands for the project's own meshes. A **study** (`mesh.study_create`, `stokes/api/mesh_study.py`) has
+   three results of its own, coarse, medium and fine, **in three project copies** under
+   `<project>/mesh-studies/<study>/`, not under `/mesh/results`. Nothing in the live tree names them: a generate cannot
+   replace them, the result in use and staleness are untouched, and the user can edit while the study runs.
+2. **The study deletes them with itself**: `mesh.study_remove` deletes the copies and the six jobs on their hosts. A copy
+   of the project (Save as) carries the study's numbers but not the ownership of its jobs, so removing it there deletes
+   no job.
+3. Each level runs `mesh.generate` then `run.start` in a private session, as a shape optimisation's cycle does
+   (ADR-0038), one after the other, coarsest first. Every cell size in the model is multiplied by the level's factor
+   (base, surface, body, boundary and refinement sizes), so the three are one mesh at three resolutions. A first layer
+   height is kept, so a wall function keeps its y+, and the result says so.
+4. `study.json` is written after each step. A study cut off by a restart reads `interrupted`, and `mesh.study_resume`
+   runs the levels that are not done; a level cut off is run again from its mesh.
+5. The comparison is the Grid Convergence Index (`stokes/post/gci.py`; Roache 1994, Celik et al. 2008), refused with the
+   reason when the values oscillate or diverge. **An observed order above 2 is reported but 2 is used**: through the app
+   a snapped pair of nearly equal cell counts gave an order of 20 and an "error" of 0.002 % on a pressure drop that had
+   just moved 4.1 %; with 2 it reads 4.3 %.
+
+**Alternatives.** *Three results under `/mesh/results` marked as a study's*: every reader of "the mesh" would have to skip
+them. *Drive the live project through the three sizes*: the user's sizes and mesh change under them, and a crash leaves
+them changed.
+
+**Measured** (`tests/engine/test_mesh_study_engine.py`, FoamWin 14): developed laminar flow in a 5 x 5 x 40 mm duct,
+blockMesh, 4,096, 13,824 and 46,656 cells. Against the analytic drop over the second half the three are -5.6, -2.6 and
+-1.2 %, the observed order is 1.83, the extrapolated value is +0.12 % and the index is 1.6 %, which covers the true
+error.
+
+**Consequences.** A study takes the disk of three geometry copies and six jobs until it is removed. It needs a saved
+project.

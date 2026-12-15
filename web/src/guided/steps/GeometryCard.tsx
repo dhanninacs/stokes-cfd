@@ -7,10 +7,14 @@
  * is marked Fluid when the file arrives; the rows still show it, and the user can change it.
  */
 import { useEffect, useMemo } from "react";
-import { Shapes, Upload } from "lucide-react";
+import { LayoutTemplate, Shapes, Upload } from "lucide-react";
+import { openTemplateDialog } from "../../setup/TemplateDialog";
+import { usePending } from "../../setup/templateModel";
+import { useTemplates } from "../../setup/useTemplates";
 import { runAction } from "../../app/actions";
 import { Button } from "../../components/ui";
-import { useStore } from "../../state/store";
+import { BodyFactsLine } from "../../panels/MeasureFacts";
+import { findNode, useStore } from "../../state/store";
 import type { Role } from "../../panels/meshTaskPages/bodiesModel";
 import GuidedCard from "../GuidedCard";
 import { Chips, ErrorLine, Note, type Choice } from "../controls";
@@ -24,6 +28,9 @@ const ROLES: readonly Choice<"fluid" | "solid" | "left_out">[] = [
   { value: "solid", label: "Solid" },
   { value: "left_out", label: "Leave out" },
 ];
+
+/** Past this many bodies the rows leave the measured sizes to the body's own page: each is one request. */
+const MEASURED_ROWS = 24;
 
 /** The guesses already made, by project and set of bodies, so a user's own choice is never overruled. */
 const guessed = new Set<string>();
@@ -77,6 +84,7 @@ export default function GeometryCard({ step }: { step: GuidedStep }) {
               <span className="guided-row-name" title={body.name}>
                 {body.name}
               </span>
+              {bodies.length <= MEASURED_ROWS && <BodyFacts id={body.id} />}
               {body.role === "hole" ? (
                 <span className="muted guided-row-note">hole in the flow</span>
               ) : (
@@ -93,7 +101,26 @@ export default function GeometryCard({ step }: { step: GuidedStep }) {
         </ul>
       )}
       {bodies.length > 0 && step.state === "attention" && <Note tip="The flow fills the Fluid body; Solid bodies stay out of the mesh.">Mark the fluid body</Note>}
+      {bodies.length > 0 && <TemplateOffer projectKey={projectKey} busy={importing} />}
       <ErrorLine text={action.error} />
     </GuidedCard>
   );
+}
+
+/** Whole set-ups for a kind of case; the one chosen with the new project is offered by name. */
+function TemplateOffer({ projectKey, busy }: { projectKey: string; busy: boolean }) {
+  const chosen = usePending((p) => (p.project === projectKey ? p.template : ""));
+  const label = useTemplates().find((t) => t.id === chosen)?.label;
+  return (
+    <Button variant={label === undefined ? "default" : "primary"} disabled={busy} title="Models, conditions, cell size and monitors for a kind of case. You read and change them first." onClick={() => openTemplateDialog(label === undefined ? "" : chosen)} data-ws="guided-template">
+      <LayoutTemplate size={14} aria-hidden="true" />
+      {label === undefined ? "Set-up template…" : `Set up: ${label}…`}
+    </Button>
+  );
+}
+
+/** A body's measured volume and area, once its surface is there. */
+function BodyFacts({ id }: { id: string }) {
+  const node = useStore((s) => findNode(s.tree, id));
+  return node === null ? null : <BodyFactsLine node={node} />;
 }

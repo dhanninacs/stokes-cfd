@@ -47,8 +47,13 @@ CODES: tuple[str, ...] = (
     "setup.profile_invalid",
 )
 STEADY_ONLY_ENGINES: tuple[str, ...] = ("coupled.simple", "coupled.gpu", "gpu.simple")
-INFLOWS: tuple[str, ...] = ("velocity", "mass_flow")
-WORDS = {"velocity": "speed", "mass_flow": "mass flow", "pressure": "pressure"}
+INFLOWS: tuple[str, ...] = ("velocity", "mass_flow", "volume_flow")
+WORDS = {
+    "velocity": "speed",
+    "mass_flow": "mass flow",
+    "volume_flow": "flow rate",
+    "pressure": "pressure",
+}
 
 
 def _word(name: str) -> str:

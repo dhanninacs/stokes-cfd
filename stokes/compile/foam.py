@@ -74,8 +74,18 @@ INCLUDE_RE = re.compile(r"^[A-Za-z0-9_./$-]+$")
 # An `#includeFunc` call: a function name, then one parenthesised argument list. **One nested pair
 # of parentheses is allowed**, because a patch average writes `fields=(p)`; anything deeper is not a
 # shape OpenFOAM's case dicts use, and every extra nesting is another way to smuggle a character
-# past a scan.
-FUNC_CALL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*\((?:[A-Za-z0-9_=,. ]|\([A-Za-z0-9_, ]*\))*\)$")
+# past a scan. Two exact shapes besides, both a monitor's (`stokes.compile.monitors`): a list of
+# points, `points=((0.1 0 -1e-05))`, and several patches as one quoted alternation of words,
+# `patch="(inlet|outlet)"`. Numbers may be negative; nothing else is let in.
+FUNC_CALL_RE = re.compile(
+    r"^[A-Za-z][A-Za-z0-9_]*\((?:"
+    r"[A-Za-z0-9_=,. ]"
+    r"|\([A-Za-z0-9_, .-]*\)"
+    r"|=-[0-9]"
+    r"|=\((?:\([0-9eE.+ -]*\))+\)"
+    r'|="\([A-Za-z0-9_]+(?:\|[A-Za-z0-9_]+)*\)"'
+    r")*\)$"
+)
 
 # The column a scalar key is padded to. OpenFOAM's own files use 16, and matching them is what makes
 # our

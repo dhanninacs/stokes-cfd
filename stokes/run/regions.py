@@ -20,13 +20,14 @@ from stokes.compile.snapshot import (
 )
 from stokes.cores import core_count
 from stokes.run.errors import SolveInvalid
+from stokes.run.radiation import with_radiation_regions
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from stokes.api.session import Session
     from stokes.model.nodes import Node
 
 #: The boundary kinds whose fixed temperature is a stream's own (`_inlet_temperature`).
-INLET_KINDS = ("velocity_inlet", "mass_flow_inlet")
+INLET_KINDS = ("velocity_inlet", "mass_flow_inlet", "pressure_inlet")
 
 #: The writer every fluid region's case goes through.
 _FLUID_ENGINE = "of14.fluid"
@@ -44,6 +45,7 @@ def build_multi_region(
 ) -> SolveSnapshot:
     """The case of a mesh with several regions; `mesh_status` already carries the result's meta."""
     from stokes.run import snapshot as single
+    from stokes.run.solid_walls import solid_walls
 
     params = settings.params
     if not bool(params.get("energy")):
@@ -82,6 +84,7 @@ def build_multi_region(
                     T_init=start,
                     patches=tuple(sorted(types)),
                     neighbours=near,
+                    walls=solid_walls(project, part, types),
                 )
             )
             continue
@@ -122,7 +125,8 @@ def build_multi_region(
                 neighbours=near,
             )
         )
-    cases = _start_temperatures(cases)
+    cases = _chosen_starts(project, params, regions, _start_temperatures(cases))
+    cases = with_radiation_regions(project, params, regions, cases)
     fluids = [case.fluid for case in cases if case.fluid is not None]
     if not fluids:
         raise SolveInvalid(
@@ -151,7 +155,9 @@ def _inlet_temperature(fluid: SolveSnapshot) -> float | None:
     found = [
         float(p.temperature)
         for p in fluid.patches
-        if p.thermal == "fixedValue" and p.kind in INLET_KINDS and p.temperature is not None
+        if p.thermal in ("fixedValue", "inletOutlet")
+        and p.kind in INLET_KINDS
+        and p.temperature is not None
     ]
     return sum(found) / len(found) if found else None
 
@@ -179,6 +185,33 @@ def _start_temperatures(cases: list[RegionCase]) -> list[RegionCase]:
         return out
     middle = sum(inlets) / len(inlets)
     return [replace(c, T_init=middle) if c.fluid is None else c for c in out]
+
+
+def _chosen_starts(
+    project: Any,
+    params: Any,  # Any: node params
+    regions: list[dict[str, Any]],
+    cases: list[RegionCase],
+) -> list[RegionCase]:
+    """The solids' starting temperatures the user chose (ADR-0022 addendum 2026-12-15): the
+    region's own, else the settings' for starting fields `values`. A fluid's is already in its own
+    snapshot (`SolveSnapshot.initial`), which its writer reads before the automatic one."""
+    from stokes.run.flow_conditions import number
+    from stokes.run.snapshot import _region_temperature
+
+    shared = (
+        number(params.get("initial_temperature"))
+        if str(params.get("initial_fields") or "rest") == "values"
+        else 0.0
+    )
+    part_of = {str(region.get("name")): str(region.get("part")) for region in regions}
+    out: list[RegionCase] = []
+    for case in cases:
+        own = _region_temperature(project, part_of.get(case.name, ""))
+        chosen = own if own is not None and own > 0.0 else shared
+        override = case.fluid is None and chosen > 0.0
+        out.append(replace(case, T_init=chosen) if override else case)
+    return out
 
 
 def _solid(

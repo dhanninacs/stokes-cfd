@@ -659,8 +659,14 @@
 }
 .looks-row .guided-chip {
   min-height: 22px;
-  padding: 1px 6px;
+  padding: 1px 4px;
   font-size: 11.5px;
+}
+/* Six seed kinds (Volume, 2026-12-13) are wider than the card: the row may shrink and, if it must, wrap,
+   rather than push the whole card sideways. */
+.looks-row .guided-chips {
+  min-width: 0;
+  flex-wrap: wrap;
 }
 .looks-slider {
   flex: 1;
@@ -747,6 +753,11 @@
   height: 26px;
   padding: 0 8px;
 }
+.guided-bnd-value .guided-unit {
+  flex: none;
+  width: 70px;
+  padding: 0 4px;
+}
 .guided-bnds {
   display: flex;
   flex-direction: column;
@@ -801,6 +812,25 @@
   border: 1px solid var(--panel-border-strong);
   background: var(--text-faint);
 }
+/* A swatch that chooses its row: the same square, with a tick while chosen. */
+button.guided-swatch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  color: #fff;
+  cursor: pointer;
+}
+button.guided-swatch[aria-pressed="true"] {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+/* A row's other values, and a run's starting values: the Details pane's fields with the card's spacing. */
+.guided-more-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
 .guided-x {
   display: inline-flex;
   flex: none;
@@ -817,6 +847,11 @@
 .guided-x:hover {
   background: var(--danger-soft);
   color: var(--danger);
+}
+/* "More values" has the cross's size but takes nothing away, so it does not turn red. */
+.guided-x[aria-expanded]:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 /* The Mesh card's fineness slider: a log scale with Coarse, Medium and Fine marked on it, and a box for a size. */
@@ -1013,7 +1048,7 @@
   flex: none;
   transition: transform 160ms ease;
 }
-.results-section[data-open="true"] .results-section-chevron {
+.results-section[data-open="true"] > .results-section-head .results-section-chevron {
   transform: rotate(90deg);
 }
 .results-section-summary {
@@ -1114,7 +1149,7 @@
 /* The tools as one row of icon buttons with a word under each. */
 .results-tools {
   display: grid;
-  grid-template-columns: repeat(6, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 4px;
   padding-top: 8px;
   border-top: 1px solid var(--panel-border);

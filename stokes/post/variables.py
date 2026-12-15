@@ -28,7 +28,9 @@ GROUPS: tuple[str, ...] = (
     "Velocity",
     "Pressure",
     "Temperature",
+    "Radiation",
     "Species",
+    "Free surface",
     "Turbulence",
     "Flow features",
     "Wall",
@@ -77,11 +79,37 @@ KNOWN: dict[str, Variable] = {
             "p",
             "Static pressure",
             "Pressure",
-            "The solver's pressure: kinematic (p/ρ) for an incompressible run, absolute in Pa "
+            "The solver's pressure. An incompressible run solves p/ρ, shown in Pa with the run's "
+            "density when that is known; inside an expression it is p/ρ. Absolute in Pa "
             "with heat transfer.",
             "p",
         ),
         Variable("T", "Temperature", "Temperature", "The static temperature.", "T"),
+        Variable(
+            "G",
+            "Incident radiation",
+            "Radiation",
+            "Radiation arriving at a point from every direction, summed. Where the gas and its "
+            "surroundings are at one temperature T it is 4σT⁴.",
+            "G",
+        ),
+        Variable(
+            "radiativeHeatFlux",
+            "Radiative heat flux",
+            "Radiation",
+            "Radiation leaving a surface less what it takes in, per unit area: positive into the "
+            "fluid, like the wall heat flux, which with radiation on is the conducted part. The "
+            "two add up to the whole heat.",
+            "q_r",
+        ),
+        Variable(
+            "alpha.heavy",
+            "Share of the heavier fluid",
+            "Free surface",
+            "The heavier fluid's share of the volume: 1 in it, 0 in the lighter one, and 0.5 at "
+            "the surface between them.",
+            "α",
+        ),
         Variable(
             "k",
             "Turbulent kinetic energy",

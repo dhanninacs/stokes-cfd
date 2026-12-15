@@ -10,8 +10,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { buildChart } from "../state/residualChart";
 import type { ResidualSeries } from "../state/residualSeries";
-import { latestValues, residualLabel } from "../state/residualSeries";
+import { latestValues, residualLabel, seriesTimes } from "../state/residualSeries";
 import { formatResidual } from "./runPanelModel";
+import PlotSave from "./PlotSave";
+import { residualCsv } from "./plotCsv";
 import { useFrameValue } from "./useFrameValue";
 import "./runPanel.css";
 
@@ -60,8 +62,13 @@ export default function ResidualPlot({ series, target: steadyTarget, fill = fals
     bump((n) => n + 1);
   };
 
+  // Against what the chart is drawn: the physical time when it has one, else the iteration.
+  const csv = () => residualCsv(model.xLabel === "iteration" ? drawn : { ...drawn, iterations: seriesTimes(drawn) ?? drawn.iterations }, model.xLabel);
+  const legend = drawn.fields.map((f, index) => ({ name: residualLabel(f.name), colour: `var(--series-${(index % 4) + 1})` })).filter((_, i) => !hiddenFields.has(drawn.fields[i]!.name));
+
   return (
     <div className={`run-chart-box ${fill ? "" : "in-panel"}`} data-ws="run-chart">
+      <div className="run-chart-head">
       <ul className="run-legend" aria-label="Residual fields">
         {drawn.fields.map((f, index) => (
           <li key={f.name}>
@@ -72,6 +79,8 @@ export default function ResidualPlot({ series, target: steadyTarget, fill = fals
           </li>
         ))}
       </ul>
+      <PlotSave plot={box} name="residuals" title="Residuals" legend={legend} csv={csv} ws="residuals-save" compact />
+      </div>
       <div className="run-chart" ref={box}>
         <svg width={size.width} height={size.height} viewBox={`0 0 ${size.width} ${size.height}`} role="img" aria-label={label}>
           {model.yTicks.map((t) => (

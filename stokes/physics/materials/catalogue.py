@@ -146,7 +146,8 @@ COEFFS = _p("coefficients")
 TABLE = (_p("table_temperatures"), _p("table_values"))
 SEGMENTS = (_p("breakpoints"), _p("degree", "nonnegative"), _p("coefficients"))
 SF = _p("formation_entropy", required=False)
-NN = "non-Newtonian law against strain rate; laminar only in Fluent"
+NN = "Laminar flow only."
+"""Every law here is a laminar momentum model of the solver, so it goes with no turbulence model."""
 
 
 def _of14(fluid: str = "—", solid: str = "—") -> tuple[tuple[str, str], ...]:
@@ -414,65 +415,88 @@ _VISCOSITY: tuple[MethodSpec, ...] = (
         "Power law (shear)",
         "viscosity",
         FLUID,
-        (_p("consistency"), EXPONENT, _p("viscosity_min"), _p("viscosity_max")),
-        "",
+        (
+            _p("consistency", "positive"),
+            _p("exponent", "positive"),
+            _p("viscosity_min", "nonnegative"),
+            _p("viscosity_max", "positive"),
+        ),
+        "shear_power_law",
         _of14("generalisedNewtonian powerLaw (k, n, nuMin, nuMax)"),
         "non-newtonian-power-law",
-        NN,
+        "mu = k g^(n-1) between the two limits, g the strain rate. " + NN,
         independent="strain_rate",
-        arrives="a later release",
     ),
     MethodSpec(
         "carreau",
         "Carreau",
         "viscosity",
         FLUID,
-        (VALUE, _p("viscosity_infinite"), _p("time_constant"), EXPONENT, _p("transition_exponent")),
-        "",
+        (
+            VALUE,
+            _p("viscosity_infinite", "nonnegative"),
+            _p("time_constant", "positive"),
+            _p("exponent", "positive"),
+            _p("transition_exponent", "positive"),
+        ),
+        "carreau",
         _of14("generalisedNewtonian BirdCarreau (nuInf, k, n, a)"),
         "carreau",
-        NN,
+        "mu = mu_inf + (mu0 - mu_inf) (1 + (L g)^a)^((n-1)/a), g the strain rate. " + NN,
         independent="strain_rate",
-        arrives="a later release",
     ),
     MethodSpec(
         "cross",
         "Cross",
         "viscosity",
         FLUID,
-        (VALUE, _p("viscosity_infinite"), _p("time_constant"), EXPONENT),
-        "",
+        (
+            VALUE,
+            _p("viscosity_infinite", "nonnegative"),
+            _p("time_constant", "positive"),
+            _p("exponent", "positive"),
+        ),
+        "cross",
         _of14("generalisedNewtonian CrossPowerLaw (nuInf, m, n)"),
         "cross",
-        NN,
+        "mu = mu_inf + (mu0 - mu_inf) / (1 + (L g)^n): here n is the thinning strength, 0 for "
+        "none. " + NN,
         independent="strain_rate",
-        arrives="a later release",
     ),
     MethodSpec(
         "herschel_bulkley",
         "Herschel-Bulkley",
         "viscosity",
         FLUID,
-        (VALUE, _p("yield_stress"), _p("consistency"), EXPONENT),
-        "",
+        (
+            VALUE,
+            _p("yield_stress", "nonnegative"),
+            _p("consistency", "positive"),
+            _p("exponent", "positive"),
+        ),
+        "herschel_bulkley",
         _of14("generalisedNewtonian HerschelBulkley (tau0, k, n)"),
         "herschel-bulkley",
-        NN,
+        "mu = min(mu0, tau0/g + k g^(n-1)), g the strain rate; mu0 stands for the unyielded "
+        "fluid, so take it large. " + NN,
         independent="strain_rate",
-        arrives="a later release",
     ),
     MethodSpec(
         "casson",
         "Casson",
         "viscosity",
         FLUID,
-        (_p("consistency"), _p("yield_stress"), _p("viscosity_min"), _p("viscosity_max")),
-        "",
+        (
+            _p("consistency", "positive"),
+            _p("yield_stress", "nonnegative"),
+            _p("viscosity_min", "nonnegative"),
+            _p("viscosity_max", "positive"),
+        ),
+        "casson",
         _of14("generalisedNewtonian Casson (m, tau0, nuMin, nuMax)"),
         "—",
-        NN,
+        "mu = (sqrt(tau0/g) + sqrt(m))^2 between the two limits, g the strain rate. " + NN,
         independent="strain_rate",
-        arrives="a later release",
     ),
 )
 

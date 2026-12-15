@@ -1,0 +1,371 @@
+"""`mesh.refine_*`: smaller cells inside a box, sphere or cylinder, or near a boundary's faces.
+
+Each edit is one undo step on a `mesh_refinement` node under `/mesh/refinements`
+(`stokes.mesh.refinements` reads them into the case). A region added with nothing but its shape is
+placed on the part being meshed - in its middle, or at `centre` when the caller has a picked point -
+at half the base size, so it refines something at once.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from stokes.api.registry import CommandContext, ParamDef, command
+from stokes.mesh.errors import MeshInvalid
+from stokes.mesh.model import (
+    REFINEMENT_AXES,
+    REFINEMENT_SHAPES,
+    REFINEMENTS_PATH,
+    SETTINGS_PATH,
+)
+
+#: The parameters each shape reads; the rest keep their values and are ignored.
+USED: dict[str, tuple[str, ...]] = {
+    "box": ("cell_size", "centre", "size"),
+    "sphere": ("cell_size", "centre", "radius"),
+    "cylinder": ("cell_size", "centre", "radius", "axis", "length"),
+    "near": ("cell_size", "tag", "distance"),
+}
+#: A new volume's extent as a share of the part's, along each axis.
+DEFAULT_SHARE = 0.4
+#: A new near-face region's distance, in base cells.
+DEFAULT_REACH = 2.0
+
+_LENGTHS = ("cell_size", "radius", "length", "distance")
+_VECTORS = ("centre", "size")
+
+NODE = ParamDef("refinement", "string", description="The refinement's id, path or name.")
+VALUES: tuple[ParamDef, ...] = (
+    ParamDef("cell_size", "any", required=False, description="Wanted cell size: '0.5 [mm]'."),
+    ParamDef("centre", "array", required=False, description="Volume centre: three lengths."),
+    ParamDef("size", "array", required=False, description="Box: its three edge lengths."),
+    ParamDef("radius", "any", required=False, description="Sphere and cylinder: the radius."),
+    ParamDef("axis", "string", required=False, description="Cylinder: x, y or z."),
+    ParamDef("length", "any", required=False, description="Cylinder: length along its axis."),
+    ParamDef("tag", "string", required=False, description="Near: the boundary's tag (id or name)."),
+    ParamDef("distance", "any", required=False, description="Near: how far from the faces."),
+)
+
+
+def _length(project: Any, raw: Any, what: str) -> float:  # Any: Project, JSON
+    """A length in metres from a number, quantity text or an expression, for the checks."""
+    from stokes.units import dimension, is_quantity_text, parse_quantity, to_si
+
+    dim = dimension("length")
+    if isinstance(raw, dict):  # a stored quantity's JSON, as a journal or an undo writes it
+        raw = raw.get("expr") or raw.get("value")
+    if isinstance(raw, bool) or not isinstance(raw, (int, float, str)) or raw == "":
+        raise MeshInvalid(f"{what} expects a length such as '2 [mm]'; got {raw!r}")
+    if isinstance(raw, str):
+        text = raw.strip()
+        found = parse_quantity(text, dim) if is_quantity_text(text) else project.evaluate(text, dim)
+        return float(to_si(found, dim))
+    return float(raw)
+
+
+def _checked(project: Any, given: dict[str, Any]) -> dict[str, Any]:  # Any: Project, JSON
+    """The given values with every size checked positive and the tag resolved to its id."""
+    out: dict[str, Any] = {}
+    for name, raw in given.items():
+        if raw is None:
+            continue
+        if name in _LENGTHS and not _length(project, raw, name) > 0.0:
+            raise MeshInvalid(f"{name} must be greater than zero; got {raw!r}")
+        if name in _VECTORS:
+            if not isinstance(raw, list) or len(raw) != 3:
+                raise MeshInvalid(f"{name} expects three lengths (x, y, z); got {raw!r}")
+            values = [_length(project, item, name) for item in raw]
+            if name == "size" and not all(v > 0.0 for v in values):
+                raise MeshInvalid(f"each edge of the box must be longer than zero; got {raw!r}")
+        if name == "axis" and raw not in REFINEMENT_AXES:
+            raise MeshInvalid(f"axis is one of {', '.join(REFINEMENT_AXES)}; got {raw!r}")
+        if name == "tag":
+            tag = project.find(str(raw)) or next(
+                (n for n in project.nodes() if n.type == "tag" and n.name == raw), None
+            )
+            # A boundary stands for the tag it is on: the page lists boundaries.
+            if tag is not None and tag.type == "boundary":
+                tag = project.find(str(tag.params.get("tag") or ""))
+            if tag is None or tag.type != "tag":
+                raise MeshInvalid(f"no boundary or tag named or id'd {raw!r}")
+            out[name] = tag.id
+            continue
+        out[name] = raw
+    return out
+
+
+def _find(project: Any, ref: str) -> Any:  # Any: Project, Node
+    from stokes.mesh.refinements import refinement_nodes
+
+    node = project.find(ref)
+    if node is None or node.type != "mesh_refinement":
+        node = next((n for n in refinement_nodes(project) if n.name == ref), None)
+    if node is None:
+        raise MeshInvalid(
+            f"no refinement region named or id'd {ref!r}",
+            details={"code": "mesh.invalid", "parameter": "refinement"},
+        )
+    return node
+
+
+def _base_size(project: Any) -> float:  # Any: Project
+    settings = project.find(SETTINGS_PATH)
+    value = settings.params.get("base_size") if settings is not None else None
+    found = float(getattr(value, "value", value) or 0.0)
+    return found if found > 0.0 else 0.005
+
+
+def _domain_box(project: Any) -> list[float] | None:  # Any: Project
+    """The box of what is meshed: the domain part's, else the box domain's; None for neither."""
+    settings = project.find(SETTINGS_PATH)
+    if settings is None:
+        return None
+    part = project.find(str(settings.params.get("domain_part") or ""))
+    boxes = [part.params.get("bbox") if part is not None else None, settings.params.get("box")]
+    for box in boxes:
+        if isinstance(box, (list, tuple)) and len(box) == 6:
+            return [float(v) for v in box]
+    return None
+
+
+def _centre_of(ctx: CommandContext, picked: list[Any]) -> list[float]:  # Any: JSON
+    """The middle of the picked faces' bounding box, from the parts' display meshes."""
+    import numpy as np
+
+    from stokes.geometry.store import GeometryStore
+    from stokes.mesh.snapshot import _arrays
+
+    project = ctx.session.require_project()
+    found = []
+    for item in picked:
+        if not isinstance(item, dict) or not isinstance(item.get("faces"), list):
+            raise MeshInvalid(f"each picked item is {{part, faces}}; got {item!r}")
+        part = project.find(str(item.get("part") or ""))
+        mesh = GeometryStore.of(ctx.session).mesh(str(part.id)) if part is not None else None
+        if mesh is None:
+            raise MeshInvalid(f"no part with a display mesh is named or id'd {item.get('part')!r}")
+        positions, indices, face_ids = _arrays(mesh)
+        rows = np.isin(np.asarray(face_ids).reshape(-1), item["faces"])
+        corners = np.asarray(indices).reshape(-1, 3)[rows]
+        if len(corners):
+            found.append(np.asarray(positions, dtype=np.float64)[corners].reshape(-1, 3))
+    if not found:
+        raise MeshInvalid("the picked faces are not on the part; pick them again")
+    points = np.concatenate(found)
+    middle = 0.5 * (points.min(axis=0) + points.max(axis=0))
+    return [float(v) for v in middle]
+
+
+def _placed(project: Any, shape: str, given: dict[str, Any]) -> dict[str, Any]:  # Any: JSON
+    """``given`` with what the shape still needs filled in from the part and the base size."""
+    base = _base_size(project)
+    out: dict[str, Any] = {"cell_size": 0.5 * base, **given}
+    if shape == "near":
+        if "tag" not in out:
+            raise MeshInvalid(
+                "name the boundary to refine near: pass its tag",
+                details={"code": "mesh.invalid", "parameter": "tag"},
+            )
+        out.setdefault("distance", DEFAULT_REACH * base)
+        return out
+    box = _domain_box(project)
+    if box is None:
+        if "centre" not in out:
+            raise MeshInvalid(
+                "choose the body to mesh first, or give the region's centre and size",
+                details={"code": "mesh.no_domain"},
+            )
+        return out
+    extent = [box[i + 3] - box[i] for i in range(3)]
+    out.setdefault("centre", [0.5 * (box[i] + box[i + 3]) for i in range(3)])
+    if shape == "box":
+        out.setdefault("size", [DEFAULT_SHARE * e for e in extent])
+        return out
+    if shape == "sphere":
+        out.setdefault("radius", 0.5 * DEFAULT_SHARE * min(extent))
+        return out
+    axis = out.setdefault("axis", "xyz"[extent.index(max(extent))])
+    along = "xyz".index(str(axis))
+    out.setdefault("length", DEFAULT_SHARE * extent[along])
+    out.setdefault("radius", 0.5 * DEFAULT_SHARE * min(extent[:along] + extent[along + 1 :]))
+    return out
+
+
+def _entry(project: Any, node: Any) -> dict[str, Any]:  # Any: Project, Node; JSON
+    """One region as a client reads it: SI numbers, the display texts, and the size achieved."""
+    from stokes.mesh.levels import level_for
+    from stokes.mesh.refinements import shape_of
+
+    shape = str(node.params.get("shape"))
+    size = float(node.params["cell_size"].value)
+    choice = level_for(_base_size(project), size) if size > 0.0 else None
+    tag = project.find(str(node.params.get("tag") or "")) if shape == "near" else None
+    entry = {
+        "id": node.id,
+        "name": node.name,
+        "path": node.path,
+        "cell_size": size,
+        "uses": list(USED[shape]),
+        "level": choice.level if choice is not None else 0,
+        "achieved": choice.achieved if choice is not None else 0.0,
+        "tag_name": str(tag.name) if tag is not None else "",
+        "problem": "",
+    }
+    try:
+        entry.update(shape_of(node))
+    except MeshInvalid as exc:  # a size typed as zero in the property grid: listed, and said
+        entry.update({"shape": shape, "problem": str(exc)})
+    return entry
+
+
+@command(
+    "mesh.refine_add",
+    params=(
+        ParamDef("shape", "string", description="One of " + ", ".join(REFINEMENT_SHAPES) + "."),
+        ParamDef("name", "string", required=False, description="Its name; default: its shape."),
+        *VALUES,
+        ParamDef(
+            "at",
+            "array",
+            required=False,
+            description="Put a volume on picked faces: [{part, faces}]. Used when no centre is "
+            "given.",
+        ),
+        ParamDef("node_id", "string", required=False, description="Reuse an id (journals)."),
+    ),
+)
+def mesh_refine_add(
+    ctx: CommandContext,
+    shape: str,
+    name: str | None = None,
+    at: list[Any] | None = None,
+    node_id: str | None = None,
+    **values: Any,
+) -> dict[str, Any]:
+    """Ask for smaller cells inside a volume, or within a distance of a boundary's faces.
+
+    Whatever is left out is placed on the part: a volume in its middle, at `centre`, or on the faces
+    picked in `at`, covering part of it; a near-face region two base cells deep. Both start at half
+    the base size. One undo step.
+    snappyHexMesh and the cfMesh types make every shape, Gmsh only `near`, blockMesh none; the
+    precheck and Generate name a region the chosen mesher cannot make.
+    """
+    from stokes.mesh.refinements import refinement_nodes
+    from stokes.model.commands import AddNode, Composite
+    from stokes.model.ids import new_id, stable_id
+
+    project = ctx.session.require_project()
+    if shape not in REFINEMENT_SHAPES:
+        raise MeshInvalid(f"shape is one of {', '.join(REFINEMENT_SHAPES)}; got {shape!r}")
+    if at and shape != "near" and values.get("centre") is None:
+        values["centre"] = _centre_of(ctx, at)
+    params = _placed(project, shape, _checked(project, values))
+    taken = {n.name for n in refinement_nodes(project)}
+    if name is not None and name in taken:
+        raise MeshInvalid(f"there is already a refinement region named {name!r}")
+    stem = chosen = name or ("near_faces" if shape == "near" else shape)
+    number = 1
+    while chosen in taken:
+        number += 1
+        chosen = f"{stem}_{number}"
+    chosen_id = node_id or new_id("n")
+    commands: list[Any] = []
+    if project.find(REFINEMENTS_PATH) is None:
+        commands.append(
+            AddNode(
+                parent="/mesh",
+                type="group",
+                node_name="refinements",
+                params={},
+                node_id=stable_id("g", REFINEMENTS_PATH),
+            )
+        )
+    commands.append(
+        AddNode(
+            parent=REFINEMENTS_PATH,
+            type="mesh_refinement",
+            node_name=chosen,
+            params={"shape": shape, **params},
+            node_id=chosen_id,
+        )
+    )
+    ctx.session.undo.push(Composite(label="mesh.refine_add", commands=commands), project)
+    ctx.record(node_id=chosen_id, name=chosen, **params)
+    node = project.get(chosen_id)
+    ctx.session.emit("node.added", node_id=node.id, path=node.path)
+    return _entry(project, node)
+
+
+@command(
+    "mesh.refine_set",
+    params=(
+        NODE,
+        ParamDef(
+            "shape", "string", required=False, description="Change it to another volume shape."
+        ),
+        ParamDef("name", "string", required=False, description="Rename it."),
+        *VALUES,
+    ),
+)
+def mesh_refine_set(
+    ctx: CommandContext,
+    refinement: str,
+    shape: str | None = None,
+    name: str | None = None,
+    **values: Any,
+) -> dict[str, Any]:
+    """Change a refinement region: any of its values, its shape or its name, as one undo step."""
+    from stokes.model.commands import Composite, RenameNode, SetParam
+
+    project = ctx.session.require_project()
+    node = _find(project, refinement)
+    changes = _checked(project, values)
+    if shape is not None:
+        if shape not in REFINEMENT_SHAPES:
+            raise MeshInvalid(f"shape is one of {', '.join(REFINEMENT_SHAPES)}; got {shape!r}")
+        if shape == "near" and "tag" not in changes and not node.params.get("tag"):
+            raise MeshInvalid("name the boundary to refine near: pass its tag")
+        changes = {"shape": shape, **changes}
+    final = shape or str(node.params.get("shape"))
+    unused = [key for key in changes if key != "shape" and key not in USED[final]]
+    if unused:
+        raise MeshInvalid(
+            f"a {final} region has no {', '.join(unused)}; it takes {', '.join(USED[final])}",
+            details={"code": "mesh.invalid", "parameters": unused},
+        )
+    commands: list[Any] = [SetParam(node=node.id, param=k, value=v) for k, v in changes.items()]
+    if name is not None and name != node.name:
+        commands.append(RenameNode(node=node.id, new_name=name))
+    if not commands:
+        raise MeshInvalid("nothing to change: give a value, a shape or a name")
+    ctx.session.undo.push(Composite(label="mesh.refine_set", commands=commands), project)
+    for key in changes:
+        ctx.session.emit("node.changed", node_id=node.id, path=node.path, param=key)
+    if len(commands) > len(changes):
+        ctx.session.emit("node.changed", node_id=node.id, path=node.path, param="name")
+    return _entry(project, node)
+
+
+@command("mesh.refine_remove", params=(NODE,))
+def mesh_refine_remove(ctx: CommandContext, refinement: str) -> dict[str, Any]:
+    """Remove a refinement region. One undo step."""
+    from stokes.model.commands import RemoveNode
+
+    project = ctx.session.require_project()
+    node = _find(project, refinement)
+    ctx.record(refinement=node.id)
+    found, path = node.id, node.path
+    ctx.session.undo.push(RemoveNode(found), project)
+    ctx.session.emit("node.removed", node_id=found, path=path)
+    return {"removed": found}
+
+
+@command("mesh.refine_list", params=(), mutates=False)
+def mesh_refine_list(ctx: CommandContext) -> dict[str, Any]:
+    """The refinement regions: each one's shape in metres (a box's `min`/`max`, a cylinder's two end
+    points), the cell size asked for and the size the mesher's halvings reach, and `problem` when
+    one cannot be meshed as it stands."""
+    from stokes.mesh.refinements import refinement_nodes
+
+    project = ctx.session.require_project()
+    return {"refinements": [_entry(project, n) for n in refinement_nodes(project)]}

@@ -128,10 +128,24 @@ COMBUSTION_MODELS: tuple[str, ...] = ("laminar", "EDC")
 #: Where the species engine integrates each cell's chemistry (ADR-0053).
 CHEMISTRY_SOLVERS: tuple[str, ...] = ("cpu", "gpu")
 COMPOSITION_BASES: tuple[str, ...] = ("mass", "mole")
+#: What a solve starts from (ADR-0022 addendum 2026-12-15); the first is what every run before the
+#: setting started from.
+INITIAL_FIELDS: tuple[str, ...] = ("rest", "inlets", "values", "potential")
 #: A species name as mechanisms spell them (CH2(S), C2H5+), and a composition's characters; the
 #: grammar itself is checked against the mechanism (stokes.physics.species.composition).
 SPECIES_NAME_PATTERN = r"[A-Za-z][A-Za-z0-9()\-+*_]{0,31}"
 COMPOSITION_PATTERN = r"[A-Za-z0-9()\-+*_:=.,; ]{0,4000}"
+#: Thermal radiation (ADR-0058): none, or the two models `stokes.compile.of14.radiation` writes.
+RADIATION_MODELS: tuple[str, ...] = ("none", "P1", "fvDOM")
+#: The settings only a run with radiation reads.
+RADIATION_PARAMS: tuple[str, ...] = (
+    "absorption_coefficient",
+    "wall_emissivity",
+    "radiation_azimuthal",
+    "radiation_polar",
+    "radiation_interval",
+    "relax_radiation",
+)
 #: The settings only the species engine reads (ADR-0052 decision 4).
 SPECIES_PARAMS: tuple[str, ...] = (
     "mechanism",
@@ -144,6 +158,84 @@ SPECIES_PARAMS: tuple[str, ...] = (
     "initial_composition",
     "initial_temperature",
 )
+
+
+def _radiation_params(spec: Any) -> tuple[Any, ...]:  # Any: ParamSpec, imported on call
+    """Thermal radiation's settings (ADR-0058)."""
+    from stokes.model.schema import validate_absorption, validate_emissivity
+
+    return (
+        spec(
+            "radiation",
+            "enum",
+            label="Radiation",
+            default="none",
+            choices=RADIATION_MODELS,
+            doc="Heat exchanged as thermal radiation, with of14.fluid (one region or several) and "
+            "energy on. fvDOM follows rays in a set of directions: any gas, a transparent one "
+            "included. P1 solves one diffusion equation: cheap, for a gas that absorbs "
+            "(absorption coefficient times size about 1 or more). It matters when surfaces are "
+            "hundreds of degrees apart, or the air beside them is nearly still: "
+            "solve.radiation_advice compares it with convection.",
+        ),
+        spec(
+            "absorption_coefficient",
+            "quantity",
+            label="Absorption coefficient",
+            dimension="absorption_coefficient",
+            default=0.0,
+            validate=validate_absorption,
+            doc="With radiation: how much of a ray the gas absorbs per length (grey, and it emits "
+            "as much). 0 is a transparent gas, such as dry air over a few metres; P1 needs more "
+            "than 0. A region's own value goes before it.",
+        ),
+        spec(
+            "wall_emissivity",
+            "number",
+            label="Wall emissivity",
+            default=0.9,
+            validate=validate_emissivity,
+            doc="With radiation: the emissivity of every wall that has none of its own, above 0 "
+            "and at most 1 (1 is black). Give bare or polished metal its own: it is far lower.",
+        ),
+        spec(
+            "radiation_azimuthal",
+            "int",
+            label="Azimuthal angles",
+            default=3,
+            doc="fvDOM: directions per quarter turn about z. A 3D case has 4 x azimuthal x polar "
+            "directions in all, a 2D one 4 x azimuthal. More is closer to the answer and slower: "
+            "in a square cavity 3, 6 and 12 gave the exact heat to 2.2, 0.3 and 0.01 %.",
+        ),
+        spec(
+            "radiation_polar",
+            "int",
+            label="Polar angles",
+            default=6,
+            doc="fvDOM, in 3D: directions per half turn from +z to -z. An even number: with an "
+            "odd one a wall facing z takes in too little (9.5 % less with 5).",
+        ),
+        spec(
+            "radiation_interval",
+            "int",
+            label="Solve radiation every",
+            default=1,
+            doc="With radiation: iterations (or time steps) per radiation solve. More saves time "
+            "on a large fvDOM case but settles more slowly, and the run may stop between two "
+            "solves, so check the heat balance.",
+        ),
+        spec(
+            "relax_radiation",
+            "number",
+            label="Wall radiation relaxation",
+            optional=True,
+            validate=_relaxation_factor,
+            doc="With radiation: under-relaxation of the temperature of the walls that are not "
+            "held at one, above 0 and at most 1. Empty: worked out for each wall from the hottest "
+            "temperature set, the cell size and the conductivity. Lower it if a wall's "
+            "temperature swings or runs away.",
+        ),
+    )
 
 
 def solver_specs() -> tuple[NodeSpec, ...]:
@@ -202,7 +294,9 @@ def solver_specs() -> tuple[NodeSpec, ...]:
                     "density with buoyancy from temperature, rho (1 - beta (T - T_ref)), beta "
                     "from the material's density law (1/T for an ideal gas). Perfect gas and "
                     "Boussinesq need the fluid engine and energy; Boussinesq needs gravity to "
-                    "have an effect.",
+                    "have an effect. Boussinesq is experimental: a warm cavity and a heated duct "
+                    "agree with theory, but a heated test room lost 70-85 % of its heat before a "
+                    "correction and has not been run again, so check its heat balance.",
                 ),
                 ParamSpec(
                     "molar_mass",
@@ -213,6 +307,7 @@ def solver_specs() -> tuple[NodeSpec, ...]:
                     validate=_positive_solver_value,
                     doc="Gas molecular mass; stored in kg/mol.",
                 ),
+                *_radiation_params(ParamSpec),
                 # ADR-0052: species transport and combustion, read by of14.multicomponentFluid.
                 ParamSpec(
                     "mechanism",
@@ -297,9 +392,10 @@ def solver_specs() -> tuple[NodeSpec, ...]:
                     label="Initial temperature",
                     dimension="temperature",
                     default=0.0,
-                    doc="Species engine only: the temperature the domain starts at; zero takes the "
+                    doc="With energy on: the temperature the domain starts at, for the species "
+                    "engine always and for the others with starting fields values; zero takes the "
                     "material's reference temperature. A flame needs a hot start or a hot inlet "
-                    "to ignite.",
+                    "to ignite. A region's own start_temperature goes before it.",
                 ),
                 ParamSpec(
                     "transient",
@@ -342,6 +438,16 @@ def solver_specs() -> tuple[NodeSpec, ...]:
                     "About 1 for PIMPLE with an implicit scheme; below 1 for LES accuracy.",
                 ),
                 ParamSpec(
+                    "max_surface_courant",
+                    "number",
+                    label="Max Courant at the surface",
+                    default=0.5,
+                    validate=_positive_solver_value,
+                    doc="Two fluids with a free surface only: the largest Courant number the "
+                    "adaptive time step allows in the cells near the surface (maxAlphaCo). Lower "
+                    "keeps the surface sharper and takes more steps.",
+                ),
+                ParamSpec(
                     "write_time",
                     "quantity",
                     label="Write every (time)",
@@ -365,6 +471,41 @@ def solver_specs() -> tuple[NodeSpec, ...]:
                     dimension="time",
                     default=0.0,
                     doc="The physical time the averaging starts at, after the start-up transient.",
+                ),
+                ParamSpec(
+                    "initial_fields",
+                    "enum",
+                    label="Starting fields",
+                    default="rest",
+                    choices=INITIAL_FIELDS,
+                    doc="What the solve starts from. rest: no flow, zero gauge pressure. inlets: "
+                    "the inlets' mean velocity and temperature and the outlets' mean pressure, "
+                    "everywhere. values: the start_velocity_*, start_pressure and "
+                    "initial_temperature given here. potential: the frictionless flow through the "
+                    "openings, solved first with OpenFOAM's potentialFoam "
+                    "(of14.incompressibleFluid only). A steady run reaches the same answer from "
+                    "any of them; a closer one may help a hard case settle. run.start's "
+                    "start_from starts from a finished run instead.",
+                ),
+                *(
+                    ParamSpec(
+                        f"start_velocity_{axis}",
+                        "quantity",
+                        label=f"Starting velocity {axis}",
+                        dimension="velocity",
+                        default=0.0,
+                        doc=f"Starting fields values: the {axis} component of the velocity "
+                        "everywhere.",
+                    )
+                    for axis in ("x", "y", "z")
+                ),
+                ParamSpec(
+                    "start_pressure",
+                    "quantity",
+                    label="Starting pressure",
+                    dimension="pressure",
+                    default=0.0,
+                    doc="Starting fields values: the gauge pressure everywhere.",
                 ),
                 ParamSpec(
                     "initial_velocity",
@@ -403,7 +544,8 @@ def solver_specs() -> tuple[NodeSpec, ...]:
                     dimension="acceleration",
                     default=[0.0, 0.0, 0.0],
                     doc="The gravity vector, written to constant/g. Only with the energy equation "
-                    "on: the buoyancy term needs it, and the flow alone does not read it.",
+                    "on, whose buoyancy term needs it, or with two fluids and a free surface, "
+                    "which always need it; the flow alone does not read it.",
                 ),
                 ParamSpec(
                     "operating_pressure",
@@ -435,6 +577,17 @@ def solver_specs() -> tuple[NodeSpec, ...]:
                     default=1e-3,
                     doc="Stop when every field's initial residual falls below this. Positive, "
                     "checked by solve.configure rather than by the schema.",
+                ),
+                ParamSpec(
+                    "stop_rule",
+                    "enum",
+                    label="Stop when",
+                    default="any",
+                    choices=("any", "all"),
+                    hidden=True,
+                    doc="With monitors that may stop the run: any ends it at the residual target "
+                    "or at the first monitor that settles, all waits for the residual target and "
+                    "every one of them. Without such a monitor it changes nothing.",
                 ),
                 ParamSpec(
                     "relax_pressure",
@@ -566,10 +719,17 @@ def settings_summary(node: Any) -> dict[str, Any]:
             "energy",
             "density_model",
             "molar_mass",
+            "radiation",
+            *RADIATION_PARAMS,
             *SPECIES_PARAMS,
             "transient",
             "delta_t",
             "end_time",
+            "initial_fields",
+            "start_velocity_x",
+            "start_velocity_y",
+            "start_velocity_z",
+            "start_pressure",
             "initial_velocity",
             "initial_intensity",
             "initial_length_scale",
@@ -579,6 +739,7 @@ def settings_summary(node: Any) -> dict[str, Any]:
             "iterations",
             "write_interval",
             "residual_target",
+            "stop_rule",
             *RELAXATION_PARAMS,
             "pressure_solver",
             "cores",

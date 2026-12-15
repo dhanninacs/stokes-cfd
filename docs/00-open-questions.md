@@ -153,6 +153,7 @@ end.*
 
 | ID | What is left |
 |---|---|
+| L4 | Is the on-device assistant (a local model on the user's own hardware) free? **Assumed yes** (ADR-0056 decision 4): `assistant.*` needs no licence feature; the MCP connector and cloud providers keep the `assistant` flag (J4). |
 | G15 | ADR-0035 amends D1 ("no sketching") and the vision's non-goal: Stokes becomes a modeller through implicit operations. Is D2 ("Open CASCADE only, ever") to be read as "the only B-rep kernel"? Assumed: yes to both, from the owner's request of 2026-11-11; no constraint-solving sketcher. |
 | G16 | Is the implicit modeller free or paid? Assumed: the modeller is free; studies over its parameters and the adjoint coupling follow the `optimise` flag (ADR-0017 decision 6); nothing is gated until A4 is decided. |
 | G17 | Is a STEP or B-rep twin of an implicit part ever wanted? Assumed: no; exports are STL and 3MF. |

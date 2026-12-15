@@ -255,6 +255,16 @@ class StudyStore:
                 self._runs[sid].cancel()
             return ids
 
+    def owns(self, study_id: str, token: CancelToken) -> bool:
+        """Whether this update is still the study's: not once its project has been closed."""
+        with self._lock:
+            return self._runs.get(study_id) is token
+
+    def checkpoint(self, study_id: str) -> None:
+        """Write the table now: an update whose points take minutes keeps each as it finishes."""
+        with self._lock:
+            self._persist(study_id, self._table(study_id))
+
     def start_point(self, study_id: str, index: int) -> None:
         with self._lock:
             self._table(study_id).row(index).status = "running"

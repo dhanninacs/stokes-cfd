@@ -1,0 +1,37 @@
+[
+ {
+  "name": "fill",
+  "argv": [
+   "setFields"
+  ],
+  "timeout_s": 3600
+ },
+ {
+  "name": "decomposePar",
+  "argv": [
+   "decomposePar"
+  ],
+  "timeout_s": 600
+ },
+ {
+  "name": "solve",
+  "argv": [
+   "foamRun",
+   "-solver",
+   "incompressibleVoF"
+  ],
+  "ranks": 4,
+  "timeout_s": 86400,
+  "parse": "foamRun",
+  "parse_params": {
+   "end_time": 1.0
+  }
+ },
+ {
+  "name": "reconstructPar",
+  "argv": [
+   "reconstructPar"
+  ],
+  "timeout_s": 2940
+ }
+]

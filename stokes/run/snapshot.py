@@ -40,11 +40,12 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Callable
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from typing import TYPE_CHECKING, Any
 
 from stokes.compile.snapshot import (
     ADJOINT_DEFAULTS,
+    CONDITION_FIELDS,
     ENERGY_FIELDS,
     FLOW_FIELDS,
     KINDS,
@@ -64,13 +65,37 @@ from stokes.cores import core_count
 from stokes.engines.catalogue import SPECIES_ENGINE, kinds_for
 from stokes.engines.model import RELAXATION_PARAMS
 from stokes.run.errors import SolveInvalid, SolvePartExcluded
-from stokes.run.profiles import apply_profiles, refuse_steady_only
+from stokes.run.flow_conditions import (
+    START_SHARE,
+    FlowContext,
+    Inflow,
+    condition_values,
+    inflow_of,
+    initial_fields,
+    mean_outlet_pressure,
+    outlet_shares,
+    reference_speed,
+)
+from stokes.run.profiles import apply_profiles, boundary_profiles, refuse_steady_only
+from stokes.run.radiation import with_radiation
 from stokes.run.species import patch_composition, species_case
 from stokes.run.thermal import gravity_of, thermal_values
+from stokes.run.two_phase import refuse_regions, with_two_fluids
+from stokes.run.viscosity import viscosity_law
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from stokes.api.session import Session
     from stokes.model.nodes import Node
+
+#: The kinds whose flow rate and mean pressure each run reports: every opening.
+MONITORED_KINDS: tuple[str, ...] = (
+    "velocity_inlet",
+    "mass_flow_inlet",
+    "volume_flow_inlet",
+    "pressure_inlet",
+    "pressure_outlet",
+    "mass_flow_outlet",
+)
 
 # : The kind a `wall` boundary with `shear == "slip"` becomes. There is no `slip_wall`
 # *condition kind*
@@ -95,11 +120,20 @@ def build_solve_snapshot(
     require_mesh(mesh_status)
     project = session.require_project()
     merged = _with_patch_meta(project, mesh_status)
+    refuse_regions(settings, merged)
     if len(merged.get("regions") or ()) > 1:
         from stokes.run.regions import build_multi_region
 
-        return build_multi_region(session, settings, merged)
-    return build_region_snapshot(session, settings, mesh_status)
+        snap = build_multi_region(session, settings, merged)
+    else:
+        snap = build_region_snapshot(session, settings, mesh_status)
+        snap = with_two_fluids(session, settings, snap, merged)  # ADR-0059
+    from stokes.run import zones
+    from stokes.run.monitor_specs import build
+    from stokes.run.phase_volume import with_phase_monitors
+
+    snap = zones.attach(session, snap, merged)
+    return with_phase_monitors(build(session, settings, snap, merged))
 
 
 def build_region_snapshot(
@@ -155,19 +189,32 @@ def build_region_snapshot(
         else None
     )
     basis = str(params.get("composition_basis") or "mass")
+    rho = _rho(session, project, part_id, nu)
+    flow = FlowContext(
+        rho=rho,
+        turbulence=str(params.get("turbulence") or "laminar") != "laminar",
+        ideal_gas=energy and (species is not None or density_law(params) == "ideal_gas"),
+        reference_temperature=float(energy_fields.get("T_ref", 300.0)),
+    )
+    inflows: list[Inflow] = []
     patches = _patches(
         session,
         project,
         mesh_status,
         energy=energy,
-        turbulence=str(params.get("turbulence") or "laminar") != "laminar",
+        turbulence=flow.turbulence,
+        flow=flow,
+        inflows=inflows,
         kinds=kinds_for(str(params.get("engine") or "")),
         transient=bool(params.get("transient", False)),
+        # OpenFOAM's own solvers take the flow; the GPU and coupled ones read a velocity.
+        exact_flow=str(params.get("engine") or "of14.").startswith("of14.")
+        and params.get("engine") != "of14.adjoint",
         composition=None
         if species is None
         else lambda values, kind, patch: patch_composition(species, values, kind, patch, basis),
     )
-    return SolveSnapshot(
+    snap = SolveSnapshot(
         **energy_fields,
         # The mixture is an ideal gas whose molar mass is the starting mixture's (ADR-0052).
         density_model="ideal_gas" if species is not None else density_law(params),
@@ -215,15 +262,34 @@ def build_region_snapshot(
             else None
         ),
         nu=nu,
-        rho=_rho(session, project, part_id, nu),
+        rho=rho,
+        # None unless the viscosity follows the strain rate (ADR-0018 slice 5).
+        viscosity_law=viscosity_law(material_of_part(project, part_id), rho),
         patches=patches,
+        initial=initial_fields(
+            params,
+            patches,
+            inflows,
+            energy=energy,
+            species=species is not None,
+            region_temperature=_region_temperature(project, part_id),
+        ),
         monitor_patches=tuple(
             name
             for name in _patch_names(mesh_status)
-            if _kind_of(project, mesh_status, name) in ("velocity_inlet", "pressure_outlet")
+            if _kind_of(project, mesh_status, name) in MONITORED_KINDS
         ),
         **_adjoint_fields(params),
     )
+    # A region of several is given its radiation with the others (`stokes.run.regions`).
+    return with_radiation(project, params, snap) if held is None else snap
+
+
+def _region_temperature(project: Any, part_id: str) -> float | None:
+    """The region's own starting temperature, K, or None while it is automatic."""
+    region = _material_of(project, part_id)
+    value = None if region is None else region.params.get("start_temperature")
+    return None if value is None else _number(value)
 
 
 def _species_molar_mass(species: SpeciesCase) -> float:
@@ -487,6 +553,12 @@ def _material_of(project: Any, part_id: str) -> Any:
     return None
 
 
+def material_of_part(project: Any, part_id: str) -> Any:
+    """The material node of the region that holds the domain part, or None."""
+    region = _material_of(project, part_id)
+    return None if region is None else project.find(str(region.params.get("material")))
+
+
 def _tag_holds(project: Any, tag: Any, part_id: str) -> bool:
     """Whether a tag's members name a part.
 
@@ -643,7 +715,16 @@ def _mesh_cells(mesh_status: dict[str, Any]) -> int:
 
 
 #: The kinds that carry the flow in or out: a run without one of them solves another problem.
-FLOW_KINDS = frozenset({"velocity_inlet", "mass_flow_inlet", "pressure_inlet", "pressure_outlet"})
+FLOW_KINDS = frozenset(
+    {
+        "velocity_inlet",
+        "mass_flow_inlet",
+        "volume_flow_inlet",
+        "pressure_inlet",
+        "pressure_outlet",
+        "mass_flow_outlet",
+    }
+)
 
 
 def _require_sound_cells(mesh_status: dict[str, Any]) -> None:
@@ -786,6 +867,9 @@ def _patches(
     kinds: tuple[str, ...] = KINDS,
     transient: bool = False,
     composition: Callable[[dict[str, Any] | None, str, str], Any] | None = None,
+    exact_flow: bool = True,
+    flow: FlowContext | None = None,
+    inflows: list[Inflow] | None = None,
 ) -> tuple[PatchCondition, ...]:
     """One `PatchCondition` per patch the MESH has, in the mesh's order.
 
@@ -796,8 +880,14 @@ def _patches(
     written or the solver refuses the case with a FOAM FATAL about a missing field entry.
 
     With ``energy`` on, each patch also carries its temperature condition (`stokes.run.thermal`);
-    off, the thermal fields keep their `None` defaults.
+    off, the thermal fields keep their `None` defaults. ``exact_flow`` off leaves a
+    volumetric-flow inlet as its mean speed only, for a solver that cannot read a flow rate.
+
+    ``flow`` is the region's density and flow model (a unit density, laminar, without one) and
+    ``inflows`` a list this fills with each inlet's flow, for the starting fields.
     """
+    flow = flow or FlowContext(rho=1.0, turbulence=turbulence)
+    fractions: dict[str, float] = {}
     types = mesh_status.get("patch_types") or {}
     out: list[PatchCondition] = []
     for patch in _patch_names(mesh_status):
@@ -808,6 +898,18 @@ def _patches(
             patch_type if patch_type in TWO_D_PATCH_TYPES else _kind_of(project, mesh_status, patch)
         )
         values = _values(session, project, mesh_status, patch, kind)
+        own = _boundary_for(project, mesh_status, patch)
+        if own is not None:
+            values.update(condition_values(own.params, kind, patch, turbulence=flow.turbulence))
+        if "flow_fraction" in values:
+            fractions[patch] = values.pop("flow_fraction")
+        if kind == "volume_flow_inlet" and not exact_flow:
+            values.pop("volume_flow", None)
+        if kind == "volume_flow_inlet":
+            # Written as the velocity inlet of the same mean speed, so turbulence, the GPU engines
+            # and every later check see a speed; `volume_flow` keeps the exact flow for the writers
+            # that can give the solver the flow itself (`boundaries._inlet_velocity`).
+            kind = "velocity_inlet"
         if kind not in kinds:
             raise SolveInvalid(
                 f"the patch {patch!r} has condition {kind!r}, which this writer cannot express",
@@ -817,7 +919,7 @@ def _patches(
         if energy:
             node = _boundary_for(project, mesh_status, patch)
             values.update(thermal_values(None if node is None else node.params, kind, patch))
-            if kind == "pressure_outlet" and node is not None:
+            if kind in ("pressure_outlet", "pressure_inlet") and node is not None:
                 # The `fluid` writer needs the outlet's height for `p_rgh` (ADR-0027 step 5).
                 centroid = _anchor(session, str(node.params.get("tag") or "")).get("centroid")
                 if centroid is not None and len(centroid) == 3:
@@ -832,7 +934,12 @@ def _patches(
             mixture = composition(None if node is None else dict(node.params), kind, patch)
             if mixture is not None:
                 values["composition"] = mixture
-        if turbulence and kind in ("velocity_inlet", "pressure_outlet"):
+        if turbulence and kind in (
+            "velocity_inlet",
+            "mass_flow_inlet",
+            "pressure_inlet",
+            "pressure_outlet",
+        ):
             # The inflow group (ADR-0028). Only with kOmegaSST, so a laminar basis is unchanged.
             values.update(_turbulence_values(_boundary_for(project, mesh_status, patch)))
         if kind in ("velocity_inlet", "mass_flow_inlet", "pressure_outlet"):
@@ -841,11 +948,60 @@ def _patches(
             node = _boundary_for(project, mesh_status, patch)
             if node is not None:
                 apply_profiles(session, project, node, values, transient=transient)
+            if not exact_flow:
+                values.pop("volume_flow", None)
+                values.pop("volume_flow_profile", None)
         out.append(PatchCondition(patch, patch_type, kind, **values))
+    return _with_flows(session, project, mesh_status, out, fractions, flow, inflows)
+
+
+def _with_flows(
+    session: Session,
+    project: Any,
+    mesh_status: dict[str, Any],
+    patches: list[PatchCondition],
+    fractions: dict[str, float],
+    flow: FlowContext,
+    inflows: list[Inflow] | None,
+) -> tuple[PatchCondition, ...]:
+    """The patches with what depends on the region's other openings (`stokes.run.flow_conditions`):
+    the mass flow of an outlet given as a fraction, and the turbulence's speed of an inlet whose
+    velocity is not given. Fills ``inflows``."""
+    found: dict[str, tuple[Inflow | None, float, float]] = {}
+    for condition in patches:
+        if condition.kind not in ("velocity_inlet", "mass_flow_inlet", "pressure_inlet"):
+            continue
+        node = _boundary_for(project, mesh_status, condition.name)
+        if node is None:
+            continue
+        area = float(_anchor(session, str(node.params.get("tag") or "")).get("area") or 0.0)
+        rho = flow.inlet_density(node.params)
+        inward = _along_normal(session, node, 1.0)
+        found[condition.name] = (inflow_of(condition, inward, area, rho), area, rho)
+    known = [inflow for inflow, _area, _rho in found.values() if inflow is not None]
+    if inflows is not None:
+        inflows.extend(known)
+    shares = outlet_shares(fractions, patches, known)
+    outlet = mean_outlet_pressure(patches)
+    out: list[PatchCondition] = []
+    for condition in patches:
+        changes: dict[str, Any] = {}
+        if condition.name in shares:
+            changes["mass_flow"] = shares[condition.name]
+        pressure = condition.kind == "pressure_inlet"
+        if condition.name in found and (flow.turbulence or pressure):
+            inflow, area, rho = found[condition.name]
+            speed = reference_speed(condition, inflow, area, rho, outlet)
+            if speed is not None:
+                changes["reference_speed"] = speed
+            if speed is not None and pressure:
+                node = _boundary_for(project, mesh_status, condition.name)
+                changes["velocity"] = _along_normal(session, node, START_SHARE * speed)
+        out.append(replace(condition, **changes) if changes else condition)
     return tuple(out)
 
 
-def _values(
+def _values(  # noqa: PLR0911 - one return per condition kind
     session: Session, project: Any, mesh_status: dict[str, Any], patch: str, kind: str
 ) -> dict[str, Any]:
     """The condition's values for a patch, in the snapshot's vocabulary."""
@@ -878,11 +1034,76 @@ def _values(
         return {"velocity": velocity, **values}
     if kind == "mass_flow_inlet":
         return {"mass_flow": _number(params.get("mass_flow"))}
+    if kind == "volume_flow_inlet":
+        return _volume_flow_values(session, node, patch)
+    if kind in ("device_intake", "device_exhaust"):
+        return _device_values(project, node, kind)
     if kind == "pressure_outlet":
         return {"pressure": _number(params.get("pressure"))}
+    if kind == "pressure_inlet":
+        return {"total_pressure": _number(params.get("total_pressure"))}
+    if kind == "mass_flow_outlet":
+        if str(params.get("outlet_flow") or "mass_flow") == "fraction":
+            return {"flow_fraction": _number(params.get("flow_fraction"))}
+        return {"mass_flow": _number(params.get("mass_flow"))}
     if kind == "wall" and str(params.get("shear") or "") == "slip":
         return {}
     return {}
+
+
+def mean_speed(session: Session, node: Any, patch: str) -> float:  # Any: the boundary Node
+    """The speed of a volumetric-flow inlet: its flow over the area of its faces (`tag.anchor`).
+
+    A tag with no area yet (its part is not meshed for display) has no speed, and an inlet of zero
+    speed is a run that does nothing, so it is refused by name."""
+    flow = _number(node.params.get("volume_flow"))
+    varying = boundary_profiles(session.require_project(), node).get("volume_flow")
+    if varying is not None:
+        flow = varying.time_mean()
+    area = float(_anchor(session, str(node.params.get("tag") or "")).get("area") or 0.0)
+    if flow <= 0.0 or area <= 0.0:
+        what = "a volumetric flow above zero" if flow <= 0.0 else "faces with an area"
+        raise SolveInvalid(
+            f"the volumetric-flow inlet {patch!r} needs {what}",
+            code="solve.invalid",
+            details={"patch": patch, "volume_flow": flow, "area": area},
+        )
+    return flow / area
+
+
+def _volume_flow_values(session: Session, node: Any, patch: str) -> dict[str, Any]:
+    """The velocity inlet a volumetric flow amounts to, and the flow itself."""
+    speed = mean_speed(session, node, patch)
+    values: dict[str, Any] = {
+        "velocity": _along_normal(session, node, speed),
+        "volume_flow": _number(node.params.get("volume_flow")),
+    }
+    flatness = _anchor(session, str(node.params.get("tag") or "")).get("flatness", 1.0)
+    if float(flatness) < FLAT_INLET:
+        values["normal_speed"] = speed
+    return values
+
+
+def _device_values(project: Any, node: Any, kind: str) -> dict[str, Any]:
+    """A device half's airflow, its partner's patch and (the exhaust) its heat.
+
+    **The exhaust holds the numbers** and the intake reads them through its partner, so the two
+    halves cannot disagree about the airflow. The patch of a boundary is the boundary's name
+    (`_tag_for`). A partner that is missing or of the wrong kind leaves the values out and the
+    writer refuses the patch by name; `setup.check` has already said why (`setup.partner_missing`).
+    """
+    partner_id = node.params.get("partner")
+    partner = project.find(partner_id) if isinstance(partner_id, str) and partner_id else None
+    if partner is None or getattr(partner, "type", "") != "boundary":
+        return {}
+    exhaust = node if kind == "device_exhaust" else partner
+    values: dict[str, Any] = {
+        "partner_patch": str(partner.name),
+        "volume_flow": _number(exhaust.params.get("volume_flow")),
+    }
+    if kind == "device_exhaust":
+        values["heat"] = _number(node.params.get("heat"))
+    return values
 
 
 def _turbulence_values(node: Any) -> dict[str, Any]:
@@ -1069,10 +1290,14 @@ def solve_basis(snap: SolveSnapshot, mesh_basis: str, mesh_job: str, engine_stri
     from stokes.compile.of14 import WRITER_VERSION, multi_region
     from stokes.compile.of14 import fluid as fluid_writer
     from stokes.compile.of14 import species as species_writer
+    from stokes.compile.of14 import vof as free_surface_writer
+    from stokes.compile.of14.radiation import basis as radiation_basis
+    from stokes.run import zones
 
     writer = {
         fluid_writer.ENGINE: fluid_writer.WRITER_VERSION,
         species_writer.ENGINE: f"{fluid_writer.WRITER_VERSION}+species/1",
+        free_surface_writer.ENGINE: free_surface_writer.WRITER_VERSION,
         coupled_writer.ENGINE: coupled_writer.WRITER_VERSION,
         coupled_writer.GPU_ENGINE: coupled_writer.WRITER_VERSION,
     }.get(snap.engine, WRITER_VERSION)
@@ -1083,11 +1308,10 @@ def solve_basis(snap: SolveSnapshot, mesh_basis: str, mesh_job: str, engine_stri
 
             writer = f"{coupled_regions.WRITER_VERSION}+{fluid_writer.WRITER_VERSION}"
 
+    writer += radiation_basis(snap)
     physical_snapshot = asdict(snap)
-    if not snap.regions:
-        # Only a multi-region case carries them (ADR-0042); every other basis is unchanged.
-        physical_snapshot.pop("regions", None)
-        physical_snapshot.pop("region_order", None)
+    _prune_start_and_regions(snap, physical_snapshot)
+    zones.prune(physical_snapshot)
     cores = physical_snapshot.pop("cores", 1)
     # The cell count is the mesh's, and the mesh basis is already in the hash below.
     physical_snapshot.pop("cells", None)
@@ -1109,6 +1333,14 @@ def solve_basis(snap: SolveSnapshot, mesh_basis: str, mesh_job: str, engine_stri
     # The pressure on the CPU is how every run before the setting was solved (ADR-0051).
     if physical_snapshot.get("pressure_solver") is None:
         physical_snapshot.pop("pressure_solver", None)
+    # A Newtonian fluid's basis is the one from before the laws existed.
+    for held in (
+        physical_snapshot,
+        *(r.get("fluid") for r in physical_snapshot.get("regions", ())),
+    ):
+        if held is not None and held.get("viscosity_law") is None:
+            held.pop("viscosity_law", None)
+    _prune_monitors(snap, physical_snapshot)
     _prune_species_and_patches(physical_snapshot)
     body: dict[str, Any] = {
         "writer": writer,
@@ -1121,6 +1353,69 @@ def solve_basis(snap: SolveSnapshot, mesh_basis: str, mesh_job: str, engine_stri
         body["cores"] = cores
     text = json.dumps(_rounded(body), sort_keys=True, separators=(",", ":"))
     return hashlib.sha1(text.encode("utf-8"), usedforsecurity=False).hexdigest()
+
+
+def _prune_monitors(snap: SolveSnapshot, physical_snapshot: dict[str, Any]) -> None:  # Any: asdict
+    """Leave the user's monitors out of the basis where they change nothing about the run.
+
+    **In only when there are some**, so a run made before they existed keeps its basis; with one
+    added or changed, Solve runs again instead of handing back a run that never measured it. The
+    stop rule counts only with a monitor that may stop the run."""
+    if not snap.user_monitors:
+        physical_snapshot.pop("user_monitors", None)
+    for m in physical_snapshot.get("user_monitors") or ():
+        m.pop("label", None)
+        if not m["tolerance"]:
+            m.pop("window", None)  # then only how many iterations the average covers
+    if not any(m.tolerance > 0 for m in snap.user_monitors):
+        physical_snapshot.pop("stop_rule", None)
+    for region in physical_snapshot.get("regions") or ():
+        for name in ("user_monitors", "stop_rule"):
+            (region.get("fluid") or {}).pop(name, None)
+
+
+def _prune_start_and_regions(snap: SolveSnapshot, body: dict[str, Any]) -> None:  # Any: asdict
+    """Leave the starting fields and the regions out of the basis where there are none."""
+    if snap.initial is None:  # at rest: how every run before the setting started
+        body.pop("initial", None)
+    if snap.radiation is None:
+        body.pop("radiation", None)
+    _prune_two_phase(body)
+    for region in body.get("regions") or ():
+        _prune_region(region)
+    if not snap.regions:
+        # Only a multi-region case carries them (ADR-0042); every other basis is unchanged.
+        body.pop("regions", None)
+        body.pop("region_order", None)
+
+
+def _prune_two_phase(body: dict[str, Any]) -> None:  # Any: asdict JSON
+    """The two fluids of a free surface (ADR-0059): out for every other engine, and their names,
+    which change nothing about the case, out for this one."""
+    case = body.get("two_phase")
+    if case is None:
+        body.pop("two_phase", None)
+        return
+    for phase in ("heavy", "light"):
+        case[phase].pop("label", None)
+
+
+def _prune_region(region: dict[str, Any]) -> None:  # Any: asdict JSON
+    """A fluid region's own snapshot keeps what it always hashed, less the unset fields added
+    since (`CONDITION_FIELDS` and the starting fields)."""
+    if not region.get("walls"):
+        region.pop("walls", None)
+    fluid = region.get("fluid")
+    if not isinstance(fluid, dict):
+        return
+    for name in ("initial", "radiation"):
+        if fluid.get(name) is None:
+            fluid.pop(name, None)
+    _prune_two_phase(fluid)
+    for patch in fluid.get("patches") or ():
+        for name in CONDITION_FIELDS:
+            if patch.get(name) is None:
+                patch.pop(name, None)
 
 
 def _prune_species_and_patches(physical_snapshot: dict[str, Any]) -> None:  # Any: asdict JSON
@@ -1144,6 +1439,7 @@ def _prune_species_and_patches(physical_snapshot: dict[str, Any]) -> None:  # An
             *TURBULENCE_FIELDS,
             *FLOW_FIELDS,
             *PROFILE_FIELDS,
+            *CONDITION_FIELDS,
             "composition",
         ):
             if patch.get(name) is None:

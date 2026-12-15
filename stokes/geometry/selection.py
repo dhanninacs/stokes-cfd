@@ -292,8 +292,9 @@ def parse_members(
     for item in raw:
         if not isinstance(item, dict) or not set(item) <= _MEMBER_KEYS or "part" not in item:
             raise SelectionError(
-                'each member is an object {"part": <part id or path>, "faces": "all" or a list '
-                "of face ids and [first, last] ranges}",
+                'each member is an object {"part": <part id, path or name>, "faces": "all" or a '
+                "list of face ids and [first, last] ranges}, "
+                'e.g. [{"part": "duct", "faces": [0]}]; geometry.faces returns them ready to pass',
                 details={"member": _preview(item)},
             )
         ref = item["part"]

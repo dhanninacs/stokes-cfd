@@ -44,15 +44,17 @@ A dialect implements `write(model_snapshot, engine) -> CaseTree`,
 |---|---|---|---|---|
 | `velocity_inlet` (Velocity inlet) | `fixedValue` | `zeroGradient` | `fixedValue` | intensity and length scale |
 | `mass_flow_inlet` (Mass-flow inlet) | `flowRateInletVelocity` | `zeroGradient` | `fixedValue` | as above |
-| `pressure_inlet` (Pressure inlet) | `pressureInletVelocity` / `zeroGradient` | `fixedValue` / `totalPressure` | `fixedValue` | intensity and length scale |
+| `volume_flow_inlet` (Volumetric-flow inlet) | `flowRateInletVelocity` with `volumetricFlowRate` on OpenFOAM's own solvers; the mean speed as `fixedValue` on the GPU and coupled ones | `zeroGradient` | `fixedValue` | as a velocity inlet of the mean speed |
+| `pressure_inlet` (Pressure inlet) | `pressureInletOutletVelocity`, started at half the loss-free speed | `totalPressure` (on `p`, or `p_rgh` with the hydrostatic shift) | `inletOutlet` | `inletOutlet`, sized on the loss-free speed |
 | `pressure_outlet` (Pressure outlet) | `pressureInletOutletVelocity` | `fixedValue` / `totalPressure` | `inletOutlet` | `inletOutlet` |
-| `wall` (Wall; no-slip, adiabatic / fixed T / heat flux / HTC) | `noSlip` | `zeroGradient` | `zeroGradient` / `fixedValue` / `externalWallHeatFluxTemperature` | wall functions |
+| `mass_flow_outlet` (Mass-flow outlet) | `flowRateOutletVelocity` | `zeroGradient` | `zeroGradient` | `zeroGradient` |
+| `wall` (Wall; no-slip, slip, moving or rotating; adiabatic / fixed T / heat flux / HTC) | `noSlip` / `slip` / `translatingWallVelocity` / `rotatingWallVelocity` | `zeroGradient` | `zeroGradient` / `fixedValue` / `externalTemperature` (`q`, or `h` and `Ta`) | wall functions; `nutkRoughWallFunction` when rough |
 | `symmetry` (Symmetry) | `symmetry` | `symmetry` | `symmetry` | `symmetry` |
 | `cyclic` (Cyclic) | `cyclic` | `cyclic` | `cyclic` | `cyclic` |
 | `interface` (Fluid–solid interface) | `noSlip` | `zeroGradient` | `coupledTemperature` (OF14) | wall functions |
 
-The compiler is M3 work; `pressure_inlet` was added to the catalogue by ADR-0022 and its row here is
-the intended mapping, not a built one. A boundary whose tag holds **edges but no faces** is
+A developed inlet is `flowRateInletVelocity` with `profile laminarBL` or `turbulentBL`, a swirling one
+`swirlFlowRateInletVelocity` (ADR-0022 addendum 2026-12-15). A boundary whose tag holds **edges but no faces** is
 incomplete and is not compiled as a patch (ADR-0022 §15.4); `region` tags never hold edges or
 vertices.
 

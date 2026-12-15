@@ -1,0 +1,26 @@
+FoamFile
+{
+    format          ascii;
+    class           dictionary;
+    location        "system";
+    object          setFieldsDict;
+}
+
+defaultValues
+{
+    alpha.heavy     0.0;
+}
+
+zones
+{
+    filled
+    {
+        type            box;
+        min             (-1e+300 -1e+300 -1e+300);
+        max             (1e+300 1e+300 0.05);
+        values
+        {
+            alpha.heavy     1.0;
+        }
+    }
+}

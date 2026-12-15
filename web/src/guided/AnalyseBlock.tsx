@@ -10,18 +10,24 @@
  *
  * The house text rule: a few words on the control, the sentence in the tooltip.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronsUpDown } from "lucide-react";
-import { host } from "../app/host";
 import { Button } from "../components/ui";
 import { Tooltip } from "../components/Tooltip";
 import { chooseField, NO_FIELD } from "../panels/fieldsModel";
 import { legendOf } from "../panels/legendModel";
 import { curveColour } from "../panels/lineModel";
+import MeasuredData, { MeasuredMarks } from "../panels/MeasuredData";
+import type { MeasuredTarget } from "../panels/measuredModel";
+import { copyTableText } from "../panels/monitorsExport";
+import { SCREEN_COLOURS } from "../panels/overlayChart";
+import PlotSave from "../panels/PlotSave";
+import { histogramCsv, historyCsv, scatterCsv } from "../panels/plotCsv";
+import { useMeasured } from "../panels/useMeasured";
 import { visibleSlices } from "../panels/sliceModel";
 import { planeQuery } from "../state/slicePlane";
 import { useStore } from "../state/store";
-import { download } from "../viewport/exportImage";
+import { saveText } from "../viewport/plotImage";
 import { Chips, Note } from "./controls";
 import {
   ANALYSE_TABS,
@@ -38,8 +44,10 @@ import {
   transientStats,
   monitorLabel,
   monitorSeries,
+  rangeWith,
   reportCsv,
   reportTable,
+  reportText,
   settled,
   toggleSurface,
   xyChart,
@@ -84,15 +92,6 @@ function message(error: unknown): string {
   if (error instanceof Error) return error.message;
   if (typeof error === "object" && error !== null && "message" in error) return String((error as { message: unknown }).message);
   return String(error);
-}
-
-async function saveText(text: string, name: string, title: string): Promise<void> {
-  if (host.canSaveFiles) {
-    const path = await host.pickSaveFile(title, name, "CSV files (*.csv);;All files (*)");
-    if (path) await host.writeTextFile(path, text);
-    return;
-  }
-  download(new Blob([text], { type: "text/csv;charset=utf-8" }), name);
 }
 
 function Select({ label, value, options, onChange, ws }: { label: string; value: string; options: readonly { value: string; label: string }[]; onChange: (v: string) => void; ws: string }) {
@@ -185,6 +184,18 @@ export default function AnalyseBlock() {
   const [fnNote, setFnNote] = useState("");
 
   const colours = useMemo(() => [curveColour(map, reverse), ...SERIES], [map, reverse]);
+  const plotBox = useRef<HTMLDivElement>(null);
+  const pushToast = useStore((s) => s.pushToast);
+
+  // Measured data belongs to the plot on screen: a field against a coordinate, or one report's history.
+  const shownHistory = tab === "history" && history !== null ? (history[Math.min(historyPick, history.length - 1)] ?? null) : null;
+  const measuredTarget = useMemo<MeasuredTarget | null>(() => {
+    if (tab === "xy" && plot !== null) return { plot: "xy", field: plot.field, axis: plot.axis, units: plot.units };
+    if (shownHistory !== null) return { plot: "history", field: shownHistory.name, axis: "", units: shownHistory.units };
+    return null;
+  }, [tab, plot, shownHistory]);
+  // A surface's points are a cloud, not a curve: only a history has a difference to give.
+  const measured = useMeasured(measuredTarget, shownHistory);
 
   const loadInfo = useCallback(async () => {
     if (ask === null || run === null) return;
@@ -241,13 +252,17 @@ export default function AnalyseBlock() {
     if (tab === "histogram") void go(async () => setHist(await ask<HistogramReply>("results.histogram", { ...common(chosen), bins: Number(bins) })));
     if (tab === "history")
       void go(async () => {
-        const listed = await ask<{ monitors: { name: string; sign?: number; opening?: string }[] }>("run.monitors", { run });
+        const listed = await ask<{ monitors: { name: string; sign?: number; opening?: string; label?: string; unit?: string }[] }>("run.monitors", { run });
         const tables = await Promise.all(
           listed.monitors.map(async (m) => {
-            const table = await ask<{ columns: string[]; values: Record<string, number[]> }>("run.monitor", { run, name: m.name });
+            const table = await ask<{ columns: string[]; values: Record<string, number[]>; units?: Record<string, string> }>("run.monitor", { run, name: m.name });
             // The server's sign turns an inlet's flow rate (the solver's: out of the domain) into the flow in.
             const series = monitorSeries(table, m.sign === -1 ? -1 : 1);
-            return series === null ? null : { name: m.name, ...monitorLabel(m.name, m.opening ?? ""), x: series.x, y: series.y };
+            if (series === null) return null;
+            // The user's own monitor comes with its label and unit; a pressure the server turned into Pa says so
+            // in the table's own units.
+            const named = m.label !== undefined ? { label: m.label, units: m.unit ?? "" } : monitorLabel(m.name, m.opening ?? "");
+            return { name: m.name, label: named.label, units: table.units?.[series.column] ?? named.units, x: series.x, y: series.y };
           }),
         );
         try {
@@ -414,6 +429,11 @@ export default function AnalyseBlock() {
                   {allRows ? "Fewer" : "All rows"}
                 </Button>
               </Tooltip>
+              <Tooltip label="Copy the whole report to the clipboard, tab separated, for a spreadsheet" side="top">
+                <Button onClick={() => void copyTableText(reportText(report)).then((ok) => pushToast(ok ? "ok" : "error", ok ? "Report copied" : "The report could not be copied"))} data-ws="analyse-report-copy">
+                  Copy
+                </Button>
+              </Tooltip>
               <Tooltip label="Save the whole report, at full precision, as a CSV file" side="top">
                 <Button onClick={() => void saveText(reportCsv(report), `${run}-report-${report.field || "flow"}.csv`, "Save the report")} data-ws="analyse-report-csv">
                   CSV
@@ -437,19 +457,33 @@ export default function AnalyseBlock() {
           </Tooltip>
           {computeButton}
           {plot !== null && (() => {
-            const chart = xyChart(plot.series, WIDTH, HEIGHT, plot.x_units, "dots");
+            // The measured points share the axes, so they are on the chart even past the surface's own.
+            const all = xyChart([...plot.series, ...measured.sets], WIDTH, HEIGHT, plot.x_units, "dots");
+            const chart = { ...all, paths: all.paths.slice(0, plot.series.length) };
             const title = `${plot.field}${plot.units ? ` (${plot.units})` : ""} against ${plot.axis === "radius" ? "radius" : plot.axis}`;
             return (
-              <div className="line-plot" data-ws="analyse-xy">
+              <>
+              <div className="line-plot" data-ws="analyse-xy" ref={plotBox}>
                 <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} role="img" aria-label={title}>
                   <Axes chart={chart} xLabel={`${plot.axis === "radius" ? "r" : plot.axis} (${chart.xUnit})`} />
                   {chart.paths.map((d, i) => (
                     <path key={i} className="analyse-dots" d={d} style={{ stroke: colours[i % colours.length] }} />
                   ))}
+                  <MeasuredMarks points={measured.sets.map((m) => m.x.map((x, k) => chart.place(x, m.y[k] ?? Number.NaN)))} />
                 </svg>
                 <Legend names={plot.series.map((s) => (s.surface === "slice" ? "Slice" : s.surface))} colours={colours} />
                 <div className="line-title muted">{title}</div>
               </div>
+              {measuredTarget !== null && <MeasuredData target={measuredTarget} measured={measured} ws="xy-measured" />}
+              <PlotSave
+                plot={plotBox}
+                name={`${run}-${plot.field}-against-${plot.axis}`}
+                title={title}
+                legend={[...plot.series.map((s, i) => ({ name: s.surface, colour: colours[i % colours.length]! })), ...measured.sets.map((m, i) => ({ name: m.name, colour: SCREEN_COLOURS[i % SCREEN_COLOURS.length]! }))]}
+                csv={() => scatterCsv(plot)}
+                ws="analyse-xy-save"
+              />
+              </>
             );
           })()}
         </>
@@ -468,7 +502,8 @@ export default function AnalyseBlock() {
             const chart = histogramChart(hist, WIDTH, HEIGHT);
             const title = `${hist.field}${hist.units ? ` (${hist.units})` : ""}: share of ${formatValue(hist.total)} m2`;
             return (
-              <div className="line-plot" data-ws="analyse-histogram">
+              <>
+              <div className="line-plot" data-ws="analyse-histogram" ref={plotBox}>
                 <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} role="img" aria-label={title}>
                   <Axes chart={chart} xLabel={hist.units || hist.field} />
                   {chart.bars.map((b, i) => (
@@ -482,6 +517,8 @@ export default function AnalyseBlock() {
                 </svg>
                 <div className="line-title muted">{title}</div>
               </div>
+              <PlotSave plot={plotBox} name={`${run}-${hist.field}-histogram`} title={title} csv={() => histogramCsv(hist)} ws="analyse-histogram-save" />
+              </>
             );
           })()}
         </>
@@ -499,7 +536,7 @@ export default function AnalyseBlock() {
             const from = "from" in fromRead ? fromRead.from : undefined;
             // A robust range by default: the start-up spike is drawn at the edge and marked, not left to flatten the rest.
             const robust = robustRange(h.x, h.y, from);
-            const chart = xyChart([{ x: h.x, y: h.y }], WIDTH, HEIGHT, "", "line", { ...(robust !== null && !historyFull ? { yRange: robust.range } : {}), ...(from !== undefined ? { xFrom: from } : {}) });
+            const chart = xyChart([{ x: h.x, y: h.y }, ...measured.sets], WIDTH, HEIGHT, "", "line", { ...(robust !== null && !historyFull ? { yRange: rangeWith(robust.range, measured.sets) } : {}), ...(from !== undefined ? { xFrom: from } : {}) });
             const end = timed ? null : settled(from === undefined ? h.y : h.y.filter((_, i) => h.x[i]! >= from));
             // The numbers under the plot describe what it draws: past the start-up while the robust range leaves it out.
             const skipStart = from === undefined && robust !== null && !historyFull;
@@ -570,7 +607,7 @@ export default function AnalyseBlock() {
                     {fromError}
                   </p>
                 )}
-                <div className="line-plot" data-ws="analyse-history">
+                <div className="line-plot" data-ws="analyse-history" ref={plotBox}>
                   <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} role="img" aria-label={h.label}>
                     <defs>
                       <clipPath id="analyse-history-clip">
@@ -579,6 +616,7 @@ export default function AnalyseBlock() {
                     </defs>
                     <Axes chart={chart} xLabel={historyAxis(h.x)} />
                     <path className="line-curve" d={chart.paths[0]} style={{ stroke: colours[0] }} clipPath="url(#analyse-history-clip)" />
+                    <MeasuredMarks points={measured.sets.map((m) => m.x.map((x, k) => chart.place(x, m.y[k] ?? Number.NaN)))} />
                     {chart.clipped.map((c, i) => (
                       <path key={i} className="analyse-clip-mark" d={c.edge === "top" ? `M${c.x - 4} ${c.y + 6}L${c.x} ${c.y}L${c.x + 4} ${c.y + 6}Z` : `M${c.x - 4} ${c.y - 6}L${c.x} ${c.y}L${c.x + 4} ${c.y - 6}Z`} data-ws="analyse-history-clipped">
                         <title>{`Off the range: ${formatValue(c.value)}${unitText}`}</title>
@@ -600,6 +638,15 @@ export default function AnalyseBlock() {
                     {historyCaption(h.label, h.units, end, stats, skipStart)}
                   </div>
                 </div>
+                {measuredTarget !== null && <MeasuredData target={measuredTarget} measured={measured} ws="history-measured" />}
+                <PlotSave
+                  plot={plotBox}
+                  name={`${run}-${h.label}-history`}
+                  title={h.units === "" ? h.label : `${h.label} (${h.units})`}
+                  legend={measured.sets.length === 0 ? undefined : [{ name: "Computed", colour: colours[0]! }, ...measured.sets.map((m, i) => ({ name: m.name, colour: SCREEN_COLOURS[i % SCREEN_COLOURS.length]! }))]}
+                  csv={() => historyCsv(h, historyAxis(h.x))}
+                  ws="analyse-history-save"
+                />
               </>
             );
           })()}

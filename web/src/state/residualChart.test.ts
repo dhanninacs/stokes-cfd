@@ -104,3 +104,10 @@ describe("targetLabel", () => {
     expect(targetLabel(2.5e-5)).toBe("2.5e-5");
   });
 });
+
+describe("ticks of a run that blew up", () => {
+  it("ends when the step is too small to change the numbers", () => {
+    expect(niceTicks(-4e96, -4e96 * (1 - 2 ** -52), 5)).toHaveLength(1);
+    expect(niceTicks(-4e96, 2e115, 5).length).toBeLessThan(10);
+  });
+});

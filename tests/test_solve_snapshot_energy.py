@@ -17,6 +17,7 @@ import pytest
 
 from stokes.api import Session
 from stokes.compile.snapshot import (
+    CONDITION_FIELDS,
     ENERGY_FIELDS,
     PROFILE_FIELDS,
     THERMAL_FIELDS,
@@ -101,13 +102,23 @@ def legacy_basis(snap: SolveSnapshot) -> str:
         body.pop(name)  # added with the user's relaxation factors; out of the basis while unset
     body.pop("pressure_solver")  # ADR-0051: out of the basis while the pressure is on the CPU
     body.pop("species")  # ADR-0052: the species engine's only; out of the basis when None
+    body.pop("viscosity_law")  # a strain-rate viscosity's only; out of the basis when None
+    body.pop("initial")  # ADR-0022 addendum 2026-12-15: out of the basis for a start at rest
+    body.pop("radiation")  # ADR-0058: out of the basis when there is none
+    body.pop("two_phase")  # ADR-0059: the free-surface engine's only; out of the basis when None
     body.pop("orthogonal")  # ADR-0053: out of the basis while the mesh is not known orthogonal
+    # ADR-0023 addendum 2026-12-15: the user's monitors, out of the basis while there are none.
+    for name in ("user_monitors", "stop_rule"):
+        body.pop(name)
+    body.pop("zones")  # ADR-0057: out of the basis while there are none
     for patch in body["patches"]:
         for name in (*THERMAL_FIELDS, *TURBULENCE_FIELDS):
             patch.pop(name)
         patch.pop("mass_flow")  # added with the mass-flow inlet; dropped from the basis when None
         patch.pop("normal_speed")  # added with multi-plane normal inlets; dropped when None
         patch.pop("composition")  # ADR-0052: dropped from the basis when None
+        for name in CONDITION_FIELDS:  # ADR-0022 addendum 2026-12-15; dropped when None
+            patch.pop(name)
         for name in PROFILE_FIELDS:  # added with time profiles; dropped from the basis when None
             patch.pop(name)
     doc: dict[str, Any] = {
@@ -207,15 +218,23 @@ def test_a_heat_flux_wall_carries_its_flux(tmp_path: Path) -> None:
     assert (wall.thermal, wall.heat_flux, wall.temperature) == ("heatFlux", 500.0, None)
 
 
-def test_a_convection_wall_is_refused_with_its_code(tmp_path: Path) -> None:
+def test_a_convection_wall_carries_its_coefficient_and_ambient(tmp_path: Path) -> None:
     session = set_up(tmp_path)
     set_wall(session, "thermal", "convection")
     snapshot(session)  # energy off: the switch is not read
     energy_on(session)
+    wall = snapshot(session).patch("wall")
+    assert wall.thermal == "convection"
+    assert (wall.heat_transfer_coefficient, wall.ambient_temperature) == (10.0, 300.0)
+
+
+def test_a_thermal_switch_the_writer_does_not_know_is_refused() -> None:
+    from stokes.run.thermal import thermal_values
+
     with pytest.raises(SolveInvalid) as caught:
-        snapshot(session)
+        thermal_values({"thermal": "radiation"}, "wall", "top")
     assert caught.value.code == "solve.thermal_unsupported"
-    assert "convection" in str(caught.value) and "wall" in str(caught.value)
+    assert "radiation" in str(caught.value) and "top" in str(caught.value)
 
 
 def test_the_old_keyword_construction_still_works() -> None:

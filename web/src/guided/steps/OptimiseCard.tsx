@@ -11,6 +11,7 @@ import { Button } from "../../components/ui";
 import { Tooltip } from "../../components/Tooltip";
 import { runAction } from "../../app/actions";
 import { implicitParts } from "../../panels/explore/optimise";
+import TryValues from "../../panels/explore/TryValues";
 import { useOptimiseStatus } from "../../panels/explore/optimiseStatus";
 import { listStudies } from "../../panels/explore/study";
 import { openPanelById } from "../../panels/paletteItems";
@@ -29,6 +30,7 @@ export default function OptimiseCard({ step }: { step: GuidedStep }) {
   const bodies = useStore((s) => implicitParts(s.tree).length);
   const studies = useStore((s) => listStudies(s.tree).length);
   const shape = useOptimiseStatus();
+  const check = useStore((s) => s.setup);
   const line = shapeStatusLine(shape);
   const blocked = bodies === 0 ? "Needs a body made with Create: an imported CAD body has no dimensions to change" : undefined;
   return (
@@ -47,6 +49,7 @@ export default function OptimiseCard({ step }: { step: GuidedStep }) {
           </p>
         )}
       </section>
+      <TryValues blocked={check !== null && (check.state === "incomplete" || check.state === "not_defined") ? "Finish the set-up first" : undefined} />
       <section className="guided-block" aria-label="Parametric study">
         <h3 className="guided-block-title">Parametric study</h3>
         <p className="guided-line muted">Vary parameters over a design table and compare the runs.</p>

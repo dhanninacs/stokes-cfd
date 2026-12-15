@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from stokes.run.errors import RunError
+from stokes.run.pressure import KINEMATIC_UNITS
 
 #: The most triangles one iso-surface may have. Past this the surface is refused rather than
 #: fetched: two million triangles is about 70 MB of transport, which a viewport can draw but a
@@ -46,6 +47,8 @@ ISO_FIELDS: tuple[str, ...] = (
     "omega",
     "epsilon",
     "nut",
+    # The heavier of two fluids' volume fraction: 0.5 is the free surface (ADR-0059).
+    "alpha.heavy",
 )
 
 #: The cache suffix, distinct from a plane's `.stkslice` so the two LRUs trim separately.
@@ -61,6 +64,7 @@ UNIT_DIMENSIONS: dict[str, str] = {
     "K": "temperature",
     "Pa": "pressure",
     "m2/s2": "specific_energy",
+    "1": "dimensionless",  # a volume fraction
     "m/s": "velocity",  # `U_mag`: the route sends its value as text, so it needs the dimension
 }
 
@@ -99,6 +103,14 @@ class IsoRequest:
     units: str
     low: float
     high: float
+    #: What the solver's own number is multiplied by to give ``value``: the run's density for an
+    #: incompressible pressure shown in Pa (`stokes.run.pressure`), else 1.
+    scale: float = 1.0
+
+    @property
+    def solver_value(self) -> float:
+        """The value as the case on the host stores the field: what the cut is made at."""
+        return self.value / self.scale if self.scale != 1.0 else self.value
 
 
 def value_in_si(raw: Any, units: str) -> float:  # Any: a JSON number or quantity text
@@ -130,6 +142,17 @@ def value_in_si(raw: Any, units: str) -> float:  # Any: a JSON number or quantit
     if not math.isfinite(number):
         raise IsoInvalid("the iso value must be finite")
     return number
+
+
+def _pressure_value(raw: Any, units: str, scale: float) -> float:  # Any: as `value_in_si`
+    """An incompressible run's pressure: in Pa, or in the solver's own `m2/s2` when the text says
+    so (a script or a journal from before pressures were shown in Pa)."""
+    try:
+        return value_in_si(raw, units)
+    except IsoInvalid:
+        if not isinstance(raw, str):
+            raise
+        return value_in_si(raw, KINEMATIC_UNITS) * scale
 
 
 def volume_range(entry: dict[str, Any]) -> tuple[float, float]:
@@ -171,13 +194,18 @@ def check_request(status: dict[str, Any], field: str, raw: Any) -> IsoRequest:
         raise IsoInvalid(f"this run has no field {field!r}", details={"run": run, "field": field})
     units = str(entry.get("units") or "")
     low, high = volume_range(entry)
-    value = value_in_si(raw, units)
+    density = status.get("density")
+    converted = isinstance(entry.get("kinematic"), dict) and isinstance(density, int | float)
+    scale = float(density) if converted and density else 1.0
+    value = _pressure_value(raw, units, scale) if converted else value_in_si(raw, units)
     if not low <= value <= high:
         raise IsoOutOfRange(
             f"{value:.6g} {units} is outside the range of {field}, {low:.6g} to {high:.6g} {units}",
             details={"field": field, "value": value, "min": low, "max": high, "units": units},
         )
-    return IsoRequest(run=run, field=field, value=value, units=units, low=low, high=high)
+    return IsoRequest(
+        run=run, field=field, value=value, units=units, low=low, high=high, scale=scale
+    )
 
 
 def check_triangles(count: int) -> None:

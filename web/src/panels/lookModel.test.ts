@@ -44,6 +44,7 @@ import {
   parallelOffset,
   shortestAxis,
   streamSeeds,
+  volumeSeeds,
   type Box,
   type LookAction,
   type LookContext,
@@ -905,5 +906,32 @@ describe("3-D contours from the Iso look", () => {
     const solid = controlActions("iso", "glass", "solid", stateOf(), ctxOf(), five);
     const set = solid.actions.find((a) => a.kind === "contours");
     expect(set !== undefined && set.kind === "contours" ? set.contours?.opacity : null).toBe(1);
+  });
+});
+
+
+describe("volume seeds", () => {
+  const hall = { min: [0, 0, -14.4], max: [20, 4, 14.4] };
+  it("spread through the whole box, more along the longer sides, never above the count", () => {
+    const seeds = volumeSeeds(hall, 200);
+    expect(seeds.length).toBeGreaterThan(120);
+    expect(seeds.length).toBeLessThanOrEqual(200);
+    for (const [x, y, z] of seeds) {
+      expect(x).toBeGreaterThan(0);
+      expect(x).toBeLessThan(20);
+      expect(y).toBeGreaterThan(0);
+      expect(y).toBeLessThan(4);
+      expect(z).toBeGreaterThan(-14.4);
+      expect(z).toBeLessThan(14.4);
+    }
+    const distinct = (k: number) => new Set(seeds.map((s) => s[k]!.toFixed(6))).size;
+    expect(distinct(2)).toBeGreaterThan(distinct(1));
+    expect(distinct(0)).toBeGreaterThan(distinct(1));
+    // Both halves of the long side get lines, unlike the plane grid near one end.
+    expect(seeds.some((s) => s[2]! < -7)).toBe(true);
+    expect(seeds.some((s) => s[2]! > 7)).toBe(true);
+  });
+  it("is what streamSeeds gives for the volume kind", () => {
+    expect(streamSeeds("volume", { box: hall, normal: 1, offset: 1.8 }, 100)).toEqual(volumeSeeds(hall, 100));
   });
 });

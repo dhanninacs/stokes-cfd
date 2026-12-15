@@ -34,6 +34,7 @@ from stokes.run.records import RunRecord
 from stokes.run.store import RESULTS_FOLDER, RESULTS_SUFFIX, RunStore
 from stokes.server.app import create_app
 from stokes_agent.extract import pack_fields
+from tests.test_post_report import tiny_png
 
 TOKEN = "t0k3n"
 PART_ID = "n_aaaaaaaa"
@@ -237,6 +238,13 @@ def install_fake(session: Session, fake: FakeRunner, monkeypatch: pytest.MonkeyP
             }
 
     monkeypatch.setattr(HostRegistry, "of", classmethod(lambda cls, s: Registry()))
+
+
+@pytest.fixture(autouse=True)
+def _no_density_on_the_record(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These runs are from before a run kept its density, so their pressure stays kinematic; the
+    pascals are `tests/test_run_pressure.py`."""
+    monkeypatch.setattr("stokes.run.pressure.density_used", lambda _snap: 0.0)
 
 
 @pytest.fixture
@@ -821,24 +829,29 @@ def test_the_report_route_and_the_command_say_the_same_thing(
 ) -> None:
     """**One builder**: the command writes a file for a client on the host, and this hands the same
     bytes to a browser. The iteration count is the line that had two answers before."""
-    from stokes.post.report import report_from_run, report_html
-
     client = client_of(session)
     run_id = _run_with_fields(session, monkeypatch)
     answer = client.get(f"/api/results/report/{run_id}", params={"token": TOKEN})
-    store = RunStore.of(session)
-    record = store.record(run_id)
-    assert record is not None
-    expected = report_html(
-        report_from_run(
-            project=str(session.require_project().name),
-            run_id=run_id,
-            record=record,
-            fields={"fields": store.fields_status(run_id).get("fields") or []},
-            residuals=store.residuals(run_id),
-        )
-    ).encode("utf-8")
-    assert answer.content == expected
+    written = session.execute("run.report", run=run_id)
+    assert answer.content == Path(written["path"]).read_bytes()
+    assert b"<h2>Set-up</h2>" in answer.content
+
+
+def test_the_written_report_downloads_with_its_pictures(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The client draws the figures, the command writes them, and the route hands the file back."""
+    client = client_of(session)
+    run_id = _run_with_fields(session, monkeypatch)
+    url = f"/api/results/report/{run_id}"
+    ask = {"token": TOKEN, "written": "1"}
+    assert client.get(url, params=ask).status_code == 404  # none has been made
+    picture = {"caption": "front <b>", "kind": "view", "data": tiny_png()}
+    made = session.execute("run.report", run=run_id, figures=[picture])
+    assert made["figures"] == 1
+    page = client.get(url, params=ask).content
+    assert b"data:image/png;base64," in page and b"front &lt;b&gt;" in page
+    assert b"data:image/png" not in client.get(url, params={"token": TOKEN}).content
 
 
 def test_an_id_that_is_not_a_run_id_is_400_and_an_unknown_one_is_404(session: Session) -> None:

@@ -27,7 +27,10 @@ The quantities and their definitions, as Fluent names them (`report.surface_inte
 * ``std_dev``: area-weighted standard deviation about ``area_avg``.
 * ``uniformity_area`` / ``uniformity_mass``: Fluent's uniformity index,
   ``1 - sum(|phi_i - phi_avg| w_i) / (2 |phi_avg| sum(w_i))`` with ``w`` the area or the mass flux.
-  1 is perfectly uniform; undefined (None) when the average is zero.
+  1 is perfectly uniform; undefined (None) when the average is zero. The index is the flow
+  distribution index of Weltens, Bressler, Terres, Neumaier and Rammoser, *Optimisation of Catalytic
+  Converter Gas Flow Distribution by CFD Prediction*, SAE paper 930780 (1993), cited from memory:
+  a person is to check the paper.
 
 Pure and headless: numpy only, imported inside the functions (``docs/engineering/performance.md``).
 """
@@ -236,6 +239,38 @@ def combine(rows: list[dict[str, float | None]]) -> dict[str, float | None]:
     if pairs and len(pairs) == len(rows) and mass > 0:
         out["mass_avg"] = sum(v * w for v, w in pairs) / mass
     return out
+
+
+def pooled(
+    parts: list[tuple[Surface, np.ndarray | None, np.ndarray | None]], density: float | None = None
+) -> dict[str, float | None]:
+    """:func:`surface_integrals` of several surfaces taken as one: ``(surface, values, velocity)``.
+
+    The report's *Net* row needs it for the standard deviation and the uniformity indices, which are
+    about the average over **all** the surfaces and so cannot be had from the rows
+    (:func:`combine`). A quantity one surface lacks is None for the whole.
+    """
+    import numpy as np
+
+    offsets = np.cumsum([0, *[s.positions.shape[0] for s, _v, _u in parts]])
+    surface = Surface(
+        "net",
+        np.concatenate([s.positions for s, _v, _u in parts]),
+        np.concatenate(
+            [
+                s.triangles.astype(np.int64) + o
+                for (s, _v, _u), o in zip(parts, offsets, strict=False)
+            ]
+        ),
+    )
+    values = [v for _s, v, _u in parts if v is not None]
+    velocities = [u for _s, _v, u in parts if u is not None]
+    return surface_integrals(
+        surface,
+        np.concatenate(values) if len(values) == len(parts) else None,
+        np.concatenate(velocities) if len(velocities) == len(parts) else None,
+        density,
+    )
 
 
 def histogram(

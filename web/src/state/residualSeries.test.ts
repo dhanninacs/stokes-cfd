@@ -117,6 +117,8 @@ describe("residualLabel", () => {
     expect(residualLabel("h")).toBe("Energy (h)");
     // A run of several regions names the region first (ADR-0042).
     expect(residualLabel("hot.h")).toBe("hot · Energy (h)");
+    expect(residualLabel("ILambda")).toBe("Radiation (max)");
+    expect(residualLabel("hot.G")).toBe("hot · Radiation (G)");
     expect(residualLabel("wall.e")).toBe("wall · Energy (e)");
     expect(residualLabel("cold.Ux")).toBe("cold · Ux");
   });

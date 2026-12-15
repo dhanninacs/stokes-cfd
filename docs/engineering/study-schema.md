@@ -168,3 +168,25 @@ It has no objectives; `study.set_objective` on `dp_dyn` and `Q` gives a Pareto f
   once. After reopening a project that was not saved since its last table change,
   `study.results` has the current status.
 - `study.update` blocks the server while it runs (fast for the function engine).
+
+## Studies that run the case (`engine: run`)
+
+ADR-0016, addendum 2026-12-15. Commands: `stokes/api/commands/study_run.py`, `study_update.py`.
+
+| Command | Parameters | Result |
+|---|---|---|
+| `study.inputs` | | `{inputs: [{parameter, label, group, dimension, unit, display_unit, value, display, expression}]}`; `group` is parameter, flow, material, shape, mesh or solver |
+| `study.measures` | | `{measures: [{expression, label, dimension, unit}]}` |
+| `study.add_points` | `study`, `points` [inputs] | `{points: [rows]}`; all or none |
+| `study.update` | `study`, `points`, `force`, `wait` | on the server `{study, path, started: true, points: [indices], status}`; elsewhere the summary above |
+| `study.open_point` | `study`, `index` | `{run, name, shown: true}`, or `{shown: false, reason}` for a point with a mesh of its own |
+| `study.point_project` | `study`, `index`, `path` | `{path}`: the point as a project |
+
+`study.results` adds `details` {index: {cells, iterations, converged, seconds}} and `stale` [indices].
+A row's `run` is the run's id in the copy it was solved in. Events: `study.step` {study, index, step}
+with `wait`, `shape`, `mesh`, `solve` or `results`; `study.updated` carries `error` when the whole update
+stopped. `study.clear` deletes the points' runs.
+
+Beside the table: `runs.json` (per point its key, copy, run, jobs, cells, time) and
+`mesh_<key>.stokes` (one copy of the project for each mesh). Codes: `study.unsaved`, `study.not_ready`,
+`study.not_measured`, `study.no_result`, `study.run_failed`.

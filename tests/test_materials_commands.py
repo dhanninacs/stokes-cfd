@@ -37,6 +37,11 @@ COMMANDS = {
     "material.refit": (True, True),
     "material.set_state": (True, True),
     "material.cancel_fit": (False, True),
+    "material.duplicate": (True, True),
+    "material.export": (False, True),
+    "material.import": (True, True),
+    "material.save_to_library": (False, True),
+    "material.remove_from_library": (False, False),
 }
 """name: (mutates, requires_project)"""
 WATER = "/physics/materials/water"
@@ -88,7 +93,7 @@ def test_methods_lists_the_catalogue_without_a_project() -> None:
     assert density[0]["of14"].startswith("rhoConst")
     assert density[0]["params"][0]["dimension"] == "density"
     carreau = next(m for m in fluid if m["id"] == "carreau")
-    assert carreau["available"] is False and carreau["independent"] == "strain_rate"
+    assert carreau["available"] is True and carreau["independent"] == "strain_rate"
     with pytest.raises(InvalidMethod):
         session.execute("material.methods", kind="mixture")
 
@@ -280,7 +285,8 @@ def test_library_queries_need_no_project(monkeypatch: pytest.MonkeyPatch) -> Non
     )
     listed = session.execute("material.providers")
     assert listed[0]["name"] == "builtin" and listed[0]["available"] is True
-    assert all(p["available"] is False for p in listed[1:])
+    assert listed[1]["name"] == "user_library" and listed[1]["available"] is True
+    assert all(p["available"] is False for p in listed[2:])
 
 
 # ---------------------------------------------------------------- set_method
@@ -315,7 +321,8 @@ def test_set_method_refuses_and_changes_nothing(session: Session) -> None:
     cases: list[tuple[dict[str, Any], type[Exception]]] = [
         ({"property": "density", "method": "constant", "params": {"exponent": 2}}, ValidationError),
         ({"property": "density", "method": "sutherland"}, InvalidMethod),
-        ({"property": "viscosity", "method": "carreau"}, InvalidMethod),
+        ({"property": "density", "method": "real_gas_table"}, InvalidMethod),
+        ({"property": "viscosity", "method": "carreau"}, ValidationError),
         (
             {"property": "density", "method": "polynomial", "params": {"coefficients": []}},
             ValidationError,

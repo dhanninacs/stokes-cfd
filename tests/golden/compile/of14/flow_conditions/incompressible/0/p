@@ -1,0 +1,50 @@
+FoamFile
+{
+    format          ascii;
+    class           volScalarField;
+    location        "0";
+    object          p;
+}
+
+dimensions      [0 2 -2 0 0 0 0];
+
+internalField   uniform 8.333333333333334;
+
+boundaryField
+{
+    duct_in
+    {
+        type            zeroGradient;
+    }
+    swirl_in
+    {
+        type            zeroGradient;
+    }
+    tank
+    {
+        type            totalPressure;
+        p0              uniform 416.6666666666667;
+        value           uniform 416.6666666666667;
+    }
+    bleed
+    {
+        type            zeroGradient;
+    }
+    outlet
+    {
+        type            fixedValue;
+        value           uniform 0.0;
+    }
+    belt
+    {
+        type            zeroGradient;
+    }
+    shaft
+    {
+        type            zeroGradient;
+    }
+    rough
+    {
+        type            zeroGradient;
+    }
+}

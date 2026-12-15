@@ -13,7 +13,9 @@ import { basename } from "../../state/parts";
 import { findNode, useStore } from "../../state/store";
 import { confirmDialog } from "./confirm";
 import { plural } from "./format";
-import { useExplore } from "./store";
+import { loadRunState } from "../runControl";
+import { showResults } from "../resultsControl";
+import { solving, useExplore } from "./store";
 
 export function describeError(err: unknown): string {
   if (err instanceof StokesApiError) return err.message;
@@ -70,12 +72,14 @@ export interface NewStudy {
   description: string;
   sampler?: string;
   count?: number;
+  engine?: string;
 }
 
 /** `study.create`, then the study is selected so its card shows. Throws when the server refuses (a form shows why). */
 export async function createStudy(input: NewStudy): Promise<void> {
   const params: Record<string, unknown> = { name: input.name, type: input.type };
   if (input.description) params.description = input.description;
+  if (input.engine) params.engine = input.engine;
   if (input.type === "doe") {
     if (input.sampler) params.sampler = input.sampler;
     if (input.count) params.count = input.count;
@@ -110,6 +114,8 @@ export async function generateTable(): Promise<void> {
 }
 
 interface UpdateReply {
+  /** The points are being solved in the background; `study.updated` ends it. */
+  started?: boolean;
   evaluated: number;
   done: number;
   failed: number;
@@ -128,9 +134,10 @@ export async function updateTable(points: "all" | readonly number[]): Promise<vo
     const reply = await invoke<UpdateReply>(
       "study.update",
       { study: study.id, points: points === "all" ? "all" : [...points] },
-      { summary: (r: UpdateReply) => `${r.evaluated} evaluated, ${r.done} done, ${r.failed} failed${r.cancelled ? ", cancelled" : ""}` },
+      { summary: (r: UpdateReply) => (r.started === true ? "started" : `${r.evaluated} evaluated, ${r.done} done, ${r.failed} failed${r.cancelled ? ", cancelled" : ""}`) },
     );
-    if (reply.evaluated === 0) toast("info", "Nothing to update: every point is done.");
+    if (reply.started === true) solving.add(study.id);
+    else if (reply.evaluated === 0) toast("info", "Nothing to update: every point is done.");
     else toast(reply.failed > 0 ? "error" : "ok", `Updated ${plural(reply.evaluated, "point")} · ${reply.done} done${reply.failed ? ` · ${reply.failed} failed` : ""}`);
   } catch {
     /* invoke has told the user */
@@ -138,6 +145,54 @@ export async function updateTable(points: "all" | readonly number[]): Promise<vo
     useExplore.getState().endUpdate();
     await refreshTable();
   }
+}
+
+/** `study.cancel`: what is meshing or solving stops; the finished points are kept. */
+export async function cancelStudy(): Promise<void> {
+  const study = requireStudy();
+  if (!study) return;
+  try {
+    await invoke("study.cancel", { study: study.id });
+  } catch {
+    /* invoke has told the user */
+  }
+}
+
+/**
+ * A solved point in the viewer. One solved on this project's mesh joins its runs and Results shows it; one with a
+ * mesh of its own is saved as a project beside this one, and opened when there is nothing unsaved here.
+ */
+export async function showPoint(index: number): Promise<void> {
+  const study = requireStudy();
+  if (!study) return;
+  try {
+    const reply = await invoke<{ shown: boolean; name: string; reason?: string }>("study.open_point", { study: study.id, index });
+    if (reply.shown) {
+      await loadRunState();
+      showResults();
+      return;
+    }
+    const ok = await confirmDialog({
+      title: `Save point ${index} as a project?`,
+      body: "This point has a mesh of its own, which this project does not have. Its case, mesh and result can be saved as a project beside this one.",
+      confirmLabel: "Save as project",
+    });
+    if (!ok) return;
+    const saved = await invoke<{ path: string }>("study.point_project", { study: study.id, index });
+    if (useStore.getState().project?.dirty === false && (await confirmDialog({ title: "Open it now?", body: `Saved as ${basename(saved.path)}. Opening it closes this project, which has no unsaved changes.`, confirmLabel: "Open" }))) {
+      await invoke("project.open", { path: saved.path });
+    } else toast("ok", `Saved as ${basename(saved.path)}. Open it from the recent projects.`);
+  } catch {
+    /* invoke has told the user */
+  }
+}
+
+/** `study.add_points`: a pasted table; throws so the form shows what does not fit. */
+export async function addPoints(points: Record<string, string>[]): Promise<void> {
+  const study = currentStudy();
+  if (!study) throw new Error("There is no study to add points to.");
+  await invoke("study.add_points", { study: study.id, points }, { toast: false, summary: () => plural(points.length, "point") });
+  await refreshTable();
 }
 
 /** `study.add_point` with a quantity text per variable; a variable left out takes the base case's value. */

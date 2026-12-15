@@ -45,6 +45,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from stokes.compile import monitors as user_monitors
 from stokes.compile.errors import CompileInvalid, CompileUnsupported
 from stokes.compile.foam import (
     Dict,
@@ -64,8 +65,14 @@ from stokes.compile.snapshot import SolveSnapshot, laplacian_scheme, sn_grad_sch
 from stokes.engines.turbulence import model as momentum_model
 from stokes.engines.turbulence import names_for
 
-from . import gpu_simple, pressure, turbulence
-from .boundaries import pressure_field, validate_patch, velocity_field
+from . import gpu_simple, pressure, turbulence, zones
+from .boundaries import (
+    closed,
+    pressure_field,
+    validate_openings,
+    validate_patch,
+    velocity_field,
+)
 from .control import average_function, purge_write, stop_function, transient_write
 
 #: The dialect and its version. **`WRITER_VERSION` enters the run basis** (T-214): two runs whose
@@ -118,6 +125,7 @@ def write(snap: SolveSnapshot) -> dict[str, str]:
     }
     # The turbulence model's own initial fields (k, epsilon, omega, nut, ...); none for laminar.
     written.update(turbulence.field_files(snap))
+    written.update(zones.files(snap))
     if snap.cores > 1:
         written["system/decomposeParDict"] = decompose_par_dict(snap.cores)
     return written
@@ -134,6 +142,8 @@ def steps(snap: SolveSnapshot) -> list[dict[str, Any]]:
     """
     _validate(snap)
     run: list[dict[str, Any]] = []
+    if snap.initial is not None and snap.initial.potential:
+        run.append(potential_step())
     if snap.cores > 1:
         run.append(decompose_step())
     run.append(
@@ -165,6 +175,17 @@ def steps(snap: SolveSnapshot) -> list[dict[str, Any]]:
             )
         )
     return run
+
+
+def potential_step() -> dict[str, Any]:
+    """The potential flow through the openings, written over `0/U` before the solve (and before any
+    decomposition). `-initialiseUBCs` evaluates the inlets first (from the program's own `-help`,
+    which runs no function objects unless asked, so the run's monitors stay out of this step)."""
+    return {
+        "name": "potentialFlow",
+        "argv": ["potentialFoam", "-initialiseUBCs"],
+        "timeout_s": 3600,
+    }
 
 
 def basis(snap: SolveSnapshot) -> str:
@@ -256,6 +277,7 @@ def _validate(snap: SolveSnapshot) -> None:
         _word_or_refuse(condition.name, "patch name")
         _word_or_refuse(condition.patch_type, "patch type")
         validate_patch(condition, snap.rho)
+    validate_openings(snap.patches)
     for name in snap.monitor_patches:
         if name not in seen:
             raise CompileInvalid(
@@ -309,7 +331,17 @@ def _control_dict(snap: SolveSnapshot) -> Dict:
         # every dictionary on every step for a change that never comes.
         Entry("runTimeModifiable", False),
         # **Stop writes rather than kills** (`control.py`): always present, monitors or not.
-        Entry("functions", Dict((stop_function(), *_monitors(snap), *average_function(snap)))),
+        Entry(
+            "functions",
+            Dict(
+                (
+                    stop_function(),
+                    *_monitors(snap),
+                    *user_monitors.functions(snap),
+                    *average_function(snap),
+                )
+            ),
+        ),
     ]
     return Dict(tuple(items))
 
@@ -380,9 +412,53 @@ def _fv_solution(snap: SolveSnapshot) -> Dict:
     A transient run takes the transient `pitzDaily`'s PIMPLE controls instead, and a turbulence
     model adds its transported fields' solvers (`turbulence.augment_solution`).
     """
-    if snap.transient:
-        return turbulence.augment_solution(_transient_solution(snap), snap)
-    return turbulence.augment_solution(_steady_solution(snap), snap)
+    base = _transient_solution(snap) if snap.transient else _steady_solution(snap)
+    if closed(snap.patches):
+        base = with_pressure_reference(base, "PIMPLE" if snap.transient else "SIMPLE")
+    if snap.initial is not None and snap.initial.potential:
+        base = _with_potential_flow(base, snap)
+    return turbulence.augment_solution(base, snap)
+
+
+def with_pressure_reference(base: Dict, loop: str) -> Dict:
+    """The pressure pinned at one cell: no opening fixes its level (a lid-driven box, a shaft in a
+    closed housing), and the solver stops without `pRefCell` ("Unable to set reference cell").
+    Keywords from the install's own cavity tutorial."""
+    pinned = (Entry("pRefCell", 0), Entry("pRefValue", 0))
+    return Dict(
+        tuple(
+            Entry(item.key, Dict((*item.value.items, *pinned)))
+            if isinstance(item, Entry) and item.key == loop and isinstance(item.value, Dict)
+            else item
+            for item in base.items
+        )
+    )
+
+
+def _with_potential_flow(base: Dict, snap: SolveSnapshot) -> Dict:
+    """`potentialFoam`'s solver for `Phi` and its `potentialFlow` controls, as the install's
+    motorBike tutorial has them (there `Phi` copies `p`'s solver; here it is GAMG on the CPU
+    whatever solves `p`)."""
+    phi = Entry(
+        "Phi",
+        Dict(
+            (
+                Entry("solver", Word("GAMG")),
+                Entry("smoother", Word("GaussSeidel")),
+                Entry("tolerance", 1e-07),
+                Entry("relTol", 0.01),
+            )
+        ),
+    )
+    items: list[Any] = [
+        Entry("solvers", Dict((*item.value.items, phi)))
+        if isinstance(item, Entry) and item.key == "solvers" and isinstance(item.value, Dict)
+        else item
+        for item in base.items
+    ]
+    correctors = 0 if snap.orthogonal else 5
+    items.append(Entry("potentialFlow", Dict((Entry("nNonOrthogonalCorrectors", correctors),))))
+    return Dict(tuple(items))
 
 
 def _transient_solution(snap: SolveSnapshot) -> Dict:
@@ -530,6 +606,15 @@ def _physical_properties(snap: SolveSnapshot) -> Dict:
     return Dict((Entry("viscosityModel", Word("constant")), Entry("nu", snap.nu)))
 
 
+def start_velocity(snap: SolveSnapshot) -> Raw:
+    """`0/U`'s internal field: the starting velocity, at rest unless the settings say otherwise."""
+    velocity = snap.initial.velocity if snap.initial is not None else (0.0, 0.0, 0.0)
+    if not any(velocity):
+        return Raw("uniform (0 0 0)")
+    x, y, z = (float(f"{component:.12g}") for component in velocity)
+    return Raw(f"uniform ({x} {y} {z})")
+
+
 def _field(snap: SolveSnapshot, name: str) -> Dict:
     """`0/U` or `0/p`: dimensions, an internal field and one boundary entry per patch.
 
@@ -547,11 +632,15 @@ def _field(snap: SolveSnapshot, name: str) -> Dict:
         # printer
         # has no dimensioned-set node and this is one line verbatim.
         dims = Raw("[0 1 -1 0 0 0 0]")
-        internal = Raw("uniform (0 0 0)")
+        internal = start_velocity(snap)
     else:
         # p in an incompressible solver is p/rho, so its dimensions are m2/s2.
         dims = Raw("[0 2 -2 0 0 0 0]")
-        internal = Raw("uniform 0")
+        internal = Raw(
+            f"uniform {snap.initial.pressure / snap.rho}"
+            if snap.initial is not None and snap.initial.pressure != 0.0
+            else "uniform 0"
+        )
     entries: list[Any] = []
     for condition in snap.patches:
         if name != "U":

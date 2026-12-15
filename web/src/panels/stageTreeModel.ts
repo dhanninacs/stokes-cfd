@@ -20,7 +20,7 @@
  */
 import { varyingOf } from "./timeProfileModel";
 import type { ConditionKind, NodeStatus, NodeSummary, SetupCheck } from "../api/types";
-import { inUseParams } from "./conditions";
+import { inUseParams, saysSomething } from "./conditions";
 import { fieldLabel, fieldUnits, formatTick, type ResultsLive } from "./fieldsModel";
 import { findSolverSettings, formatResidual } from "./runPanelModel";
 import { findMeshNodes, formatCount, isStale, readResult } from "./meshPanelModel";
@@ -67,9 +67,11 @@ export type RowKind =
   | "slice"
   | "residuals"
   | "monitors"
+  | "user-monitors"
   | "result-vectors"
   | "result-streamlines"
   | "result-probe"
+  | "result-plots"
   | "result-report"
   | "result-lod"
   | "explore-optimise"
@@ -175,12 +177,16 @@ export function openTargetOf(node: NodeSummary): OpenTarget | null {
         return { panel: "results", section: "results-residuals" };
       case "monitors":
         return { panel: "results", section: "results-monitors" };
+      case "user-monitors":
+        return { panel: "solve", section: "solve-monitors" };
       case "result-vectors":
         return { panel: "results", section: "results-arrows" };
       case "result-streamlines":
         return { panel: "results", section: "results-streamlines" };
       case "result-probe":
         return { panel: "results", section: "results-probe" };
+      case "result-plots":
+        return { panel: "results", section: "results-plots" };
       case "result-report":
         return { panel: "results", section: "results-report" };
       case "result-lod":
@@ -195,6 +201,8 @@ export function openTargetOf(node: NodeSummary): OpenTarget | null {
     }
   }
   switch (node.type) {
+    case "monitor":
+      return { panel: "solve", section: "solve-monitors" };
     case "mesh_settings":
     case "mesh_result":
       return { panel: "mesh" };
@@ -277,7 +285,7 @@ export function boundaryRow(node: NodeSummary, kinds: readonly ConditionKind[]):
     const what = (needed.schema.title ?? needed.name).toLowerCase();
     return { subtitle: `${shortKind(kind)} · set the ${what}`, missing: true };
   }
-  const pick = needed ?? used.find((p) => p.schema["x-kind"] === "quantity") ?? used.find((p) => p.schema.enum !== undefined);
+  const pick = needed ?? used.find((p) => p.schema["x-kind"] === "quantity" && saysSomething(p.name, node.params[p.name])) ?? used.find((p) => p.schema.enum !== undefined);
   if (pick === undefined) return { subtitle: shortKind(kind), missing: false };
   const shown = node.displays?.[pick.name];
   const raw = node.params[pick.name];

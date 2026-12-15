@@ -337,6 +337,27 @@ def test_a_log_event_is_forwarded(store: RunStore) -> None:
     assert any(name == "run.log" for name, _ in seen)
 
 
+def test_a_new_run_is_announced_once(store: RunStore) -> None:
+    """**The app follows a run by its events**: a run an agent started through the API was never
+    announced, so the app kept charting the previous run (measured on a data hall, 2026-12-13)."""
+    seen: list[tuple[str, dict]] = []
+    store.bind(lambda name, data: seen.append((name, data)))
+    record = make_run(store, job="j_new")
+    assert [d for n, d in seen if n == "run.started"] == [{"run_id": record.id}]
+    store.add(record)  # writing the same record again is not a new run
+    assert len([n for n, _ in seen if n == "run.started"]) == 1
+
+
+def test_residual_blocks_reach_the_live_chart(store: RunStore) -> None:
+    seen: list[tuple[str, dict]] = []
+    store.bind(lambda name, data: seen.append((name, data)))
+    record = make_run(store, job="j_res")
+    block = {"iteration": 3, "residuals": {"Ux": 0.01, "p": 0.2}}
+    store.runner_event(record.id, "monitor.residual", {"job": "j_res", "blocks": [block]})
+    events = [d for n, d in seen if n == "run.residual"]
+    assert events == [{"run_id": record.id, "blocks": [block]}]
+
+
 # ---------------------------------------------------------------- persistence
 
 

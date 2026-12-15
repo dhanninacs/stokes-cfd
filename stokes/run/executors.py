@@ -37,14 +37,21 @@ import threading
 from typing import TYPE_CHECKING, Any
 
 from stokes.compile.coupled import simple as coupled_writer
+from stokes.compile.foam import Dict, Entry, Raw, render_file
 from stokes.compile.of14 import adjoint as adjoint_writer
 from stokes.compile.of14 import fluid as fluid_writer
+from stokes.compile.of14 import radiation as radiation_writer
 from stokes.compile.of14 import species as species_writer
 from stokes.compile.of14 import steps as solve_steps
+from stokes.compile.of14 import viscosity as viscosity_writer
+from stokes.compile.of14 import vof as free_surface_writer
 from stokes.compile.of14 import write as solve_write
+from stokes.compile.of14 import zones as zone_writer
 from stokes.log import fields, get_logger
 from stokes.run import staging
 from stokes.run.errors import SolveInvalid
+from stokes.run.monitors import fluid_constants, monitor_records
+from stokes.run.phase_volume import fluid_names
 from stokes.run.records import FINAL_STATES
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -83,6 +90,8 @@ MAX_MONITOR_BYTES = 256 * 1024
 #: of a reacting run are about 50 MB.
 MAX_HISTORY_BYTES = 64 * 1024 * 1024
 HISTORY_PIECE_BYTES = 1024 * 1024
+#: The most of one monitor's file read for its history: the agent's own cap for one `job.read`.
+MAX_SERIES_BYTES = 1024 * 1024
 
 
 def read_tail(runner: Any, job: str, path: str, max_bytes: int) -> str | None:
@@ -186,6 +195,8 @@ class FoamRunExecutor:
         engine: str | None,
         mesh_job: str,
         resume_job: str = "",
+        start_job: str = "",
+        start_mode: str = "same",
     ) -> dict[str, Any]:
         """Write the case, create the job, subscribe, and start it.
 
@@ -198,8 +209,14 @@ class FoamRunExecutor:
         **`resume_job` continues a stopped run** (`run.resume`): the agent copies that job's newest
         time folder in beside the mesh (`latest_time_from`), and the controlDict starts from it
         (`startFrom latestTime`). Everything else is the case a fresh run writes.
+
+        **`start_job` starts a new case from a finished run's last fields** (`run.start`'s
+        ``start_from``): the case keeps its own conditions and takes that run's cell values, on the
+        same mesh (``start_mode`` ``same``) or through `mapFieldsPar` on another (``map``).
         """
         files, steps = case_for(snap)
+        if resume_job or start_job:
+            steps = free_surface_writer.without_fill(steps)  # the surface is already there
         copy_from: dict[str, Any] | None = None
         if mesh_job:
             copy_from = {"job": mesh_job, "paths": ["constant/polyMesh"]}
@@ -219,6 +236,8 @@ class FoamRunExecutor:
                 )
             files["system/controlDict"] = resume_control_text(files["system/controlDict"])
             copy_from["latest_time_from"] = resume_job
+        if start_job:
+            steps = start_steps(files, start_job, start_mode) + steps
         # **`staging.stage`**: a case carrying a large staged surface goes up in chunks through
         # `job.put`, so a solver run does not hit the agent's 32 MiB `job.create` cap either.
         created = staging.stage(
@@ -232,6 +251,12 @@ class FoamRunExecutor:
         )
         job = str(created["job"])
         self._store.bind_job(run.id, job)
+        self._store.update(
+            run.id,
+            fluids=fluid_constants(snap),
+            user_monitors=monitor_records(snap),
+            two_fluids=fluid_names(snap),
+        )
         self._snapshots[run.id] = snap
         runner.subscribe(lambda name, data: self._on_event(run.id, job, name, data, snap))
         runner.call("job.start", job=job)
@@ -255,6 +280,7 @@ class FoamRunExecutor:
 
         def work() -> None:
             found: dict[str, Any] = {}
+            measured: list[dict[str, Any]] | None = None
             history: list[dict[str, Any]] = []
             status: dict[str, Any] = {}
             try:
@@ -266,6 +292,7 @@ class FoamRunExecutor:
                 # history, and goes without the monitor values rather than without all of it.
                 if snap is not None:
                     found = _read_monitors(runner, record.job, snap)
+                measured = read_user_monitors(runner, record.job, record.user_monitors)
             except Exception as exc:
                 log.warning(
                     "could not read a re-attached run's files",
@@ -279,6 +306,7 @@ class FoamRunExecutor:
                 history=history,
                 monitors=found,
                 status=status,
+                user_monitors=measured,
             )
 
         threading.Thread(target=work, name="stokes-run-reattach", daemon=True).start()
@@ -356,6 +384,7 @@ class FoamRunExecutor:
             record = self._store.record(run_id)
             host = (record.host if record is not None else "") or "local"
             found: dict[str, Any] = {}
+            measured: list[dict[str, Any]] | None = None
             history: list[dict[str, Any]] = []
             status: dict[str, Any] = {}
             try:
@@ -363,6 +392,8 @@ class FoamRunExecutor:
                 status = runner.call("job.status", job=job, timeout=60.0)
                 history = _read_history(runner, job)
                 found = _read_monitors(runner, job, snap)
+                if record is not None:
+                    measured = read_user_monitors(runner, job, record.user_monitors)
             except Exception as exc:
                 log.warning(
                     "could not read the run's files",
@@ -376,6 +407,7 @@ class FoamRunExecutor:
                 history=history,
                 monitors=found,
                 status=status,
+                user_monitors=measured,
             )
 
         threading.Thread(target=work, name="stokes-run-collect", daemon=True).start()
@@ -509,6 +541,36 @@ def _read_monitors(runner: Any, job: str, snap: SolveSnapshot | None) -> dict[st
     return found
 
 
+def read_user_monitors(
+    runner: Any, job: str, records: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Each of the run's monitors with its last value and average, from the job's files."""
+    from stokes.run.monitors import summary
+
+    if not records:
+        return []
+    paths = output_paths(runner, job)
+    return [{**r, **summary(r, user_series(runner, job, r, paths))} for r in records]
+
+
+def output_paths(runner: Any, job: str) -> list[str]:
+    """The files a job's function objects wrote, as paths in the job."""
+    reply = runner.call("job.outputs", job=job, timeout=60.0)
+    files = reply.get("files") if isinstance(reply, dict) else None
+    return [str(i.get("path") or "") for i in files or [] if isinstance(i, dict)]
+
+
+def user_series(
+    runner: Any, job: str, record: dict[str, Any], paths: list[str]
+) -> list[tuple[float, float]]:
+    """A monitor's history so far. **The end of a long file is what is read**: at most
+    `MAX_SERIES_BYTES`, so a run of any length shows its latest values."""
+    from stokes.run.monitors import files_of, series
+
+    texts = [read_tail(runner, job, p, MAX_SERIES_BYTES) for p in files_of(record, paths)]
+    return series(record, [text for text in texts if text is not None])
+
+
 def _time_dirs() -> tuple[str, ...]:
     """The time directories to try, newest-looking first.
 
@@ -543,13 +605,65 @@ def _last_values(runner: Any, job: str, path: str, count: int) -> list[float] | 
     return None
 
 
+#: `mapFieldsPar`'s dictionary: no patch pairs, so every condition of the new case stays its own
+#: (keywords from the install's `etc/caseDicts/preProcessing/mapFieldsDict`).
+MAP_FIELDS_DICT = Dict((Entry("patchMap", Raw("()")), Entry("cuttingPatches", Raw("()"))))
+
+
+def start_steps(files: dict[str, str], job: str, mode: str) -> list[dict[str, Any]]:
+    """The steps that give a case a finished run's last fields before anything else runs; on
+    another mesh also `mapFieldsPar` and its dictionary, added to ``files``."""
+    steps: list[dict[str, Any]] = [
+        {
+            "name": "startFields",
+            "argv": [],
+            "timeout_s": 900,
+            "action": {"op": "start_fields", "job": job, "mode": mode},
+        }
+    ]
+    if mode == "map":
+        files["system/mapFieldsDict"] = render_file(
+            "mapFieldsDict", MAP_FIELDS_DICT, location="system"
+        )
+        steps.append(
+            {
+                "name": "mapFields",
+                "argv": [
+                    "mapFieldsPar",
+                    "startFrom",
+                    "-sourceTime",
+                    "latestTime",
+                    "-noLagrangian",
+                ],
+                "timeout_s": 3600,
+            }
+        )
+    return steps
+
+
 def case_for(snap: SolveSnapshot) -> tuple[dict[str, str], list[dict[str, Any]]]:
     """The case files and job steps for a snapshot, from the writer its engine names.
 
     `of14.fluid` (ADR-0027) goes to the energy writer; everything else to the incompressible
     writer, which refuses an engine it does not know. The catalogue still marks `of14.fluid`
     unbuilt, so no run reaches the first branch until ADR-0027 step 5.
+
+    The user's monitors (`stokes.compile.monitors`) go through here once for every engine: checked,
+    written by the engines that evaluate them while solving, else evaluated after the run.
     """
+    from stokes.compile import monitors
+
+    case = zone_writer.whole_zone_case(snap, _engine_case(monitors.for_writer(snap)))
+    return monitors.finish_case(snap, *case)
+
+
+def _engine_case(  # noqa: PLR0911 - one return per writer
+    snap: SolveSnapshot,
+) -> tuple[dict[str, str], list[dict[str, Any]]]:
+    """The files and steps of the writer ``snap.engine`` names."""
+    viscosity_writer.validate(snap)
+    radiation_writer.refuse_other_engines(snap)
+    zone_writer.validate(snap)
     if snap.regions and snap.engine in coupled_writer.ENGINES:
         # FoamWin win.18 (ADR-0055): both coupled solvers run the foamMultiRun case.
         from stokes.compile.coupled import regions as coupled_regions
@@ -565,6 +679,8 @@ def case_for(snap: SolveSnapshot) -> tuple[dict[str, str], list[dict[str, Any]]]
         return adjoint_writer.write_adjoint(snap), adjoint_writer.adjoint_steps(snap)
     if snap.engine in coupled_writer.ENGINES:
         return coupled_writer.write(snap), coupled_writer.steps(snap)
+    if snap.engine == free_surface_writer.ENGINE:
+        return free_surface_writer.write(snap), free_surface_writer.steps(snap)
     return solve_write(snap), solve_steps(snap)
 
 
@@ -576,6 +692,7 @@ EXECUTORS: dict[str, type[FoamRunExecutor]] = {
     NAME: FoamRunExecutor,
     fluid_writer.ENGINE: FoamRunExecutor,
     species_writer.ENGINE: FoamRunExecutor,
+    free_surface_writer.ENGINE: FoamRunExecutor,
     coupled_writer.ENGINE: FoamRunExecutor,
     coupled_writer.GPU_ENGINE: FoamRunExecutor,
     # ADR-0054: gpuSimpleFoam runs the incompressible writer's case (`case_for`).

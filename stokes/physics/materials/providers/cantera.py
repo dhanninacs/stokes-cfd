@@ -92,7 +92,8 @@ def parse(fluid: str, composition: str = "", basis: str = "") -> Spec:
     text = composition.strip()
     if not text or len(text) > MAX_SPECIES_TEXT:
         raise ValidationError(
-            "a Cantera mixture needs a composition such as O2:0.21,N2:0.78,AR:0.01",
+            "a Cantera mixture needs a composition such as O2:0.21,N2:0.78,AR:0.01 "
+            "(for plain air use the built-in provider: fluid air, no provider)",
             details={"fluid": name},
         )
     return Spec(name, text, basis or "mole")

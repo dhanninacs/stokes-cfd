@@ -37,7 +37,9 @@ const input = (over: Partial<ContextInput> = {}): ContextInput => ({
   pickLabel: null,
   selectedPatch: null,
   hiddenPatches: [],
-  isolatedPatch: null,
+  isolatedPatches: [],
+  hiddenRows: 0,
+  patches: [],
   previousPicks: 0,
   navMode: "cad",
   orbitMode: false,
@@ -208,7 +210,7 @@ describe("a body", () => {
       // **`selection.simulate` joined them** (T-221): Hide is the view and this is the simulation,
       // and a user looking for "make this not be there" finds both together.
       ["selection.isolate", "selection.hide", "selection.simulate"],
-      ["selection.name", "chain.assign", "chain.material", "chain.prepare", "selection.siblings", "selection.allFaces"],
+      ["selection.name", "chain.assign", "chain.material", "chain.prepare", "chain.related", "selection.siblings", "selection.allFaces"],
       ["edit.rename", "edit.copyName", "edit.copyPath", "edit.delete"],
       ["view"],
     ]);
@@ -246,7 +248,7 @@ describe("a body", () => {
   it("words Isolate and Hide from the state of the patch", () => {
     expect(find(items, "selection.isolate").label).toBe("Isolate");
     expect(find(items, "selection.hide").label).toBe("Hide");
-    const shown = contextMenuItems(deps(BODY, { ...bodyOver, hiddenPatches: ["pa"], isolatedPatch: "pa" }));
+    const shown = contextMenuItems(deps(BODY, { ...bodyOver, hiddenPatches: ["pa"], isolatedPatches: ["pa"] }));
     expect(find(shown, "selection.hide").label).toBe("Show");
     expect(find(shown, "selection.isolate").label).toBe("Show all");
   });
@@ -322,7 +324,7 @@ describe("a face", () => {
   it("lists the groups of the table, with no Rename and no Delete", () => {
     expect(groups(items)).toEqual([
       ["selection.isolate", "selection.hide"],
-      ["selection.name", "chain.assign", "chain.related", "selection.grow", "chain.prepare", "selection.allFaces", "selection.clearPick"],
+      ["selection.name", "chain.assign", "chain.related", "selection.grow", "selection.invert", "chain.prepare", "selection.allFaces", "selection.clearPick"],
       ["edit.copyName", "edit.copyPath"],
       ["view"],
     ]);
@@ -333,7 +335,7 @@ describe("a face", () => {
   it("words Isolate and Hide for the part, and acts on the face's own patch", () => {
     expect(find(items, "selection.isolate").label).toBe("Isolate part");
     expect(find(items, "selection.hide").label).toBe("Hide part");
-    const d2 = deps(FACE, { ...faceOver, hiddenPatches: ["pa"], isolatedPatch: "pa" });
+    const d2 = deps(FACE, { ...faceOver, hiddenPatches: ["pa"], isolatedPatches: ["pa"] });
     const shown = contextMenuItems(d2);
     expect(find(shown, "selection.isolate").label).toBe("Show all");
     expect(find(shown, "selection.hide").label).toBe("Show part");
@@ -364,18 +366,27 @@ describe("the pick as a whole", () => {
   const twoBodies: ContextTarget = { kind: "pick", label: "2 bodies" };
   const manyFaces: ContextTarget = { kind: "pick", label: "5 faces on 2 parts" };
 
-  it("lists Material, and not Related, for bodies", () => {
+  it("leads with Isolate, Hide and the simulation switch for bodies, and has no Invert", () => {
     const items = contextMenuItems(deps(twoBodies, { picked: bodyPick("a", "b"), bodies: 2, pickLabel: "2 bodies" }));
     expect(groups(items)).toEqual([
-      ["selection.name", "chain.assign", "chain.material", "chain.prepare", "selection.previous", "selection.clearPick"],
+      ["selection.isolate", "selection.hide", "selection.simulate"],
+      ["selection.name", "chain.assign", "chain.material", "chain.prepare", "chain.related", "selection.previous", "selection.clearPick"],
       ["view"],
     ]);
-    expect(ids(items)).not.toContain("chain.related");
   });
 
-  it("lists Related, and not Material, for faces", () => {
+  it("isolates and hides every body of the pick, through the actions the keys run", () => {
+    const d = deps(twoBodies, { picked: bodyPick("a", "b"), bodies: 2, pickLabel: "2 bodies", patches: ["pa", "pb"] });
+    const items = contextMenuItems(d);
+    find(items, "selection.isolate").onSelect?.();
+    find(items, "selection.hide").onSelect?.();
+    expect(d.calls).toEqual(["run selection.isolate", "run selection.hide"]);
+  });
+
+  it("lists Related and Invert, and not Material, for faces", () => {
     const items = contextMenuItems(deps(manyFaces, { pickMode: "face", picked: facePick({ a: [1, 2], b: [3, 4, 5] }), faces: 5, pickLabel: "5 faces on 2 parts" }));
     expect(ids(items)).toContain("chain.related");
+    expect(ids(items)).toContain("selection.invert");
     expect(ids(items)).not.toContain("chain.material");
   });
 

@@ -1,0 +1,22 @@
+[
+ {
+  "name": "fill",
+  "argv": [
+   "setFields"
+  ],
+  "timeout_s": 3600
+ },
+ {
+  "name": "solve",
+  "argv": [
+   "foamRun",
+   "-solver",
+   "incompressibleVoF"
+  ],
+  "timeout_s": 86400,
+  "parse": "foamRun",
+  "parse_params": {
+   "end_time": 1.0
+  }
+ }
+]

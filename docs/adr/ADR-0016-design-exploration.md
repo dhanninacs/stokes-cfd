@@ -152,3 +152,45 @@ for free; immutable run bundles (ADR-0006); engines as separate processes
   fitting on known functions, NSGA-II on the ZDT benchmarks recovering the
   known fronts, Pareto utilities, the function engine end to end through
   the API and the CLI.
+
+## Addendum (2026-12-15): design points that run CFD
+
+**Gap.** `study.update` evaluated expressions or rebuilt shapes; no point was ever solved, and
+`study.cancel` had no effect while an update blocked the server.
+
+**Decision.**
+
+1. **A third engine, `run`**, behind the `Evaluator` protocol (`stokes/explore/engine_run.py` names,
+   keys and order; `stokes/api/design_runs.py` meshing and solving). On the server `study.update`
+   answers `started: true` and works on a thread; elsewhere it waits. `study.step` says what a point is
+   doing, `study.updated` ends it.
+2. **One private copy of the project for each mesh** (`studies/<study>/mesh_<key>.stokes`), shared by
+   the points with the same shape and cell sizes, not one for each point. `mesh.generate` keeps the
+   mesh while its inputs are unchanged, so a speed sweep meshes once; points of one mesh are taken
+   together. The steps are the mesh independence study's (`stokes/api/private_runs.py`).
+3. **A finished point holds while its key does**: a hash of what in the model decides the answer (the
+   varied quantities, the looks, the host and the other studies left out) and of the point's inputs.
+   A point whose key changed is listed in `stale` and "all" solves it again. A response added later
+   is read from the runs there are.
+4. **Responses name what a run measures** after `run.` (`run.pressure_drop`, `run.outlet_temperature`,
+   `run.monitors.<name>`, `run.force.x`), in formulas too. Their dimension is known from the set-up,
+   so they are unit-checked before anything runs. `study.measures` and `study.inputs` list both sides.
+5. **A dimension may be varied only on a body made with Create.** Its operations run again and the
+   boundary tags find their faces by their plane; an end that moved is found when it is the only flat
+   end facing that way, else the point fails and says so.
+6. **A point's result** joins the project's runs when it was solved on the mesh the project has
+   (`study.open_point`); otherwise `study.point_project` saves it as a project with its mesh and run.
+7. **A failure is the point's**: its reason is kept and the next one starts. Cancel, or closing the
+   project, stops the mesh or the solve under way; the same `study.update` does what is left.
+8. Each point takes its turn in the run queue (ADR-0023 addendum).
+
+**Measured** (FoamWin win.19, 5 x 5 x 40 mm duct, air, laminar, 12 cells across, 13,824 cells;
+`tests/engine/test_design_points_engine.py`): at 0.05, 0.10 and 0.15 m/s the pressure falls 0.01839,
+0.03680 and 0.05546 Pa over 17.9 mm past the entrance, 2.6, 2.5 and 2.1 % under Shah and London's
+28.454 mu U / a^2 (0.9, 0.9 and 0.5 % under with 20 cells across: second order), and per unit speed
+it varies by 0.5 %. The whole drop has the entrance in it and grows faster than the speed. One mesh
+and three solves; a later update with a new response solved nothing.
+
+**Left open.** Points run one at a time. They do not start from a neighbour's result. A removed study
+node leaves its folder and jobs (undo may bring it back); clear its points first. Whether Explore is
+free or paid (decisions log A4) is still open, and nothing here is gated.

@@ -20,6 +20,8 @@ export interface NewProjectValues {
   name: string;
   /** Empty means "the default projects folder", which the server resolves. */
   folder: string;
+  /** The set-up template to offer once the project has a body; "" for none. */
+  template: string;
 }
 
 interface NewProjectDialogProps {
@@ -30,6 +32,8 @@ interface NewProjectDialogProps {
   resolvedPath: string;
   /** True when that path is already a project. */
   collides: boolean;
+  /** The set-up templates to choose from; none hides the list. */
+  templates?: readonly { id: string; label: string }[];
   /** What `project.defaults` said was wrong, if anything. */
   problem?: string | null;
   /** Ask the host for a folder; absent for a browser, where the field is typed. */
@@ -95,6 +99,7 @@ function Dialog({
   defaultFolder,
   resolvedPath,
   collides,
+  templates = [],
   problem = null,
   onBrowse,
   onNameChange,
@@ -108,6 +113,7 @@ function Dialog({
   const [folder, setFolder] = useState(defaultFolder);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [template, setTemplate] = useState("");
   const input = useRef<HTMLInputElement>(null);
   const cancelRef = useRef(onCancel);
   useEffect(() => {
@@ -176,7 +182,7 @@ function Dialog({
     }
     setBusy(true);
     try {
-      const message = await onSubmit({ name: saved, folder: folder.trim() });
+      const message = await onSubmit({ name: saved, folder: folder.trim(), template });
       // A message blocks the submit: the dialog stays open, saying what the server said.
       if (message) {
         setError(message);
@@ -190,7 +196,7 @@ function Dialog({
   const trap = (e: KeyboardEvent<HTMLFormElement>) => {
     if (e.key !== "Tab") return;
     const nodes = Array.from(
-      e.currentTarget.querySelectorAll<HTMLElement>("input, button:not([disabled])"),
+      e.currentTarget.querySelectorAll<HTMLElement>("input, select, button:not([disabled])"),
     );
     const first = nodes[0];
     const last = nodes[nodes.length - 1];
@@ -267,6 +273,20 @@ function Dialog({
             </button>
           )}
         </div>
+
+        {templates.length > 0 && (
+          <label className="mb-1 mt-3 block text-[12.5px]" title="Offered once the project has a body. You read and change it before anything is set.">
+            Set-up template
+            <select className="field mt-1" value={template} onChange={(e) => setTemplate(e.target.value)} data-ws="new-template">
+              <option value="">None</option>
+              {templates.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
 
         {/*
           **The resolved path, verbatim from the server.** `.stokes` is appended and `~` is expanded
