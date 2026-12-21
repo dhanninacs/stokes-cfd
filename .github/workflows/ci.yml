@@ -16,6 +16,12 @@ jobs:
         # which mypy on Linux reports as errors; the linux branch runs the Linux jobs.
         os: [windows-latest]
         python: ["3.13", "3.14"]
+    # bash (Git Bash on Windows): GitHub runs it with -eo pipefail, so any failing command fails its
+    # step. In PowerShell, the Windows default, a step's exit code is its last command's only, so a
+    # failing `npm test`, `ruff check` or gate before the last went unnoticed.
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
