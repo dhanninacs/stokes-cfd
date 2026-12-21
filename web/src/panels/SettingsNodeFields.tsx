@@ -14,7 +14,7 @@ import { MESH_SETTINGS_SECTIONS, SOLVER_SETTINGS_SECTIONS, solverOptionLabel } f
 import { coresDescription } from "./mesherKinds";
 import { useStore } from "../state/store";
 import FreeSurfaceSetup, { onlyFluidRegion } from "./FreeSurfaceSetup";
-import { FREE_SURFACE_ENGINE } from "./freeSurfaceModel";
+import { isFreeSurfaceEngine } from "./freeSurfaceModel";
 import { mechanismLine, mechanismTip, readMechanism, type MechanismSummary } from "./speciesModel";
 
 export interface SettingsNodeFieldsProps {
@@ -248,7 +248,7 @@ export default function SettingsNodeFields({
       const items = engines.map((item) => ({ ...item }));
       if (engineId && !items.some((item) => item.id === engineId)) items.push({ id: engineId, label: "Current engine unavailable", why: "", built: false, turbulence: [] });
       const choice = <CatalogChoice key="engine-choice" label="Solver engine" items={items} value={engineId} disabled={disabled} onChoose={(id) => void Promise.resolve(onCommit("engine", id)).catch(() => undefined)} />;
-      const fluidRegion = engineId === FREE_SURFACE_ENGINE ? onlyFluidRegion(tree ?? null) : null;
+      const fluidRegion = isFreeSurfaceEngine(engineId) ? onlyFluidRegion(tree ?? null) : null;
       return fluidRegion === null ? choice : (
         <div key="engine-choice">
           {choice}

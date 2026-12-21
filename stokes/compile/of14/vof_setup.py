@@ -20,6 +20,7 @@ from stokes.compile.snapshot import CONSTRAINT_KINDS, PatchCondition, SolveSnaps
 from stokes.compile.two_phase import (
     ALPHA,
     ENGINE,
+    ENGINES,
     FILL_SHAPES,
     HEAVY,
     KINDS,
@@ -28,6 +29,7 @@ from stokes.compile.two_phase import (
     TwoPhaseCase,
 )
 
+from . import gpu_vof
 from .boundaries import validate_openings, validate_patch
 
 #: Where a body that is filled is staged; OpenFOAM looks a surface file up in `constant/geometry`.
@@ -43,9 +45,10 @@ _UNBOUNDED = 1.0e300
 
 def case_of(snap: SolveSnapshot) -> TwoPhaseCase:
     """The two fluids, or the refusal when the snapshot has none."""
-    if snap.engine != ENGINE or snap.two_phase is None:
+    if snap.engine not in ENGINES or snap.two_phase is None:
         raise CompileInvalid(
-            f"{ENGINE} needs two fluids, and only it takes them",
+            f"{ENGINE} (or its GPU twin, {gpu_vof.ENGINE}) needs two fluids, and only they take "
+            "them",
             details={"code": "compile.invalid", "engine": snap.engine},
         )
     return snap.two_phase
@@ -65,6 +68,8 @@ def validate(snap: SolveSnapshot) -> None:
     """Everything this engine cannot do, refused by name before a file is printed."""
     case = case_of(snap)
     _validate_models(snap)
+    if gpu_vof.on_gpu_vof(snap):
+        gpu_vof.validate(snap)
     _validate_numbers(snap, case)
     _validate_fill(case.fill)
     if not snap.patches:
@@ -105,7 +110,8 @@ def _validate_models(snap: SolveSnapshot) -> None:
         ),
         (bool(snap.regions), "solves one region", "solve the fluid region alone"),
         (
-            snap.pressure_solver is not None,
+            # gpuVoFFoam solves it on the GPU whatever the setting says (`gpu_vof`).
+            snap.pressure_solver is not None and not gpu_vof.on_gpu_vof(snap),
             "solves its pressure on the CPU",
             "set the pressure solver to CPU",
         ),

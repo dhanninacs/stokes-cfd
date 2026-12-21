@@ -6,6 +6,12 @@
 import { outlineOf } from "./refineModel";
 
 export const FREE_SURFACE_ENGINE = "of14.incompressibleVoF";
+/** The same case on one GPU with gpuVoFFoam (ADR-0062 M4; `stokes/compile/two_phase.py` `GPU_ENGINE`). */
+export const GPU_FREE_SURFACE_ENGINE = "gpu.vof";
+/** Whether an engine id solves two fluids with a free surface (`stokes/compile/two_phase.py` `ENGINES`). */
+export function isFreeSurfaceEngine(engine: unknown): boolean {
+  return engine === FREE_SURFACE_ENGINE || engine === GPU_FREE_SURFACE_ENGINE;
+}
 /** The heavier fluid's share of a cell; its 0.5 surface is the free surface. */
 export const PHASE_FIELD = "alpha.heavy";
 export const SURFACE_VALUE = 0.5;

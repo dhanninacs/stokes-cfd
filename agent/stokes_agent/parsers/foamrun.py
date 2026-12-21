@@ -84,11 +84,27 @@ _TIME = re.compile(r"^Time = ([-0-9.eE+]+)([A-Za-z]*)\s*$")
 # `hot   DILUPBiCGStab:  Solving for Ux, ...` — **a multi-region run (`foamMultiRun`, ADR-0042)
 # puts the region's name first**, measured on Foundation 14; the residual is then keyed
 # `<region>.<field>`, so two fluids' `Ux` are two curves and not whichever came first.
+#
+# `GPU Jacobi:  Solving for Ux, ...` and `GPU AmgX:  Solving for p_rgh, ...` — **gpuFluidFoam and
+# gpuVoFFoam name their solvers in two words** (read in their sources, ADR-0062 M4; gpuSimpleFoam
+# writes `GPUJacobi`). The first word is then part of the solver's name, not a region: taken as
+# one, a single-region run's residuals came out as `GPU.Ux`.
 _SOLVE = re.compile(
     r"^(?:([A-Za-z][A-Za-z0-9_]{0,15})\s+)?\S+:\s+Solving for ([\w()+*-]+), "
     r"Initial residual = ([-0-9.eE+]+), "
     r"Final residual = ([-0-9.eE+]+), No Iterations (\d+)\s*$"
 )
+#: The first word of a two-word solver name (above); a region of that name is not expected, as
+#: Stokes names regions after the model's own, in lower case.
+_SOLVER_WORD = "GPU"
+
+
+def _residual_key(match: re.Match[str]) -> str:
+    """A solve line's residual: `<region>.<field>`, or the field when no region leads the line."""
+    region = None if match.group(1) == _SOLVER_WORD else match.group(1)
+    return ".".join(filter(None, (region, match.group(2))))
+
+
 # `time step continuity errors : sum local = 1.75187e-05, global = 4.35307e-06`
 # **`cumulative` is present only on the LAST p-solve of a step**, so it is optional here.
 _CONTINUITY = re.compile(
@@ -237,7 +253,7 @@ class FoamRunParser:
             match = _SOLVE.match(line)
             if match is not None:
                 # `<region>.<field>` for a multi-region run, the bare field otherwise.
-                self._take_solve(".".join(filter(None, match.group(1, 2))), float(match.group(3)))
+                self._take_solve(_residual_key(match), float(match.group(3)))
                 continue
             match = _CONTINUITY.match(line)
             if match is not None:

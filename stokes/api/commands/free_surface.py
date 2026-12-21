@@ -19,7 +19,11 @@ from stokes.api.commands.region import material_node, typed_region
 from stokes.api.commands.setup_plan import bodies_of, ref_node, region_nodes
 from stokes.api.commands.solve import run_times, settings_commands
 from stokes.api.registry import CommandContext, ParamDef, command
-from stokes.engines.free_surface import FREE_SURFACE_ENGINE, with_free_surface_settings
+from stokes.engines.free_surface import (
+    FREE_SURFACE_ENGINE,
+    FREE_SURFACE_ENGINES,
+    with_free_surface_settings,
+)
 from stokes.engines.model import SETTINGS_PATH
 from stokes.errors import StokesError, ValidationError
 from stokes.geometry.two_fluids import FILL_FLUIDS, FILLS
@@ -215,7 +219,9 @@ def free_surface_set(
     settings = project.find(SETTINGS_PATH)
     current: Any = settings.params if settings is not None else {}  # Any: node params
     settings_id, commands = settings_commands(project)
-    if not on and current.get("engine") != FREE_SURFACE_ENGINE:
+    if on and current.get("engine") in FREE_SURFACE_ENGINES:
+        wanted.pop("engine")  # already a free-surface engine: keep the one chosen (CPU or GPU)
+    if not on and current.get("engine") not in FREE_SURFACE_ENGINES:
         wanted = {}
     with_free_surface_settings(wanted, current)
     if on:
@@ -314,7 +320,7 @@ def _status(ctx: CommandContext, node: Any) -> dict[str, Any]:  # Any: Node
     project = ctx.session.require_project()
     settings = project.find(SETTINGS_PATH)
     params = settings.params if settings is not None else {}
-    on = params.get("engine") == FREE_SURFACE_ENGINE
+    on = params.get("engine") in FREE_SURFACE_ENGINES
     out: dict[str, Any] = {
         "on": on,
         "region": {"id": node.id, "name": node.name},

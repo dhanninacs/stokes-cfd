@@ -26,7 +26,7 @@ import { useAction } from "../useAction";
 import RunQueue from "../../panels/RunQueue";
 import RunStart from "../../panels/RunStart";
 import { PhaseVolumeLine } from "../../panels/FreeSurfaceResults";
-import { FREE_SURFACE_ENGINE } from "../../panels/freeSurfaceModel";
+import { FREE_SURFACE_ENGINE, isFreeSurfaceEngine } from "../../panels/freeSurfaceModel";
 import RunTime from "./RunTime";
 import RelaxationOptions from "./RelaxationOptions";
 import { selectStep } from "../modeStore";
@@ -34,9 +34,11 @@ import { selectStep } from "../modeStore";
 /** The engines that choose their own linear solver (coupledSimpleFoam): no pressure-solver choice for them. */
 const COUPLED = new Set(["coupled.simple", "coupled.gpu"]);
 /** The engines that run on the GPU whatever the pressure solver says. */
-const GPU_ENGINES = new Set(["coupled.gpu", "gpu.simple"]);
-/** gpuSimpleFoam (ADR-0054): one process, and its pressure is always on the GPU (AmgX or gpuAMG). */
-const GPU_SIMPLE = "gpu.simple";
+const GPU_ENGINES = new Set(["coupled.gpu", "gpu.simple", "gpu.pimple", "gpu.fluid", "gpu.vof", "gpu.species", "gpu.adjoint"]);
+/** gpuSimpleFoam (ADR-0054), gpuPimpleFoam (ADR-0061), gpuFluidFoam and gpuVoFFoam (ADR-0062 M4), gpuSpeciesFoam and gpuAdjointFoam (M4b): one process, and the pressure always on the GPU (AmgX or gpuAMG). */
+const GPU_SIMPLE = new Set(["gpu.simple", "gpu.pimple", "gpu.fluid", "gpu.vof", "gpu.species", "gpu.adjoint"]);
+/** gpuFluidFoam, gpuVoFFoam, gpuSpeciesFoam and gpuAdjointFoam solve their pressure with gpuAMG unless AmgX is asked for (ADR-0062 M4, M4b): their "cpu" is gpuAMG. */
+const GPU_AMG_DEFAULT = new Set(["gpu.fluid", "gpu.vof", "gpu.species", "gpu.adjoint"]);
 /** Where the GPU pays (ADR-0051, ADR-0054): the tooltip of a GPU choice. */
 const GPU_ADVICE =
   "On a workstation GPU the GPU pays on large meshes. gpuSimpleFoam ran Stokes' 40k-cell duct 5x faster than serial foamRun and " +
@@ -120,9 +122,9 @@ export default function RunCard({ step }: { step: GuidedStep }) {
   const cores = coresOf(settings);
   const engineId = typeof settings?.params.engine === "string" && settings.params.engine !== "" ? settings.params.engine : (engines.find((e) => e.built)?.id ?? "");
   const stored = settings?.params.pressure_solver;
-  const gpuSimple = engineId === GPU_SIMPLE;
+  const gpuSimple = GPU_SIMPLE.has(engineId);
   // gpuSimpleFoam solves its pressure on the GPU in any case: its "cpu" is AmgX (ADR-0054).
-  const pressure = stored === "gpu_amg" ? "gpu_amg" : stored === "gpu" || gpuSimple ? "gpu" : "cpu";
+  const pressure = stored === "gpu_amg" ? "gpu_amg" : stored === "gpu" ? "gpu" : GPU_AMG_DEFAULT.has(engineId) ? "gpu_amg" : gpuSimple ? "gpu" : "cpu";
   const pressureChoices = Object.entries(PRESSURE_OPTIONS).filter(([value]) => !(gpuSimple && value === "cpu"));
   const onGpu = GPU_ENGINES.has(engineId) || (!COUPLED.has(engineId) && pressure !== "cpu");
   // gpuSimpleFoam is one process with its pressure on the GPU: choosing it sets both.
@@ -130,7 +132,7 @@ export default function RunCard({ step }: { step: GuidedStep }) {
     if (id === engineId) return;
     void action.run(async () => {
       if (settings === null) await configureSolve({});
-      const extra = id === GPU_SIMPLE ? { cores: 1, pressure_solver: pressure === "gpu_amg" ? "gpu_amg" : "gpu" } : {};
+      const extra = GPU_SIMPLE.has(id) ? { cores: 1, pressure_solver: pressure === "gpu_amg" || GPU_AMG_DEFAULT.has(id) ? "gpu_amg" : "gpu" } : {};
       await configureSolve({ values: { engine: id, ...extra } });
     });
   };
@@ -321,7 +323,7 @@ export default function RunCard({ step }: { step: GuidedStep }) {
           <ResidualPlot series={residuals} target={target} transient={transient} fill />
         </div>
       )}
-      {run !== null && settings?.params.engine === FREE_SURFACE_ENGINE && <PhaseVolumeLine run={run.id} active={active} />}
+      {run !== null && isFreeSurfaceEngine(settings?.params.engine) && <PhaseVolumeLine run={run.id} active={active} />}
       {!isCase && <MonitorPlot run={run} />}
       <ErrorLine text={runError !== "" ? runError : action.error} />
     </GuidedCard>

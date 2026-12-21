@@ -1,5 +1,5 @@
 import type { PropertySchema } from "../api/types";
-import { FREE_SURFACE_ENGINE } from "./freeSurfaceModel";
+import { FREE_SURFACE_ENGINE, isFreeSurfaceEngine } from "./freeSurfaceModel";
 import { followsShape } from "./mesherKinds";
 import { RADIATION_FIELDS, radiationIncluded, radiationOn } from "./radiationModel";
 
@@ -112,6 +112,12 @@ const SOLVER_OPTION_LABELS: Record<string, Record<string, string>> = {
 
 /** The species and combustion engine (ADR-0052): its settings show only when it is chosen. */
 export const SPECIES_ENGINE = "of14.multicomponentFluid";
+/** Its inert case on one GPU with gpuSpeciesFoam (ADR-0062 M4b; `stokes/engines/catalogue.py` `GPU_SPECIES_ENGINE`). */
+export const GPU_SPECIES_ENGINE = "gpu.species";
+/** Whether an engine id transports species (`stokes/engines/catalogue.py` `solves_species`). */
+export function isSpeciesEngine(engine: unknown): boolean {
+  return engine === SPECIES_ENGINE || engine === GPU_SPECIES_ENGINE;
+}
 
 /** The species engine's own settings, in the order its section lists them. */
 export const SPECIES_FIELDS: readonly string[] = [
@@ -247,13 +253,15 @@ const ENERGY_FIELDS: readonly string[] = ["density_model", "molar_mass", "gravit
  * the rule does not know (a schema extension) stays visible. It hides only: a stored value is never cleared.
  */
 export function solverSettingIncluded(name: string, context: SolverContext): boolean {
-  const species = context.engine === SPECIES_ENGINE;
-  // Two fluids with a free surface: always transient and laminar, no temperature, the pressure on the CPU, and gravity needed.
-  if (context.engine === FREE_SURFACE_ENGINE) {
+  const species = isSpeciesEngine(context.engine);
+  // Two fluids with a free surface: always transient and laminar, no temperature, and gravity needed. The OpenFOAM
+  // engine solves its pressure on the CPU; gpuVoFFoam's (ADR-0062 M4) chooses between AmgX and gpuAMG.
+  if (isFreeSurfaceEngine(context.engine)) {
     if (name === "gravity") return true;
-    if (["energy", "transient", "pressure_solver", "turbulence"].includes(name)) return false;
+    if (["energy", "transient", "turbulence"].includes(name)) return false;
+    if (name === "pressure_solver") return context.engine !== FREE_SURFACE_ENGINE;
   }
-  if (name === "max_surface_courant") return context.engine === FREE_SURFACE_ENGINE && context.transient;
+  if (name === "max_surface_courant") return isFreeSurfaceEngine(context.engine) && context.transient;
   if (name === "mechanism_file") return species && context.mechanism === "file";
   if (START_VALUES.includes(name)) return context.start === "values";
   if (name === "initial_temperature") return species || (context.energy && context.start === "values");

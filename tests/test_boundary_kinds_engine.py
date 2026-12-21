@@ -37,7 +37,11 @@ def test_the_catalogue_kinds_an_engine_lacks_are_the_ones_that_fail_at_solve_tim
     assert not spec.supports("cyclic")
     assert spec.supports("pressure_inlet") and spec.supports("mass_flow_outlet")
     # The volumetric-flow inlet was written but listed as "not in this solver yet" (2026-12-15).
-    assert all(s.supports("volume_flow_inlet") for s in ENGINES)
+    # ... by every engine that has an inlet at all: gpuFluidFoam solves a closed volume and
+    # gpuVoFFoam walls and openings (ADR-0062 M4).
+    without_inlets = {"gpu.fluid", "gpu.vof"}
+    assert all(s.supports("volume_flow_inlet") for s in ENGINES if s.id not in without_inlets)
+    assert not any(engine(name).supports("velocity_inlet") for name in without_inlets)
     coupled = engine("coupled.simple")
     assert not coupled.supports("pressure_inlet") and not coupled.supports("mass_flow_outlet")
 

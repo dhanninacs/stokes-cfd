@@ -25,7 +25,7 @@ def _factors(ctx: CommandContext) -> tuple[dict[str, float], dict[str, float]]:
     from stokes.api.commands.run import _mesh_status
     from stokes.compile.relaxation import defaults
     from stokes.compile.snapshot import NON_ORTHO_LIMIT
-    from stokes.engines.catalogue import SPECIES_ENGINE
+    from stokes.engines.catalogue import solves_species
     from stokes.engines.model import SETTINGS_PATH
     from stokes.run.snapshot import _mesh_non_ortho
 
@@ -37,7 +37,7 @@ def _factors(ctx: CommandContext) -> tuple[dict[str, float], dict[str, float]]:
     own = defaults(
         engine,
         turbulent=str(params.get("turbulence") or "laminar") != "laminar",
-        energy=bool(params.get("energy")) or engine == SPECIES_ENGINE,
+        energy=bool(params.get("energy")) or solves_species(engine),
         transient=bool(params.get("transient")),
         non_orthogonal=_mesh_non_ortho(_mesh_status(ctx)) > NON_ORTHO_LIMIT,
     )

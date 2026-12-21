@@ -75,7 +75,7 @@ def results_variables(ctx: CommandContext, run: str | None = None) -> dict[str, 
     engine = str(getattr(record, "engine", "") or "") if record is not None else ""
     derives = engine != "of14.external"
     from stokes.compile.two_phase import ALPHA
-    from stokes.engines.catalogue import SPECIES_ENGINE
+    from stokes.engines.catalogue import solves_species
     from stokes.post.variables import KNOWN
 
     # A species run's mass fractions are the dimensionless fields the solver wrote beyond the
@@ -83,7 +83,7 @@ def results_variables(ctx: CommandContext, run: str | None = None) -> dict[str, 
     species = frozenset(
         name
         for name, (unit, components) in stored.items()
-        if engine == SPECIES_ENGINE and components == 1 and unit == "1" and name not in KNOWN
+        if solves_species(engine) and components == 1 and unit == "1" and name not in KNOWN
     )
     variables = catalogue(
         stored,

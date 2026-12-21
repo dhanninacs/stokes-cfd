@@ -55,12 +55,24 @@ from stokes.compile.snapshot import (
     SolveSnapshot,
 )
 
-from . import _control_dict, _fv_schemes, _fv_solution, _physical_properties, write
+from . import (
+    _control_dict,
+    _field,
+    _fv_schemes,
+    _fv_solution,
+    _physical_properties,
+    gpu_adjoint,
+    write,
+)
 from .features import refuse_openfoam_only
+from .gpu_simple import outlet_velocity as gpu_outlet_velocity
 
 type Item = Entry | Include | FuncInclude | Comment
 
 ENGINE = "of14.adjoint"
+#: The engines this writer writes: the CPU adjoint, and its GPU twin for the pressure loss
+#: (gpuAdjointFoam, ADR-0062 M4b; `gpu_adjoint` has what it refuses and where its case differs).
+ENGINES = (ENGINE, gpu_adjoint.ENGINE)
 APPLICATION = "adjointShapeOptimisationFoam"
 APPLICATION_OPEN = "adjointFoam"
 """The open-source adjoint (ADR-0041): the flow split's program, installed beside the solvers."""
@@ -107,6 +119,11 @@ def _base(snap: SolveSnapshot) -> SolveSnapshot:
             f"not {snap.adjoint_objective!r}",
             details={"code": "compile.unsupported", "objective": snap.adjoint_objective},
         )
+    if gpu_adjoint.on_gpu_adjoint(snap):
+        gpu_adjoint.validate(snap)
+        # The pressure solver is the program's own (`gpu_adjoint.gpu_amg`), never the
+        # incompressible writer's AmgX dictionary.
+        return dataclasses.replace(snap, engine=_BASE_ENGINE, pressure_solver=None)
     if snap.adjoint_objective == FLOW_SPLIT:
         split_outlets(snap)
     return dataclasses.replace(snap, engine=_BASE_ENGINE)
@@ -141,17 +158,26 @@ def split_outlets(snap: SolveSnapshot) -> tuple[str, ...]:
 
 
 def application(snap: SolveSnapshot) -> str:
-    """The program the case is written for: the objective picks it (ADR-0041)."""
+    """The program the case is written for: the engine, then the objective picks it (ADR-0041)."""
+    if gpu_adjoint.on_gpu_adjoint(snap):
+        return gpu_adjoint.APPLICATION
     return APPLICATION_OPEN if snap.adjoint_objective == FLOW_SPLIT else APPLICATION
 
 
 def write_adjoint(snap: SolveSnapshot) -> CaseTree:
     """The adjoint case tree; refuses what the solver cannot do (module docstring)."""
     base = _base(snap)
+    program = application(snap)
+    # gpuAdjointFoam's pressure solvers (`gpu_adjoint`), or None for the CPU programs.
+    amg = gpu_adjoint.gpu_amg(snap) if gpu_adjoint.on_gpu_adjoint(snap) else None
     tree = write(base)
-    tree["system/controlDict"] = render_file("controlDict", _control(base), location="system")
+    tree["system/controlDict"] = render_file(
+        "controlDict", _control(base, program), location="system"
+    )
     tree["system/fvSchemes"] = render_file("fvSchemes", _schemes(base), location="system")
-    tree["system/fvSolution"] = render_file("fvSolution", _solution(base), location="system")
+    tree["system/fvSolution"] = render_file("fvSolution", _solution(base, amg), location="system")
+    if amg is not None:
+        tree["0/U"] = render_file("U", _gpu_velocity(base), cls="volVectorField", location="0")
     tree["constant/physicalProperties"] = render_file(
         "physicalProperties", _properties(base), location="constant"
     )
@@ -170,7 +196,7 @@ def adjoint_steps(snap: SolveSnapshot) -> list[dict[str, Any]]:
     return [
         {
             "name": "adjoint",
-            "argv": [application(base)],
+            "argv": [application(snap)],
             "timeout_s": 7200,
             "parse": "foamRun",
             "parse_params": {"end_time": base.iterations},
@@ -205,9 +231,9 @@ def _within(node: Dict, key: str, extra: tuple[Entry, ...]) -> Dict:
     return Dict(tuple(items))
 
 
-def _control(snap: SolveSnapshot) -> Dict:
+def _control(snap: SolveSnapshot, program: str) -> Dict:
     control = _control_dict(snap)
-    items: list[Item] = [Entry("application", Word(application(snap)))]
+    items: list[Item] = [Entry("application", Word(program))]
     items += [i for i in control.items if not (isinstance(i, Entry) and i.key == "solver")]
     return Dict(tuple(items))
 
@@ -223,8 +249,13 @@ def _schemes(snap: SolveSnapshot) -> Dict:
     )
 
 
-def _solution(snap: SolveSnapshot) -> Dict:
+def _solution(snap: SolveSnapshot, amg: Entry | None = None) -> Dict:
+    """The incompressible solution with the adjoint's solvers and controls; ``amg`` is
+    gpuAdjointFoam's `gpuAMG` entry, added to `p` and `pa` (`gpu_adjoint`)."""
     solution = _fv_solution(snap)
+    gpu: tuple[Entry, ...] = () if amg is None else (amg,)
+    if gpu:
+        solution = _replace(solution, "solvers", _with_amg(solution, gpu))
     solution = _within(
         solution,
         "solvers",
@@ -237,6 +268,7 @@ def _solution(snap: SolveSnapshot) -> Dict:
                         Entry("tolerance", 1e-08),
                         Entry("relTol", 0.01),
                         Entry("smoother", Word("GaussSeidel")),
+                        *gpu,
                     )
                 ),
             ),
@@ -271,6 +303,46 @@ def _solution(snap: SolveSnapshot) -> Dict:
             ),
         ),
     )
+
+
+def _with_amg(solution: Dict, amg: tuple[Entry, ...]) -> Entry:
+    """`solvers` with ``amg`` appended to the primal pressure's dictionary."""
+    solvers = next(
+        item.value
+        for item in solution.items
+        if isinstance(item, Entry) and item.key == "solvers" and isinstance(item.value, Dict)
+    )
+    return Entry(
+        "solvers",
+        Dict(
+            tuple(
+                Entry("p", Dict((*item.value.items, *amg)))
+                if isinstance(item, Entry) and item.key == "p" and isinstance(item.value, Dict)
+                else item
+                for item in solvers.items
+            )
+        ),
+    )
+
+
+def _gpu_velocity(snap: SolveSnapshot) -> Dict:
+    """`0/U` for gpuAdjointFoam: the incompressible writer's, with each pressure outlet's
+    `pressureInletOutletVelocity` (which it refuses) as `inletOutlet` (`gpu_adjoint`)."""
+    field = _field(snap, "U")
+    outlets = {p.name for p in snap.patches if p.kind == "pressure_outlet"}
+    items: list[Any] = []
+    for item in field.items:
+        if isinstance(item, Entry) and item.key == "boundaryField" and isinstance(item.value, Dict):
+            boundary = tuple(
+                Entry(entry.key, gpu_outlet_velocity())
+                if isinstance(entry, Entry) and entry.key in outlets
+                else entry
+                for entry in item.value.items
+            )
+            items.append(Entry("boundaryField", Dict(boundary)))
+        else:
+            items.append(item)
+    return Dict(tuple(items))
 
 
 def _residuals_with_adjoint(solution: Dict, target: float) -> Dict:

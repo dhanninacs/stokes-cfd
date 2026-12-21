@@ -8,7 +8,8 @@ records from the model; this module turns them into
 * `functions`: the `#includeFunc` calls the solver evaluates **every iteration** (the foamRun
   engines, one region or several);
 * `finish_case`: for the engines that cannot evaluate them while solving (coupledSimpleFoam never
-  calls the functions, gpuSimpleFoam would copy its fields off the GPU every iteration), the file
+  calls the functions, gpuSimpleFoam would copy its fields off the GPU every iteration,
+  gpuFluidFoam, gpuVoFFoam and gpuSpeciesFoam copy theirs only when they write), the file
   `system/user_monitors` and a `foamPostProcess` step on the final fields;
 * `reading`: where the value is in the file a function writes, as columns and weights, so the
   agent's convergence test and the desktop's plots read the same number from the same file;
@@ -55,8 +56,19 @@ from stokes.compile.two_phase import ALPHA
 #: The folder under `postProcessing/` (and the function's name) of a monitor.
 PREFIX = "mon_"
 #: The engines whose monitors are read on the final fields instead of during the run.
-AFTER_RUN_ENGINES: tuple[str, ...] = ("coupled.simple", "coupled.gpu", "gpu.simple")
+#: gpuFluidFoam and gpuVoFFoam (ADR-0062 M4) copy their fields off the GPU only when they write
+#: them, so a function evaluated every step would read the last written time.
+#: gpuSpeciesFoam (ADR-0062 M4b) is built the same way and copies its fields the same way.
+GPU_WRITE_ONLY_ENGINES: tuple[str, ...] = ("gpu.fluid", "gpu.vof", "gpu.species")
+AFTER_RUN_ENGINES: tuple[str, ...] = (
+    "coupled.simple",
+    "coupled.gpu",
+    "gpu.simple",
+    *GPU_WRITE_ONLY_ENGINES,
+)
 ADJOINT_ENGINE = "of14.adjoint"
+#: The adjoint engines (gpuAdjointFoam, ADR-0062 M4b, is the same case on the GPU).
+ADJOINT_ENGINES: tuple[str, ...] = (ADJOINT_ENGINE, "gpu.adjoint")
 #: The files the after-run evaluation reads, in `system/` or a region's folder there (which
 #: already has a `monitors` of its openings, `coupled.regions`), and the steps' name.
 MONITORS_FILE = "user_monitors"
@@ -148,6 +160,14 @@ def validate(snap: SolveSnapshot) -> None:
         if m.region and m.region not in regions:
             raise _invalid(m, f"the case has no region {m.region!r}")
         _validate_kind(m)
+        if m.kind == "force" and snap.engine in GPU_WRITE_ONLY_ENGINES:
+            # The after-run forces step builds the incompressible solver's models
+            # (`_after_run_case`), which is not this case's solver.
+            raise CompileUnsupported(
+                f"the monitor {m.name!r} is a force, which {snap.engine} cannot evaluate; remove "
+                "it and read the forces in Results after the run, or use an OpenFOAM 14 engine",
+                details={"code": "compile.unsupported", "monitor": m.name, "engine": snap.engine},
+            )
         if m.kind == "force" and after_run(snap) and snap.regions:
             raise CompileUnsupported(
                 f"the monitor {m.name!r} is a force, which {snap.engine} cannot evaluate on a "
@@ -347,7 +367,7 @@ def for_writer(snap: SolveSnapshot) -> SolveSnapshot:
     wait for both (`HELD_RESIDUAL_TARGET`)."""
     if not snap.user_monitors:
         return snap
-    if snap.engine == ADJOINT_ENGINE:
+    if snap.engine in ADJOINT_ENGINES:
         # One primal solve and its adjoint, read by the optimiser: nothing here is for watching.
         return dataclasses.replace(snap, user_monitors=())
     validate(snap)
@@ -372,7 +392,7 @@ def finish_case(
     snap: SolveSnapshot, files: dict[str, str], steps: list[dict[str, Any]]
 ) -> tuple[dict[str, str], list[dict[str, Any]]]:
     """The case with the monitors' after-run step, or with the solve step told when to stop."""
-    if not snap.user_monitors or snap.engine == ADJOINT_ENGINE:
+    if not snap.user_monitors or snap.engine in ADJOINT_ENGINES:
         return files, steps
     if after_run(snap):
         return _after_run_case(snap, files, steps)

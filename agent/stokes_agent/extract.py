@@ -219,6 +219,18 @@ SOLVER_ENGINES: dict[str, str] = {
 }
 
 
+#: The GPU programs that run one of those solvers with no `-solver` on their line (ADR-0062 M4):
+#: their cases write the same fields in the same units, so their results are read the same way.
+#: gpuSpeciesFoam (ADR-0062 M4b) writes the species engine's fields, so they are discovered as
+#: its are. gpuAdjointFoam is not here: like `adjointShapeOptimisationFoam` it names no solver,
+#: and its fields are the incompressible ones, which is what "no engine" reads.
+GPU_PROGRAM_ENGINES: dict[str, str] = {
+    "gpuFluidFoam": ENERGY_ENGINE,
+    "gpuVoFFoam": FREE_SURFACE_ENGINE,
+    "gpuSpeciesFoam": SPECIES_ENGINE,
+}
+
+
 #: An imported case (ADR-0029, a job under the `external` profile). Its fields are whatever the
 #: case writes - `k`, `alpha.water`, `T`, `nut` - so none is named here: `fields_for` returns the
 #: empty tuple, which every reader below takes as "every scalar and vector array the reader found",
@@ -439,6 +451,9 @@ def engine_of_steps(steps: Any) -> str | None:
             # A multi-region case (ADR-0042): every fluid region is an `of14.fluid` case, and the
             # whole-mesh fields the merge wrote are its `U`, `p` in Pa and `T` in K.
             return ENERGY_ENGINE
+        if isinstance(argv, list) and argv and argv[0] in GPU_PROGRAM_ENGINES:
+            # ADR-0062 M4: these take no `-solver`; the program is the solver.
+            return GPU_PROGRAM_ENGINES[str(argv[0])]
         if not isinstance(argv, list) or not argv or argv[0] != "foamRun":
             continue
         for index, item in enumerate(argv[:-1]):

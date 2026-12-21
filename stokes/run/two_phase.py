@@ -18,7 +18,15 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from stokes.compile.errors import CompileUnsupported
-from stokes.compile.two_phase import ENGINE, HEAVY, LIGHT, Fill, PhaseFluid, TwoPhaseCase
+from stokes.compile.two_phase import (
+    ENGINE,
+    ENGINES,
+    HEAVY,
+    LIGHT,
+    Fill,
+    PhaseFluid,
+    TwoPhaseCase,
+)
 from stokes.run.errors import SolveInvalid
 from stokes.run.thermal import gravity_of
 
@@ -49,7 +57,7 @@ def number(value: Any, default: float = 0.0) -> float:  # Any: a QuantityValue o
 def refuse_regions(settings: Node, mesh_status: dict[str, Any]) -> None:
     """A free surface is solved in one region; said here by name, before the multi-region builder
     asks for an energy equation this engine does not have."""
-    if settings.params.get("engine") == ENGINE and len(mesh_status.get("regions") or ()) > 1:
+    if settings.params.get("engine") in ENGINES and len(mesh_status.get("regions") or ()) > 1:
         raise CompileUnsupported(
             "a free surface between two fluids is solved in one region, and this mesh has several: "
             "leave the other bodies out of the simulation and mesh again",
@@ -61,7 +69,7 @@ def with_two_fluids(
     session: Session, settings: Node, snap: SolveSnapshot, mesh_status: dict[str, Any]
 ) -> SolveSnapshot:
     """``snap`` with its two fluids; unchanged for every other engine."""
-    if snap.engine != ENGINE:
+    if snap.engine not in ENGINES:
         return snap
     from stokes.run.snapshot import _boundary_for, _domain_part, _material_of
 

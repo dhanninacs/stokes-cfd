@@ -131,6 +131,42 @@ def test_gpu_simple_foams_loop_time_still_closes_the_iteration() -> None:
     assert report["last_residuals"] == {"Ux": 0.0032856666, "p": 0.079458931}
 
 
+def test_a_two_word_gpu_solver_name_is_not_a_region() -> None:
+    """gpuFluidFoam and gpuVoFFoam print `GPU Jacobi:` and `GPU AmgX:` (ADR-0062 M4): the residuals
+    are the fields', not a region called GPU's, and the first pressure corrector's wins."""
+    parser = FoamRunParser(end_time=10.0)
+    parser.feed(
+        [
+            "Time = 0.01s",
+            "",
+            "GPU Jacobi:  Solving for Ux, Initial residual = 0.5, Final residual = 1e-08, "
+            "No Iterations 4",
+            "GPU Jacobi:  Solving for e, Initial residual = 0.25, Final residual = 1e-08, "
+            "No Iterations 3",
+            "GPU AmgX:  Solving for p_rgh, Initial residual = 0.125, Final residual = 1e-08, "
+            "No Iterations 7",
+            "GPU gpuAMG:  Solving for p_rgh, Initial residual = 0.0625, Final residual = 1e-09, "
+            "No Iterations 5",
+            "time step continuity errors : sum local = 1e-09, global = 1e-12",
+            "ExecutionTime = 0.02 s  ClockTime = 0 s",
+        ]
+    )
+    report = parser.report()
+    assert report["iterations"] == 1
+    assert report["last_residuals"] == {"Ux": 0.5, "e": 0.25, "p_rgh": 0.125}
+    # a real region's prefix still keys its residuals
+    regions = FoamRunParser(end_time=1.0)
+    regions.feed(
+        [
+            "Time = 1s",
+            "hot   DILUPBiCGStab:  Solving for Ux, Initial residual = 0.5, "
+            "Final residual = 1e-06, No Iterations 3",
+            "ExecutionTime = 1.0 s  ClockTime = 1 s",
+        ]
+    )
+    assert regions.report()["last_residuals"] == {"hot.Ux": 0.5}
+
+
 def test_the_first_occurrence_of_a_field_wins() -> None:
     """The solver solves `p` several times per step; the **initial** residual of the FIRST solve
     is the

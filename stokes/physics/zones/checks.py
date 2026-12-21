@@ -88,7 +88,7 @@ def _meshable(project: Any, zone: Placed) -> str:  # Any: Project
 
 
 def _settings(project: Any) -> dict[str, Any]:  # Any: Project
-    from stokes.engines.catalogue import SPECIES_ENGINE
+    from stokes.engines.catalogue import solves_species
     from stokes.engines.model import SETTINGS_PATH
 
     node = project.find(SETTINGS_PATH)
@@ -96,7 +96,7 @@ def _settings(project: Any) -> dict[str, Any]:  # Any: Project
     engine = str(params.get("engine") or "of14.incompressibleFluid")
     return {
         "engine": engine,
-        "energy": bool(params.get("energy")) or engine == SPECIES_ENGINE,
+        "energy": bool(params.get("energy")) or solves_species(engine),
     }
 
 

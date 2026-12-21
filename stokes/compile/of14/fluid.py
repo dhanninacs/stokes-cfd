@@ -39,7 +39,7 @@ from stokes.compile.snapshot import (
     sn_grad_scheme,
 )
 
-from . import fluid_thermo, radiation, start_velocity, turbulence
+from . import fluid_thermo, gpu_fluid, gpu_species, radiation, start_velocity, turbulence
 from . import pressure as gpu_pressure
 from . import species as species_writer
 from . import zones as zone_writer
@@ -53,7 +53,12 @@ WRITER_VERSION = "of14-fluid/7"  # 7: second-order energy convection (linearUpwi
 #: The one engine this writer expresses (ADR-0027 decision 1), and the species engine whose gas
 #: path it shares (ADR-0052): `species_writer` adds the mixture, chemistry and species fields.
 ENGINE = "of14.fluid"
-ENGINES = (ENGINE, species_writer.ENGINE)
+#: `gpu.fluid` (ADR-0062 M4) is a closed Boussinesq case of this writer run by gpuFluidFoam on the
+#: GPU: `gpu_fluid` has what it refuses and where its case differs. `gpu.species` (ADR-0062 M4b) is
+#: the species engine's inert case run by gpuSpeciesFoam: `gpu_species` has the same.
+ENGINES = (ENGINE, species_writer.ENGINE, gpu_fluid.ENGINE, gpu_species.ENGINE)
+#: The engines that take a species block.
+SPECIES_ENGINES = (species_writer.ENGINE, gpu_species.ENGINE)
 
 _SOLVER = "fluid"
 _FLOW_RATE_FUNC = "patchFlowRate"
@@ -95,6 +100,9 @@ def write(snap: SolveSnapshot) -> dict[str, str]:
             "fvConstraints", _fv_constraints(snap), location="system"
         ),
     }
+    if gpu_fluid.on_gpu_fluid(snap) or gpu_species.on_gpu_species(snap):
+        # gpuFluidFoam and gpuSpeciesFoam refuse the file, and with it the temperature limit.
+        del written["system/fvConstraints"]
     if fluid_thermo.is_gas(snap):
         # The presence of p_rgh selects the buoyant formulation in the external solver.
         for name in ("0/p_rgh", "constant/g", "constant/pRef"):
@@ -163,7 +171,13 @@ def steps(snap: SolveSnapshot) -> list[dict[str, Any]]:
     run.append(
         {
             "name": "solve",
-            "argv": ["foamRun", "-solver", solver_name(snap)],
+            # gpuFluidFoam reads the solver from controlDict, as foamRun does, and prints
+            # foamRun's residual lines (ADR-0062 M4).
+            "argv": [gpu_fluid.APPLICATION]
+            if gpu_fluid.on_gpu_fluid(snap)
+            else [gpu_species.APPLICATION]
+            if gpu_species.on_gpu_species(snap)
+            else ["foamRun", "-solver", solver_name(snap)],
             **({"ranks": snap.cores} if snap.cores > 1 else {}),
             "timeout_s": 7200 if snap.species is None else 86400,
             "parse": "foamRun",
@@ -205,9 +219,9 @@ def _validate(snap: SolveSnapshot) -> None:
             f"{', '.join(ENGINES)}",
             details={"code": "compile.unsupported", "engine": snap.engine},
         )
-    if (snap.engine == species_writer.ENGINE) != (snap.species is not None):
+    if (snap.engine in SPECIES_ENGINES) != (snap.species is not None):
         raise CompileInvalid(
-            f"{species_writer.ENGINE} needs a species block, and only it takes one",
+            f"{' and '.join(SPECIES_ENGINES)} need a species block, and only they take one",
             details={"code": "compile.invalid", "engine": snap.engine},
         )
     if not snap.energy:
@@ -217,6 +231,10 @@ def _validate(snap: SolveSnapshot) -> None:
             details={"code": "compile.unsupported", "energy": False},
         )
     _validate_numbers(snap)
+    if gpu_fluid.on_gpu_fluid(snap):
+        gpu_fluid.validate(snap)
+    if gpu_species.on_gpu_species(snap):
+        gpu_species.validate(snap)
     gpu_pressure.validate(snap)
     fluid_thermo.validate(snap)
     turbulence.validate(snap)
@@ -595,20 +613,27 @@ def _fv_schemes(snap: SolveSnapshot) -> Dict:
     """Energy-aware schemes with physical time derivatives for transient runs."""
     energy = fluid_thermo.energy_field(snap)
     convection = "Gauss" if snap.transient else "bounded Gauss"
+    on_gpu = gpu_fluid.on_gpu_fluid(snap)
+    momentum = gpu_fluid.CONVECTION if on_gpu else "linearUpwind grad(U)"
     div_schemes = [
         Entry("default", Word("none")),
-        Entry("div(phi,U)", Raw(f"{convection} linearUpwind grad(U)")),
+        Entry("div(phi,U)", Raw(f"{convection} {momentum}")),
         # multicomponentFluid convects the species and the enthalpy with one scheme, `Yi_h`:
         # bounded (limitedLinear 1) so a mass fraction stays in 0..1 (ADR-0052).
         Entry("div(phi,Yi_h)", Raw(f"{convection} limitedLinear 1"))
         if snap.species is not None
-        else Entry(f"div(phi,{energy})", Raw(f"{convection} {_energy_scheme(snap, energy)}")),
+        else Entry(
+            f"div(phi,{energy})",
+            Raw(f"{convection} {gpu_fluid.CONVECTION if on_gpu else _energy_scheme(snap, energy)}"),
+        ),
         # The kinetic energy in the energy equation: central differencing is what tipped the elbow's
         # tetrahedral mesh into a negative temperature, so a non-orthogonal mesh takes upwind.
         Entry("div(phi,K)", Raw(f"{convection} {'upwind' if snap.non_orthogonal else 'linear'}")),
     ]
     if energy == "e":
-        div_schemes.append(Entry("div(phi,(p|rho))", Raw(f"{convection} upwind")))
+        # gpuFluidFoam reads the pressure work with central differencing only.
+        work = "Gauss linear" if on_gpu else f"{convection} upwind"
+        div_schemes.append(Entry("div(phi,(p|rho))", Raw(work)))
     div_schemes.append(Entry("div(((rho*nuEff)*dev2(T(grad(U)))))", Raw("Gauss linear")))
     base = Dict(
         (
@@ -633,7 +658,8 @@ def _fv_solution(snap: SolveSnapshot) -> Dict:
     hydrostatic = _hydrostatic(snap)
 
     def pressure_solver(final: bool = False) -> Dict:
-        if gpu_pressure.on_gpu(snap):
+        whole_gpu = gpu_fluid.on_gpu_fluid(snap) or gpu_species.on_gpu_species(snap)
+        if gpu_pressure.on_gpu(snap) and not whole_gpu:
             return Dict(gpu_pressure.gpu_solver(snap, 1e-07, 0 if final else 0.1))
         return Dict(
             (
@@ -641,6 +667,9 @@ def _fv_solution(snap: SolveSnapshot) -> Dict:
                 Entry("smoother", Word("GaussSeidel")),
                 Entry("tolerance", 1e-07),
                 Entry("relTol", 0 if final else 0.1),
+                # gpuFluidFoam (p_rgh) and gpuSpeciesFoam (p) solve with AmgX or their own
+                # gpuAMG and do not read the solver's name (as gpuSimpleFoam, ADR-0054).
+                *((gpu_fluid.gpu_amg(snap),) if whole_gpu else ()),
             )
         )
 
@@ -686,7 +715,13 @@ def _fv_solution(snap: SolveSnapshot) -> Dict:
             Entry("pRefCell", 0),
             Entry("pRefValue", snap.p_ref if fluid_thermo.is_gas(snap) else 0),
         ]
-    if snap.transient:
+    if gpu_fluid.on_gpu_fluid(snap):
+        # One outer corrector is all gpuFluidFoam runs: PISO.
+        pimple += [Entry("nOuterCorrectors", 1), Entry("nCorrectors", gpu_fluid.CORRECTORS)]
+    elif gpu_species.on_gpu_species(snap):
+        # And all gpuSpeciesFoam runs (it refuses more, measured).
+        pimple += [Entry("nOuterCorrectors", 1), Entry("nCorrectors", gpu_species.CORRECTORS)]
+    elif snap.transient:
         pimple += [Entry("nOuterCorrectors", 2), Entry("nCorrectors", 2)]
     else:
         pimple.append(
@@ -781,11 +816,17 @@ def _volume_field(dims: Raw, internal: Raw, boundary: Dict) -> Dict:
 
 
 def _velocity(snap: SolveSnapshot) -> Dict:
-    """`0/U`: the incompressible writer's velocity table, unchanged."""
+    """`0/U`: the incompressible writer's velocity table, unchanged; for gpuSpeciesFoam a volume-
+    flow inlet is its mean velocity (`gpu_species.fixed_velocity`), as the snapshot gives the
+    other GPU engines."""
+    on_gpu = gpu_species.on_gpu_species(snap)
     return _volume_field(
         _DIMS_VELOCITY,
         start_velocity(snap),
-        _boundary(snap, lambda c: velocity_field(c, snap.rho)),
+        _boundary(
+            snap,
+            lambda c: velocity_field(gpu_species.fixed_velocity(c) if on_gpu else c, snap.rho),
+        ),
     )
 
 

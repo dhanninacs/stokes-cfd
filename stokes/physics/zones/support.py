@@ -8,6 +8,7 @@
 | gpuSimpleFoam, SIMPLE or coupled, one region | no | yes | no | `gpuSimpleFoam.C`, fvModels |
 | either, several regions | in solids only | no | no | `conjugateEnergy.C`, heat sources |
 | OpenFOAM 14 free surface | no | no | no | not tried with two fluids (ADR-0059) |
+| gpuFluidFoam, gpuVoFFoam, gpuSpeciesFoam | no | no | no | each refuses `fvModels` (README) |
 | the adjoint | no | no | no | neither program's adjoint equations have the terms |
 
 coupledSimpleFoam neither assembles nor warns about a rotating frame, so a case with one would run
@@ -27,7 +28,7 @@ WORDS: dict[str, str] = {
     ROTATING_ZONE: "a rotating zone",
 }
 _OPENFOAM = ("of14.fluid", "of14.multicomponentFluid")
-_POROUS_ONLY = ("coupled.simple", "coupled.gpu", "gpu.simple")
+_POROUS_ONLY = ("coupled.simple", "coupled.gpu", "gpu.simple", "gpu.pimple")
 _NAMES: dict[str, str] = {
     "of14.incompressibleFluid": "The OpenFOAM 14 incompressible engine",
     "of14.incompressibleVoF": "The free-surface engine",
@@ -35,6 +36,11 @@ _NAMES: dict[str, str] = {
     "coupled.simple": "The coupled engine (coupledSimpleFoam)",
     "coupled.gpu": "The coupled GPU engine (gpuSimpleFoam)",
     "gpu.simple": "The GPU engine (gpuSimpleFoam)",
+    "gpu.pimple": "The transient GPU engine (gpuPimpleFoam)",
+    "gpu.fluid": "The buoyant GPU engine (gpuFluidFoam)",
+    "gpu.vof": "The free-surface GPU engine (gpuVoFFoam)",
+    "gpu.species": "The species GPU engine (gpuSpeciesFoam)",
+    "gpu.adjoint": "The adjoint GPU engine (gpuAdjointFoam)",
 }
 _ALTERNATIVE = "choose an OpenFOAM 14 engine"
 

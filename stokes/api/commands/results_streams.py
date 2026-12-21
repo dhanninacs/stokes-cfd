@@ -302,7 +302,7 @@ def results_streams(
     density is known, with the solver's p/rho under `kinematic`. Flows are in each
     opening's own direction (the module's sign convention)."""
     from stokes.api.commands.run import _store
-    from stokes.engines.free_surface import FREE_SURFACE_ENGINE
+    from stokes.engines.free_surface import FREE_SURFACE_ENGINES
     from stokes.run.pressure import KINEMATIC_ENGINES, PASCAL, known_density
 
     store = _store(ctx)
@@ -326,7 +326,7 @@ def results_streams(
     # passive temperature too: called kg/s and Pa, a water stream's duty was a thousand times too
     # small. Several regions are the multi-region writer's case and read as before.
     kinematic = str(status.get("engine") or "") in KINEMATIC_ENGINES and len(openings) < 2
-    volume = kinematic or str(status.get("engine") or "") == FREE_SURFACE_ENGINE
+    volume = kinematic or str(status.get("engine") or "") in FREE_SURFACE_ENGINES
     density = known_density(store.record(str(status.get("id") or "") or None))
     energy = str(status.get("engine") or "") != "of14.incompressibleFluid"
     streams: list[dict[str, Any]] = []

@@ -62,7 +62,7 @@ from stokes.compile.snapshot import (
     SpeciesCase,
 )
 from stokes.cores import core_count
-from stokes.engines.catalogue import SPECIES_ENGINE, kinds_for
+from stokes.engines.catalogue import ADJOINT_ENGINES, SPECIES_ENGINES, kinds_for
 from stokes.engines.model import RELAXATION_PARAMS
 from stokes.run.errors import SolveInvalid, SolvePartExcluded
 from stokes.run.flow_conditions import (
@@ -168,7 +168,7 @@ def build_region_snapshot(
         params["energy"] = energy
     if engine:
         params["engine"] = engine
-    species_on = params.get("engine") == SPECIES_ENGINE
+    species_on = params.get("engine") in SPECIES_ENGINES
     if species_on:
         params["energy"] = True  # the species engine always solves energy (ADR-0052 decision 1)
     energy = bool(params.get("energy"))
@@ -303,7 +303,7 @@ def _species_molar_mass(species: SpeciesCase) -> float:
 def _adjoint_fields(params: dict[str, Any]) -> dict[str, Any]:
     """The adjoint's objective and outlets (ADR-0041), read only for the adjoint engine so another
     engine's snapshot, and its basis, never carry them."""
-    if params.get("engine") != "of14.adjoint":
+    if params.get("engine") not in ADJOINT_ENGINES:
         return {}
     objective = str(params.get("adjoint_objective") or "pressure_loss")
     outlets = params.get("adjoint_outlets") or []
@@ -1298,6 +1298,13 @@ def solve_basis(snap: SolveSnapshot, mesh_basis: str, mesh_job: str, engine_stri
         fluid_writer.ENGINE: fluid_writer.WRITER_VERSION,
         species_writer.ENGINE: f"{fluid_writer.WRITER_VERSION}+species/1",
         free_surface_writer.ENGINE: free_surface_writer.WRITER_VERSION,
+        # ADR-0062 M4: the GPU twins are written by the same two writers (the engine id is in
+        # the basis besides, so a twin's run is never taken for its CPU engine's).
+        "gpu.fluid": fluid_writer.WRITER_VERSION,
+        "gpu.vof": free_surface_writer.WRITER_VERSION,
+        # ADR-0062 M4b: the same for the species twin; the adjoint twin keeps the default, as
+        # `of14.adjoint` does.
+        "gpu.species": f"{fluid_writer.WRITER_VERSION}+species/1",
         coupled_writer.ENGINE: coupled_writer.WRITER_VERSION,
         coupled_writer.GPU_ENGINE: coupled_writer.WRITER_VERSION,
     }.get(snap.engine, WRITER_VERSION)
