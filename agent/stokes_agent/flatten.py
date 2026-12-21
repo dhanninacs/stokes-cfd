@@ -277,7 +277,8 @@ class _Search:
             (pyramid < self.pyramid0 - 0.5 * np.abs(self.pyramid0))
             | (volume < self.volume0 - 0.5 * np.abs(self.volume0)),
         )
-        return np.where(worse)[0]
+        found: np.ndarray = np.where(worse)[0]
+        return found
 
     def points_of(self, cell: int) -> np.ndarray:
         """The moving points a cell holds, as indices into the movable points."""
