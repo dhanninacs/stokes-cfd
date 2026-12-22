@@ -64,10 +64,11 @@ def _refuse(
     message: str,
     alternative: str = "choose the OpenFOAM 14 incompressible engine",
     engine: str = ENGINE,
+    program: str = APPLICATION,
     **details: object,
 ) -> CompileUnsupported:
     return CompileUnsupported(
-        f"gpuSimpleFoam {message}; {alternative}",
+        f"{program} {message}; {alternative}",
         details={"code": "compile.unsupported", "engine": engine, **details},
     )
 
@@ -78,11 +79,14 @@ def validate_patches(
     engine: str = ENGINE,
     coupled: bool = False,
     initial: InitialFields | None = None,
+    program: str = APPLICATION,
+    time_varying: bool = False,
 ) -> None:
     """Refuse a boundary gpuSimpleFoam cannot read, in either of its modes (SIMPLE, or coupled
     for the `coupled.gpu` engine, ADR-0055): its condition kinds, its patch types, an inlet that
-    faces several ways, and values that vary in time."""
-    refuse_openfoam_only(patches, initial, "gpuSimpleFoam", alternative, engine)
+    faces several ways, and values that vary in time. gpuPimpleFoam (`time_varying`, ADR-0061)
+    reads the same, and an inlet velocity or outlet pressure that varies in time besides."""
+    refuse_openfoam_only(patches, initial, program, alternative, engine)
     kinds = COUPLED_KINDS if coupled else KINDS
     patch_types = COUPLED_PATCH_TYPES if coupled else PATCH_TYPES
     for c in patches:
@@ -91,6 +95,7 @@ def validate_patches(
                 f"has no condition for the {c.kind} boundary {c.name!r}",
                 alternative,
                 engine,
+                program,
                 patch=c.name,
             )
         if c.patch_type not in patch_types:
@@ -98,6 +103,7 @@ def validate_patches(
                 f"does not read {c.patch_type} patches ({c.name!r})",
                 alternative,
                 engine,
+                program,
                 patch=c.name,
             )
         if c.kind == "velocity_inlet" and c.normal_speed is not None:
@@ -105,13 +111,16 @@ def validate_patches(
                 f"takes an inlet velocity as one vector; {c.name!r} faces several ways",
                 alternative,
                 engine,
+                program,
                 patch=c.name,
             )
-        if c.velocity_profile is not None or c.pressure_profile is not None:
+        varies = c.velocity_profile is not None or c.pressure_profile is not None
+        if varies and not time_varying:
             raise _refuse(
                 f"takes constant boundary values; {c.name!r} varies in time",
                 alternative,
                 engine,
+                program,
                 patch=c.name,
             )
 

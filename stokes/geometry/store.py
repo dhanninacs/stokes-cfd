@@ -1713,6 +1713,15 @@ def _box(value: Any) -> tuple[Vec3, Vec3] | None:  # Any: a stored bbox paramete
     return ((x0, y0, z0), (x1, y1, z1))
 
 
+def _xyz(value: Any) -> tuple[float, float, float]:  # Any: a JSON triple, or None
+    """A stored point or vector as three floats; the origin when it is missing.
+
+    ``tuple(entry.get(...))`` read as ``tuple[float | Any, ...]`` with newer numpy stubs, which
+    is not a 3-tuple; this says what the record holds."""
+    x, y, z = value or (0.0, 0.0, 0.0)
+    return (float(x), float(y), float(z))
+
+
 def _pack_topology_answer(answer: dict[str, Any]) -> bytes:  # Any: JSON + a binary frame
     """Repack a worker topology answer (its header plus its one points frame) for the endpoint.
 
@@ -1750,10 +1759,10 @@ def _pack_topology_answer(answer: dict[str, Any]) -> bytes:  # Any: JSON + a bin
             TopoEdge(
                 edge_id=int(entry.get("id", index)),
                 length=float(entry.get("length") or 0.0),
-                centre=tuple(entry.get("centre") or (0.0, 0.0, 0.0)),
-                start=tuple(entry.get("start") or (0.0, 0.0, 0.0)),
-                end=tuple(entry.get("end") or (0.0, 0.0, 0.0)),
-                tangent=tuple(entry.get("tangent") or (0.0, 0.0, 0.0)),
+                centre=_xyz(entry.get("centre")),
+                start=_xyz(entry.get("start")),
+                end=_xyz(entry.get("end")),
+                tangent=_xyz(entry.get("tangent")),
                 curve=str(entry.get("curve") or ""),
                 points=points.astype(np.float32, copy=False),
                 pickable=bool(entry.get("pickable", True)),
@@ -1764,7 +1773,7 @@ def _pack_topology_answer(answer: dict[str, Any]) -> bytes:  # Any: JSON + a bin
     vertices = [
         TopoVertex(
             vertex_id=int(entry.get("id", index)),
-            position=tuple(entry.get("position") or (0.0, 0.0, 0.0)),
+            position=_xyz(entry.get("position")),
             degree=int(entry.get("degree") or 0),
             edge_ids=tuple(int(e) for e in entry.get("edges") or ()),
             edge_lengths=tuple(float(x) for x in entry.get("lengths") or ()),
@@ -1789,7 +1798,7 @@ def _pack_topology_answer(answer: dict[str, Any]) -> bytes:  # Any: JSON + a bin
             TopoFace(
                 face_id=int(entry.get("id", index)),
                 area=float(entry.get("area") or 0.0),
-                centroid=tuple(entry.get("centroid") or (0.0, 0.0, 0.0)),
+                centroid=_xyz(entry.get("centroid")),
             )
             for index, entry in enumerate(answer.get("faceSizes") or [])
             if isinstance(entry, dict)
@@ -1797,7 +1806,7 @@ def _pack_topology_answer(answer: dict[str, Any]) -> bytes:  # Any: JSON + a bin
         solids=[
             TopoSolid(
                 volume=float(entry.get("volume") or 0.0),
-                centroid=tuple(entry.get("centroid") or (0.0, 0.0, 0.0)),
+                centroid=_xyz(entry.get("centroid")),
                 area=float(entry.get("area") or 0.0),
             )
             for entry in (answer.get("solids") or [])

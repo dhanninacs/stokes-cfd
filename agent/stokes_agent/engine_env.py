@@ -94,6 +94,17 @@ UTILITIES: tuple[str, ...] = (
     # ADR-0054: gpuSimpleFoam, the incompressible SIMPLE iteration on the GPU; FoamWin's is
     # `bin/amgx` (native_env), a Linux build is in the user's OpenFOAM tree.
     "gpuSimpleFoam",
+    # ADR-0061: gpuPimpleFoam, its transient (PISO) build, found the same way.
+    "gpuPimpleFoam",
+    # ADR-0062: the same repository's buoyant and two-phase builds (`foamRun -solver fluid` and
+    # `-solver incompressibleVoF` on the GPU). Experimental there and no engine writes for them
+    # yet; listed so a host's probe says whether it has them.
+    "gpuFluidFoam",
+    "gpuVoFFoam",
+    # ADR-0062 M4b: its species and adjoint builds (`foamRun -solver multicomponentFluid` for
+    # inert species, and `adjointShapeOptimisationFoam`, on the GPU). Experimental there.
+    "gpuSpeciesFoam",
+    "gpuAdjointFoam",
     # ADR-0052: the species engine's first step turns the staged CHEMKIN mechanism into
     # `constant/reactions` and `constant/thermo`.
     "chemkinToFoam",
@@ -548,6 +559,59 @@ _MISSING: dict[str, tuple[str, str]] = {
         "gpuSimpleFoam is not installed on this host. Build it from "
         "github.com/dhanninacs/gpuSimpleFoam (./Allwmake with OpenFOAM 14, CUDA 12 and AmgX), "
         "then restart Stokes. Or choose the OpenFOAM 14 incompressible engine.",
+    ),
+    # ADR-0061: gpuPimpleFoam.
+    "gpuPimpleFoam": (
+        "gpuPimpleFoam is not in this FoamWin install (bin/amgx), or the CUDA 12 runtime was not "
+        "found: it needs a FoamWin that ships bin/amgx/gpuPimpleFoam.exe and CUDA_PATH, "
+        "FOAMWIN_CUDA_BIN or the nvidia-*-cu12 pip wheels. Install them, or choose the OpenFOAM "
+        "14 incompressible engine.",
+        "gpuPimpleFoam is not installed on this host. Build it from "
+        "github.com/dhanninacs/gpuSimpleFoam (./Allwmake with OpenFOAM 14, CUDA 12 and AmgX "
+        "builds gpuSimpleFoam and gpuPimpleFoam), then restart Stokes. Or choose the OpenFOAM 14 "
+        "incompressible engine.",
+    ),
+    # ADR-0062: gpuFluidFoam and gpuVoFFoam, built by the same repository.
+    "gpuFluidFoam": (
+        "gpuFluidFoam is not in this FoamWin install (bin/amgx), or the CUDA 12 runtime was not "
+        "found: it needs a FoamWin that ships bin/amgx/gpuFluidFoam.exe and CUDA_PATH, "
+        "FOAMWIN_CUDA_BIN or the nvidia-*-cu12 pip wheels. Install them, or choose the OpenFOAM "
+        "14 thermal engine.",
+        "gpuFluidFoam is not installed on this host. Build it from "
+        "github.com/dhanninacs/gpuSimpleFoam (./Allwmake with OpenFOAM 14, CUDA 12 and AmgX "
+        "builds it beside gpuSimpleFoam), then restart Stokes. Or choose the OpenFOAM 14 thermal "
+        "engine.",
+    ),
+    "gpuVoFFoam": (
+        "gpuVoFFoam is not in this FoamWin install (bin/amgx), or the CUDA 12 runtime was not "
+        "found: it needs a FoamWin that ships bin/amgx/gpuVoFFoam.exe and CUDA_PATH, "
+        "FOAMWIN_CUDA_BIN or the nvidia-*-cu12 pip wheels. Install them, or choose the OpenFOAM "
+        "14 free-surface engine.",
+        "gpuVoFFoam is not installed on this host. Build it from "
+        "github.com/dhanninacs/gpuSimpleFoam (./Allwmake with OpenFOAM 14, CUDA 12 and AmgX "
+        "builds it beside gpuSimpleFoam), then restart Stokes. Or choose the OpenFOAM 14 "
+        "free-surface engine.",
+    ),
+    # ADR-0062 M4b: gpuSpeciesFoam and gpuAdjointFoam, built by the same repository.
+    "gpuSpeciesFoam": (
+        "gpuSpeciesFoam is not in this FoamWin install (bin/amgx), or the CUDA 12 runtime was not "
+        "found: it needs a FoamWin that ships bin/amgx/gpuSpeciesFoam.exe and CUDA_PATH, "
+        "FOAMWIN_CUDA_BIN or the nvidia-*-cu12 pip wheels. Install them, or choose the OpenFOAM "
+        "14 species engine.",
+        "gpuSpeciesFoam is not installed on this host. Build it from "
+        "github.com/dhanninacs/gpuSimpleFoam (./Allwmake with OpenFOAM 14, CUDA 12 and AmgX "
+        "builds it beside gpuSimpleFoam), then restart Stokes. Or choose the OpenFOAM 14 species "
+        "engine.",
+    ),
+    "gpuAdjointFoam": (
+        "gpuAdjointFoam is not in this FoamWin install (bin/amgx), or the CUDA 12 runtime was not "
+        "found: it needs a FoamWin that ships bin/amgx/gpuAdjointFoam.exe and CUDA_PATH, "
+        "FOAMWIN_CUDA_BIN or the nvidia-*-cu12 pip wheels. Install them, or choose the OpenFOAM "
+        "14 adjoint engine.",
+        "gpuAdjointFoam is not installed on this host. Build it from "
+        "github.com/dhanninacs/gpuSimpleFoam (./Allwmake with OpenFOAM 14, CUDA 12 and AmgX "
+        "builds it beside gpuSimpleFoam), then restart Stokes. Or choose the OpenFOAM 14 adjoint "
+        "engine.",
     ),
     # ADR-0053: coupledSimpleFoam's GPU chemistry model for the species engine.
     "libgpuChemistry": (

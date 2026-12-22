@@ -75,7 +75,9 @@ def faces_of(mesh: PartMesh) -> tuple[dict[int, Face], float]:
         size = float(np.linalg.norm(vector))
         normal = vector / size if size > 0 else np.zeros(3)
         centre = moment / area if area > 0 else np.zeros(3)
-        out[face] = Face(tuple(centre.tolist()), tuple(normal.tolist()), area)
+        cx, cy, cz = (float(v) for v in centre)
+        nx, ny, nz = (float(v) for v in normal)
+        out[face] = Face((cx, cy, cz), (nx, ny, nz), area)
     extent = float((np.max(highs, axis=0) - np.min(lows, axis=0)).max())
     return out, extent
 

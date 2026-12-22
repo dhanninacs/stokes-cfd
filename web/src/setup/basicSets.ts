@@ -16,10 +16,10 @@
  */
 import type { ConditionKind, NodeSummary, ParamSchema } from "../api/types";
 import { boundaryFieldSplit, formFields, hiddenByPhysics, switchesFor, type PhysicsContext } from "../panels/conditions";
-import { FREE_SURFACE_ENGINE, regionBasics, regionFieldApplies } from "../panels/freeSurfaceModel";
+import { isFreeSurfaceEngine, regionBasics, regionFieldApplies } from "../panels/freeSurfaceModel";
 import type { Role } from "../panels/meshTaskPages/bodiesModel";
 import { radiationOn } from "../panels/radiationModel";
-import { BASIC_MESH, BASIC_SOLVER, SPECIES_BASIC, SPECIES_ENGINE, meshSettingIncluded, solverSettingIncluded } from "../panels/settingsPresentation";
+import { BASIC_MESH, BASIC_SOLVER, SPECIES_BASIC, isSpeciesEngine, meshSettingIncluded, solverSettingIncluded } from "../panels/settingsPresentation";
 
 /** The boundary kinds the guided card offers and the Details pane names, by the catalogue's id. */
 export const KIND_WORDS: Readonly<Record<string, string>> = {
@@ -97,9 +97,9 @@ function child(node: NodeSummary | null | undefined, path: string): NodeSummary 
 
 /** A solver settings node's own params as a context; the defaults for what they leave out. */
 export function setupContextOf(params: Record<string, unknown>): SetupContext {
-  const species = params.engine === SPECIES_ENGINE;
+  const species = isSpeciesEngine(params.engine);
   return {
-    ...(params.engine === FREE_SURFACE_ENGINE ? { twoFluids: true } : {}),
+    ...(isFreeSurfaceEngine(params.engine) ? { twoFluids: true } : {}),
     // The species engine always solves the energy equation (`solve.configure` sets it).
     energy: params.energy === true || species,
     species,
@@ -221,7 +221,7 @@ export function visibleFields(
   const basic = new Set(BASIC[type] ?? []);
   // The species engine's essentials are Basic while it is chosen (ADR-0052): without them the run
   // page showed only the iteration limit, and the mechanism and initial mixture hid under Advanced.
-  if (type === "solver_settings" && params.engine === SPECIES_ENGINE) for (const name of SPECIES_BASIC) basic.add(name);
+  if (type === "solver_settings" && isSpeciesEngine(params.engine)) for (const name of SPECIES_BASIC) basic.add(name);
   if (type === "region" && ctx.twoFluids === true) for (const name of regionBasics(params)) basic.add(name);
   const applies = appliesFor(type, params, ctx);
   for (const name of names) out[name] = !applies(name) ? "hidden" : basic.has(name) ? "basic" : "advanced";

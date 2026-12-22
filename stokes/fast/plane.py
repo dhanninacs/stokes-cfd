@@ -76,6 +76,8 @@ def _positions(
     first = (ga + 0.5 + shift_a) * dx
     second = (gb + 0.5 + shift_b) * dx
     level = np.full_like(ga, (plane + 0.5) * dx)
+    # Declared: the branches give arrays of different float dtypes, and the first must not decide.
+    xyz: tuple[np.ndarray, np.ndarray, np.ndarray]
     if axis == 0:
         xyz = (ox + level, oy + first, oz + second)
     elif axis == 1:

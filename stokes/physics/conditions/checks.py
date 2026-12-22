@@ -609,21 +609,21 @@ def _energy_solved(project: Any) -> bool:
 
 
 def _species_solved(project: Any) -> bool:
-    """Whether `/solver/settings` runs the species engine (ADR-0052)."""
-    from stokes.compile.of14.species import ENGINE
+    """Whether `/solver/settings` runs a species engine (ADR-0052, ADR-0062 M4b)."""
+    from stokes.engines.catalogue import solves_species
     from stokes.engines.model import SETTINGS_PATH
 
     settings = project.find(SETTINGS_PATH)
-    return settings is not None and settings.params.get("engine") == ENGINE
+    return settings is not None and solves_species(str(settings.params.get("engine") or ""))
 
 
 def _free_surface(project: Any) -> bool:
     """Whether `/solver/settings` runs two fluids with a free surface (ADR-0059)."""
-    from stokes.compile.two_phase import ENGINE
+    from stokes.compile.two_phase import ENGINES
     from stokes.engines.model import SETTINGS_PATH
 
     settings = project.find(SETTINGS_PATH)
-    return settings is not None and settings.params.get("engine") == ENGINE
+    return settings is not None and settings.params.get("engine") in ENGINES
 
 
 def _turbulence_solved(project: Any) -> bool:

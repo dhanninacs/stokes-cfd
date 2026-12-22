@@ -220,6 +220,14 @@ ALLOWED_FLAGS: dict[str, dict[str, FlagSpec]] = {
     # ADR-0054: gpuSimpleFoam takes nothing; the case directory is its whole input, its coupled
     # mode (`COUPLED` in fvSolution) and a foamMultiRun case included (ADR-0055).
     "gpuSimpleFoam": {},
+    # ADR-0061: gpuPimpleFoam, the same: no argument.
+    "gpuPimpleFoam": {},
+    # ADR-0062: gpuFluidFoam and gpuVoFFoam, the same: no argument.
+    "gpuFluidFoam": {},
+    "gpuVoFFoam": {},
+    # ADR-0062 M4b: gpuSpeciesFoam and gpuAdjointFoam, the same: no argument.
+    "gpuSpeciesFoam": {},
+    "gpuAdjointFoam": {},
     # **Only the final fields**: the coupled run's monitors are the `controlDict` functions,
     # evaluated once on the last time (`-func`/`-funcs` would let a job name any function object).
     "foamPostProcess": {

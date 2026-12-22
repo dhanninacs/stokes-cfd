@@ -164,6 +164,17 @@ ALLOWED_UTILITIES = frozenset(
         # **gpuSimpleFoam** (ADR-0054): reads the incompressible case and takes no argument; one
         # process. It runs the `controlDict` functions itself, as foamRun does.
         "gpuSimpleFoam",
+        # **gpuPimpleFoam** (ADR-0061): its transient build; the same, no argument, one process.
+        "gpuPimpleFoam",
+        # **gpuFluidFoam and gpuVoFFoam** (ADR-0062): the same repository's buoyant and two-phase
+        # builds; each reads the case directory and takes no argument, one process. No engine
+        # writes a case for them yet.
+        "gpuFluidFoam",
+        "gpuVoFFoam",
+        # **gpuSpeciesFoam and gpuAdjointFoam** (ADR-0062 M4b): its species and adjoint builds;
+        # the same, no argument, one process. `gpu.species` and `gpu.adjoint` write their cases.
+        "gpuSpeciesFoam",
+        "gpuAdjointFoam",
         "foamPostProcess",
         # **Species and combustion** (ADR-0052): the case's CHEMKIN mechanism into OpenFOAM's
         # `constant/reactions` and `constant/thermo`; its five paths are pinned (`flags.py`).

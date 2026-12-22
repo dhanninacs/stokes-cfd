@@ -47,6 +47,7 @@ from stokes.compile.of14 import viscosity as viscosity_writer
 from stokes.compile.of14 import vof as free_surface_writer
 from stokes.compile.of14 import write as solve_write
 from stokes.compile.of14 import zones as zone_writer
+from stokes.compile.two_phase import ENGINES as FREE_SURFACE_ENGINES
 from stokes.log import fields, get_logger
 from stokes.run import staging
 from stokes.run.errors import SolveInvalid
@@ -675,11 +676,11 @@ def _engine_case(  # noqa: PLR0911 - one return per writer
         return multi_region.write(snap), multi_region.steps(snap, snap.region_order)
     if snap.engine in fluid_writer.ENGINES:
         return fluid_writer.write(snap), fluid_writer.steps(snap)
-    if snap.engine == adjoint_writer.ENGINE:
+    if snap.engine in adjoint_writer.ENGINES:
         return adjoint_writer.write_adjoint(snap), adjoint_writer.adjoint_steps(snap)
     if snap.engine in coupled_writer.ENGINES:
         return coupled_writer.write(snap), coupled_writer.steps(snap)
-    if snap.engine == free_surface_writer.ENGINE:
+    if snap.engine in FREE_SURFACE_ENGINES:
         return free_surface_writer.write(snap), free_surface_writer.steps(snap)
     return solve_write(snap), solve_steps(snap)
 
@@ -697,6 +698,16 @@ EXECUTORS: dict[str, type[FoamRunExecutor]] = {
     coupled_writer.GPU_ENGINE: FoamRunExecutor,
     # ADR-0054: gpuSimpleFoam runs the incompressible writer's case (`case_for`).
     "gpu.simple": FoamRunExecutor,
+    # ADR-0061: gpuPimpleFoam runs the incompressible writer's transient case.
+    "gpu.pimple": FoamRunExecutor,
+    # ADR-0062 M4: gpuFluidFoam runs the fluid writer's closed Boussinesq case, gpuVoFFoam the
+    # free-surface writer's.
+    "gpu.fluid": FoamRunExecutor,
+    "gpu.vof": FoamRunExecutor,
+    # ADR-0062 M4b: gpuSpeciesFoam runs the species writer's inert case, gpuAdjointFoam the
+    # adjoint writer's pressure-loss case.
+    "gpu.species": FoamRunExecutor,
+    "gpu.adjoint": FoamRunExecutor,
     # ADR-0038: the adjoint case runs like any other; only its writer differs (`case_for`).
     "of14.adjoint": FoamRunExecutor,
 }

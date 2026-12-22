@@ -142,6 +142,14 @@ def test_current_profile_lists_are_unchanged() -> None:
         "coupledSimpleFoamAmgX",
         # ADR-0054: gpuSimpleFoam, the incompressible case on one GPU; no arguments.
         "gpuSimpleFoam",
+        # ADR-0061: gpuPimpleFoam, its transient build; no arguments.
+        "gpuPimpleFoam",
+        # ADR-0062: gpuFluidFoam and gpuVoFFoam, the buoyant and two-phase builds; no arguments.
+        "gpuFluidFoam",
+        "gpuVoFFoam",
+        # ADR-0062 M4b: gpuSpeciesFoam and gpuAdjointFoam, the species and adjoint builds.
+        "gpuSpeciesFoam",
+        "gpuAdjointFoam",
         "foamPostProcess",
         "chemkinToFoam",  # ADR-0052: the species engine's mechanism conversion
         "potentialFoam",  # ADR-0022 addendum 2026-12-15: a solve's start; arguments pinned

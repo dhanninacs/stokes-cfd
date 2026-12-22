@@ -161,6 +161,35 @@ def test_foamwin_win17_names_gpu_amg_and_gpu_simple_foam(
     assert tools["gpuSimpleFoam"] == str(folder / "gpuSimpleFoam.exe")
 
 
+def test_gpu_pimple_foam_is_named_beside_its_library_with_cuda(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """gpuPimpleFoam.exe (ADR-0061) is a tool only beside gpuSimple.dll and with the CUDA runtime
+    found, as gpuSimpleFoam is; a bin/amgx holding only it still goes on the run's PATH."""
+    from stokes_agent.native_env import _gpu_build
+
+    _cuda(tmp_path, monkeypatch)
+    folder = tmp_path / "amgx"
+    folder.mkdir()
+    (folder / "gpuPimpleFoam.exe").write_bytes(b"")
+    tools: dict[str, str] = {}
+    _gpu_build(tmp_path, tools)
+    assert "gpuPimpleFoam" not in tools
+    (folder / "gpuSimple.dll").write_bytes(b"")  # the program needs its library beside it
+    found = _gpu_build(tmp_path, tools)
+    assert tools == {"gpuPimpleFoam": str(folder / "gpuPimpleFoam.exe")}
+    assert str(folder) in found
+
+
+def test_gpu_pimple_foam_is_a_known_program_with_no_arguments() -> None:
+    from stokes_agent import flags, jobs
+    from stokes_agent.engine_env import UTILITIES
+
+    assert "gpuPimpleFoam" in UTILITIES
+    assert "gpuPimpleFoam" in jobs.ALLOWED_UTILITIES
+    assert flags.ALLOWED_FLAGS["gpuPimpleFoam"] == {}
+
+
 def test_a_parallel_gpu_pressure_runs_on_win17_and_loads_bare_library_names(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

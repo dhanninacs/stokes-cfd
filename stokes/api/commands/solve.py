@@ -19,9 +19,17 @@ from __future__ import annotations
 from typing import Any
 
 from stokes.api.registry import CommandContext, ParamDef, command
-from stokes.engines.catalogue import ENERGY_ENGINE, ENGINES, SPECIES_ENGINE, solves_energy
+from stokes.engines.catalogue import (
+    ENERGY_ENGINE,
+    ENGINES,
+    GPU_FLUID_ENGINE,
+    GPU_SPECIES_ENGINE,
+    SPECIES_ENGINES,
+    THERMAL_ENGINES,
+    solves_energy,
+)
 from stokes.engines.catalogue import engine as find_engine
-from stokes.engines.free_surface import FREE_SURFACE_ENGINE, with_free_surface_settings
+from stokes.engines.free_surface import FREE_SURFACE_ENGINES, with_free_surface_settings
 from stokes.engines.model import SETTINGS_PATH, SOLVER_PATH
 from stokes.errors import ValidationError
 from stokes.model.ids import stable_id
@@ -82,8 +90,11 @@ def _params(values: dict[str, Any] | None, engine: str | None) -> dict[str, Any]
     if "engine" in out:
         out["engine"] = find_engine(str(out["engine"])).id
         if "energy" not in out:
-            out["energy"] = out["engine"] in (ENERGY_ENGINE, SPECIES_ENGINE)
-        if out["engine"] != ENERGY_ENGINE and "density_model" not in out:
+            out["energy"] = out["engine"] in (*THERMAL_ENGINES, *SPECIES_ENGINES)
+        if out["engine"] == GPU_FLUID_ENGINE:
+            # the one density law gpuFluidFoam's engine takes (`compile.of14.gpu_fluid`)
+            out.setdefault("density_model", "Boussinesq")
+        elif out["engine"] != ENERGY_ENGINE and "density_model" not in out:
             out["density_model"] = "constant"
         find_engine(str(out["engine"]))  # raises SolveInvalid for an unknown id
     if "iterations" in out and int(out["iterations"]) < 1:
@@ -120,7 +131,7 @@ def _refuse_thermal_without_energy(wanted: dict[str, Any], current: dict[str, An
     """
     energy_on = bool(wanted.get("energy", current.get("energy", False)))
     named = [name for name in THERMAL_ONLY if name in wanted]
-    if wanted.get("engine", current.get("engine")) == FREE_SURFACE_ENGINE:
+    if wanted.get("engine", current.get("engine")) in FREE_SURFACE_ENGINES:
         named = [name for name in named if name != "gravity"]  # it shapes the surface (ADR-0059)
     if named and not energy_on:
         raise SolveInvalid(
@@ -568,15 +579,25 @@ def _model_findings(settings: Any) -> list[dict[str, Any]]:  # Any: model node
         ):
             message = "Perfect-gas compressible flow requires the fluid engine and energy equation"
         elif params.get("density_model", "constant") == "Boussinesq" and (
-            spec.id != ENERGY_ENGINE or not params.get("energy")
+            spec.id not in THERMAL_ENGINES or not params.get("energy")
         ):
             message = "Boussinesq buoyancy requires the fluid engine and energy equation"
-        elif spec.id == ENERGY_ENGINE and not params.get("energy"):
+        elif spec.id in THERMAL_ENGINES and not params.get("energy"):
             message = "The fluid engine requires the energy equation"
-        elif spec.id == FREE_SURFACE_ENGINE and not params.get("transient", False):
+        elif spec.id in FREE_SURFACE_ENGINES and not params.get("transient", False):
             message = "A free surface needs a transient simulation; enable Transient simulation"
-        elif spec.id == SPECIES_ENGINE and _species_message(params, turbulence.family):
+        elif spec.id == GPU_FLUID_ENGINE and not params.get("transient", False):
+            message = (
+                "gpuFluidFoam's engine runs transient cases only; enable Transient simulation, "
+                "or choose the OpenFOAM 14 thermal engine"
+            )
+        elif spec.id in SPECIES_ENGINES and _species_message(params, turbulence.family):
             message = _species_message(params, turbulence.family)
+        elif spec.id == GPU_SPECIES_ENGINE and not params.get("transient", False):
+            message = (
+                "gpuSpeciesFoam's engine runs transient cases only; enable Transient simulation, "
+                "or choose the OpenFOAM 14 species engine"
+            )
         else:
             return []
     return [

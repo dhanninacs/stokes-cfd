@@ -253,8 +253,8 @@ export async function setFlowModel(model: string): Promise<void> {
   await refreshed(await configureSolve({ values: { turbulence: model } }));
 }
 
-/** The engines that solve a temperature (`stokes/engines/catalogue.py` `ENERGY_ENGINES`): the thermal one, and coupledSimpleFoam's passive scalar (ADR-0044). */
-export const ENERGY_ENGINES: readonly string[] = ["of14.fluid", "coupled.simple", "coupled.gpu"];
+/** The engines that solve a temperature (`stokes/engines/catalogue.py` `ENERGY_ENGINES`): the thermal one, its GPU twin for a closed Boussinesq volume (ADR-0062 M4), and coupledSimpleFoam's passive scalar (ADR-0044). */
+export const ENERGY_ENGINES: readonly string[] = ["of14.fluid", "gpu.fluid", "coupled.simple", "coupled.gpu"];
 
 /**
  * Heat transfer on or off. Turning it on keeps an engine that already solves a temperature

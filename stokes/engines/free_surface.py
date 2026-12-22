@@ -12,12 +12,19 @@ from __future__ import annotations
 from typing import Any
 
 from stokes.compile.two_phase import ENGINE as FREE_SURFACE_ENGINE
+from stokes.compile.two_phase import ENGINES as FREE_SURFACE_ENGINES
+from stokes.compile.two_phase import GPU_ENGINE as GPU_FREE_SURFACE_ENGINE
+from stokes.compile.two_phase import GPU_KINDS as GPU_FREE_SURFACE_KINDS
 from stokes.compile.two_phase import KINDS as FREE_SURFACE_KINDS
 
 __all__ = [
     "ENGINE_SPEC",
     "FREE_SURFACE_ENGINE",
+    "FREE_SURFACE_ENGINES",
     "FREE_SURFACE_KINDS",
+    "GPU_ENGINE_SPEC",
+    "GPU_FREE_SURFACE_ENGINE",
+    "GPU_FREE_SURFACE_KINDS",
     "STANDARD_GRAVITY",
     "with_free_surface_settings",
 ]
@@ -36,11 +43,30 @@ ENGINE_SPEC: dict[str, str] = {
 }
 
 
+#: gpuVoFFoam's entry (ADR-0062 M4): the same case on one GPU, within what that program reads.
+GPU_ENGINE_SPEC: dict[str, str] = {
+    "label": "gpuVoFFoam · Two fluids with a free surface on the GPU (NVIDIA, experimental)",
+    "why": "The free-surface case with its time step on one NVIDIA GPU (gpuVoFFoam): the phase "
+    "fraction, MULES and the PISO flow. Experimental: the program is not on its repository's "
+    "default branch yet, and it has been checked against foamRun on one small case only. Walls, "
+    "openings "
+    "(pressure outlets and inlets) and 2D cases; laminar, one core, a mesh measured orthogonal, "
+    "a contact angle of 90 degrees; no inlets, slip walls or symmetry. Monitors are read after "
+    "the run. Its README has it at 2.8 to 7.8 times eight CPU cores from 145,000 to 580,000 "
+    "cells, and slower than one core below about 10,000. Needs gpuVoFFoam on the host and the "
+    "CUDA 12 runtime.",
+}
+
+
 def with_free_surface_settings(wanted: dict[str, Any], current: Any) -> None:
-    """What choosing the free-surface engine also sets, in place, unless the caller said otherwise:
+    """What choosing a free-surface engine also sets, in place, unless the caller said otherwise:
     a transient run whose time step adapts, the models it cannot combine with off, and gravity when
-    the settings have none (a free surface needs one)."""
-    if wanted.get("engine") != FREE_SURFACE_ENGINE or current.get("engine") == FREE_SURFACE_ENGINE:
+    the settings have none (a free surface needs one). Moving between the two free-surface engines
+    sets nothing."""
+    if (
+        wanted.get("engine") not in FREE_SURFACE_ENGINES
+        or current.get("engine") in FREE_SURFACE_ENGINES
+    ):
         return
     for name, value in (
         ("transient", True),
