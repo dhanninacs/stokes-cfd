@@ -11,7 +11,7 @@ about fifteen minutes plus the cfMesh build.
 Use the **`linux`** branch. It holds everything on `windows` plus the
 Linux engine discovery, OpenMPI handling and the software-rendering switch. The
 only end-to-end Linux run recorded so far is in
-[LINUX-READINESS.md](LINUX-READINESS.md); read it for what is verified.
+[LINUX-READINESS.md](https://github.com/dhanninacs/stokes-cfd/blob/main/docs/LINUX-READINESS.md); read it for what is verified.
 
 > New to this? Do steps 1 to 6 in order, then open [USAGE.md](USAGE.md).
 
@@ -220,7 +220,7 @@ The app log is `~/.stokes/logs/app.log`; look there first when something fails.
 | `npm ci` stops with `EBADENGINE` / "Unsupported engine" | Install Node.js 22.12 or newer (`node --version`). |
 | `pip install -e .` says there is no `pyproject.toml` | You cloned the default `main` branch, which is documentation only. Run `git checkout linux` in the checkout. |
 | `pip install` says the Python is too old | Stokes needs 3.13 or 3.14 (step 1). |
-| HiDPI or fractional scaling looks wrong on Wayland | See the Wayland notes in [LINUX-READINESS.md](LINUX-READINESS.md). |
+| HiDPI or fractional scaling looks wrong on Wayland | See the Wayland notes in [LINUX-READINESS.md](https://github.com/dhanninacs/stokes-cfd/blob/main/docs/LINUX-READINESS.md). |
 
 ## Updating
 

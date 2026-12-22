@@ -1,4 +1,4 @@
-title: Stokes
+title: Stokes CFD
 description: An OpenFOAM GUI for Windows and Linux. Import STEP or model the part in the app, preview the flow on the GPU, mesh, solve and view results in one desktop CFD workbench.
 url: https://dhanninacs.github.io
 baseurl: /stokes-cfd
@@ -17,14 +17,33 @@ plugins:
   - jekyll-sitemap
   - jekyll-seo-tag
 defaults:
+  # Descriptions for the documents GitHub renders without front matter.
+  - scope: { path: "INSTALL-WINDOWS.md" }
+    values: { title: "Install Stokes on Windows", description: "Install the Stokes CFD workbench on Windows 10 or 11 with FoamWin, a native OpenFOAM 14 build. No WSL. Requirements, set-up script and troubleshooting." }
+  - scope: { path: "INSTALL-LINUX.md" }
+    values: { title: "Install Stokes on Linux", description: "Install the Stokes CFD workbench on Ubuntu 22.04 or newer with the official OpenFOAM 14 packages, cfMesh and OpenMPI. Requirements, steps and troubleshooting." }
+  - scope: { path: "USAGE.md" }
+    values: { title: "OpenFOAM GUI tutorial: a mixing elbow", description: "A step by step CFD tutorial in Stokes: import a STEP mixing elbow, set the boundaries, mesh it, run OpenFOAM 14 and read velocity, temperature and streamlines." }
   - scope: { path: "" }
     values:
       layout: default
-      image: /images/social-preview.png
+      image: /images/site/social.jpg
 exclude:
   - adr
   - engineering
   - plans
   - audit
+  # Working documents: public in the repository, not pages of the site.
+  - flyer
+  - 00-open-questions.md
+  - 01-vision-and-scope.md
+  - 02-architecture.md
+  - 03-ui-design.md
+  - 04-licensing-and-dependencies.md
+  - 05-openfoam-integration.md
+  - 06-roadmap.md
+  - LINUX-READINESS.md
+  - PRODUCTION-READINESS.md
+  - TASKLIST.md
 include:
   - llms.txt
