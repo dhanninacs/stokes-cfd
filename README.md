@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://dhanninacs.github.io/stokes-cfd/">Website</a> ·
+  <a href="https://stokescfd.com/">Website</a> ·
   <a href="docs/INSTALL-WINDOWS.md">Install on Windows</a> ·
   <a href="docs/INSTALL-LINUX.md">Install on Linux</a> ·
   <a href="https://github.com/dhanninacs/stokes-cfd/releases">Releases</a> ·
@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <a href="https://dhanninacs.github.io/stokes-cfd/"><img src="docs/images/agent-poster.jpg" width="900" alt="An AI agent setting up a city-block wind study in Stokes: the agent's session on the left, Stokes on the right"></a>
+  <a href="https://stokescfd.com/"><img src="docs/images/agent-poster.jpg" width="900" alt="An AI agent setting up a city-block wind study in Stokes: the agent's session on the left, Stokes on the right"></a>
 </p>
 
 - **Model or import.** STEP, or sketches, booleans, patterns and lattices in the app.
@@ -31,7 +31,7 @@
 > This branch holds the docs and the website. For the code, clone your platform's branch:
 > `git clone -b windows https://github.com/dhanninacs/stokes-cfd.git` (or `-b linux`).
 
-Free for noncommercial use under [PolyForm Noncommercial](LICENSE); commercial licences [on request](https://dhanninacs.github.io/stokes-cfd/#get-in-touch).
+Free for noncommercial use under [PolyForm Noncommercial](LICENSE); commercial licences [on request](https://stokescfd.com/#get-in-touch).
 Pre-alpha, runs from source. If it saves you time, [buy me a coffee](https://buymeacoffee.com/csdhan).
 
 <sub>OPENFOAM® is a registered trade mark of OpenCFD Limited. Stokes is not approved or endorsed by OpenCFD Limited or the OpenFOAM Foundation.</sub>
