@@ -23,6 +23,18 @@ User-agent: PanguBot
 User-agent: Timpibot
 Disallow: /
 
+# Named so there is no doubt: these index for answers that link back, or fetch a page a person asked about.
+User-agent: OAI-SearchBot
+User-agent: ChatGPT-User
+User-agent: Claude-SearchBot
+User-agent: Claude-User
+User-agent: PerplexityBot
+User-agent: Perplexity-User
+User-agent: Googlebot
+User-agent: Bingbot
+User-agent: Applebot
+Allow: /
+
 User-agent: *
 Allow: /
 Sitemap: {{ site.url }}{{ site.baseurl }}/sitemap.xml

@@ -261,8 +261,8 @@ starts the local server and prints a URL such as
 the window, or connect to its WebSocket JSON-RPC endpoint to call the API from
 code or from an LLM agent. The server binds to `127.0.0.1` and requires the
 token. The command set and its schemas are generated from the model; see
-[02-architecture.md](02-architecture.md) and
-[ADR-0010](adr/ADR-0010-api-first-and-agents.md).
+[02-architecture.md](https://github.com/dhanninacs/stokes-cfd/blob/main/docs/02-architecture.md) and
+[ADR-0010](https://github.com/dhanninacs/stokes-cfd/blob/main/docs/adr/ADR-0010-api-first-and-agents.md).
 
 ## Tips and gotchas
 

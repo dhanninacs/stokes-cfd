@@ -1,52 +1,17 @@
-// Theme switch (auto / light / dark) and the contact dialog.
+// The results picker, the install tabs, visit counting and the contact dialog.
 (function () {
-  var root = document.documentElement;
-  var KEY = "stokes-theme";
-
-  function stored() {
-    try { return localStorage.getItem(KEY) || "auto"; } catch (e) { return "auto"; }
-  }
-  function apply(mode) {
-    if (mode === "light" || mode === "dark") root.setAttribute("data-theme", mode);
-    else root.removeAttribute("data-theme");
-    document.querySelectorAll("[data-theme-set]").forEach(function (b) {
-      b.setAttribute("aria-checked", String(b.getAttribute("data-theme-set") === mode));
-    });
-  }
-  apply(stored());
-  document.querySelectorAll("[data-theme-set]").forEach(function (b) {
-    b.addEventListener("click", function () {
-      var mode = b.getAttribute("data-theme-set");
-      try { if (mode === "auto") localStorage.removeItem(KEY); else localStorage.setItem(KEY, mode); } catch (e) {}
-      apply(mode);
-    });
-  });
-
-  // Step gallery: previous and next buttons, disabled at either end. Without script it still scrolls.
-  var gallery = document.querySelector("[data-gallery]");
-  var gnav = document.querySelector("[data-gallery-nav]");
-  if (gallery && gnav) {
-    var prev = gnav.querySelector('[data-dir="-1"]');
-    var next = gnav.querySelector('[data-dir="1"]');
-    var step = function () {
-      var s = gallery.querySelector(".slide");
-      return s ? s.getBoundingClientRect().width + 20 : gallery.clientWidth * 0.8;
-    };
-    var sync = function () {
-      var max = gallery.scrollWidth - gallery.clientWidth - 2;
-      prev.disabled = gallery.scrollLeft <= 2;
-      next.disabled = gallery.scrollLeft >= max;
-    };
-    [prev, next].forEach(function (b) {
+  // Results: one flow, three fields. The pictures share a frame, so only the colours change.
+  document.querySelectorAll("[data-fields]").forEach(function (box) {
+    var buttons = box.querySelectorAll("[data-field]");
+    buttons.forEach(function (b) {
       b.addEventListener("click", function () {
-        gallery.scrollBy({ left: Number(b.getAttribute("data-dir")) * step(), behavior: "smooth" });
+        buttons.forEach(function (x) { x.setAttribute("aria-pressed", String(x === b)); });
+        box.querySelectorAll("[data-shot]").forEach(function (i) {
+          i.hidden = i.getAttribute("data-shot") !== b.getAttribute("data-field");
+        });
       });
     });
-    gallery.addEventListener("scroll", function () { window.requestAnimationFrame(sync); }, { passive: true });
-    window.addEventListener("resize", sync);
-    gnav.hidden = false;
-    sync();
-  }
+  });
 
   // Install: a segmented control picks the platform. Without script both snippets show.
   var seg = document.querySelector("[data-seg]");
