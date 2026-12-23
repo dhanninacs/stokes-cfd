@@ -1,0 +1,138 @@
+---
+layout: default
+wide: true
+title: "FoamWin: OpenFOAM 14 for Windows, no WSL"
+description: FoamWin is a native Windows build of OpenFOAM Foundation 14 with an installer, cfMesh, Microsoft MPI and NVIDIA GPU solvers. Downloads, measured timings, limits and links.
+permalink: /foamwin/
+---
+<section class="page-head">
+  <h1>OpenFOAM, native on&nbsp;Windows.</h1>
+  <p class="lede">FoamWin is OpenFOAM Foundation&nbsp;14 built as ordinary Windows programs, with an installer and
+  a PowerShell launcher. It needs no WSL, virtual machine or Docker. It is the engine under Stokes on Windows, and
+  it works on its own&nbsp;too.</p>
+  <p class="cta"><a class="button" href="https://github.com/dhanninacs/foamWin/releases/latest/download/OF14-win-setup.exe" data-track="foamwin_download_exe" data-track-label="FoamWin installer">Download the installer</a>
+  <a class="more" href="https://github.com/dhanninacs/foamWin/releases/latest/download/OF14-win.zip" data-track="foamwin_download_zip" data-track-label="FoamWin ZIP">Portable ZIP</a>
+  <a class="more" href="https://github.com/dhanninacs/foamWin" data-track="out_foamwin_source_hero" data-track-label="FoamWin source (page)">Source on GitHub</a></p>
+  <p class="small">64-bit Windows 10 and 11. Free and open source under the GPLv3. An independent community port,
+  not an official OpenFOAM distribution.</p>
+</section>
+
+<dl class="figures">
+  <div><dt>current release, 19&nbsp;December&nbsp;2026</dt><dd>win.21</dd></div>
+  <div><dt>installer; the portable ZIP is 199&nbsp;MB</dt><dd>118&nbsp;MB</dd></div>
+  <div><dt>GPU checks against CPU OpenFOAM pass on this release</dt><dd>12 of 12</dd></div>
+  <div><dt>downloads of the installer and ZIP since 20&nbsp;October, by GitHub’s count on 23&nbsp;December&nbsp;2026</dt><dd>1,600</dd></div>
+</dl>
+
+<section class="plain" id="solvers">
+  <h2>What is in&nbsp;it.</h2>
+  <p>The whole of OpenFOAM&nbsp;14, plus cfMesh, the Scotch, METIS, PT-Scotch and Zoltan partitioners, and solvers
+  that run on one NVIDIA&nbsp;GPU.</p>
+  <div class="sheet" tabindex="0" role="region" aria-label="Solvers in FoamWin"><table>
+    <thead><tr><th>Program</th><th>What it solves</th><th>Runs on</th></tr></thead>
+    <tbody>
+      <tr><th><code>foamRun</code>, <code>foamMultiRun</code></th><td>OpenFOAM’s own solvers: steady or transient, compressible, buoyant, conjugate heat transfer</td><td>CPU, one core or several over Microsoft MPI</td></tr>
+      <tr><th><code>coupledSimpleFoam</code></th><td>Incompressible flow with velocity and pressure as one system, with heat transfer and several fluid and solid regions</td><td>CPU, one core or several</td></tr>
+      <tr><th><code>gpuSimpleFoam</code></th><td>OpenFOAM’s steady incompressible solver with the whole iteration on the GPU; coupledSimpleFoam cases too</td><td>One NVIDIA GPU</td></tr>
+      <tr><th><code>gpuPimpleFoam</code></th><td>Transient incompressible flow with every time step on the GPU (PISO). New in win.21</td><td>One NVIDIA GPU</td></tr>
+      <tr><th><code>coupledSimpleFoamAmgX</code></th><td>The coupled solver through NVIDIA AmgX, with conjugate heat transfer</td><td>One NVIDIA GPU</td></tr>
+      <tr><th><code>solver gpuAMG;</code> <code>solver AmgX;</code></th><td>Only the pressure of any OpenFOAM solver</td><td>CPU cores and one NVIDIA GPU</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section class="plain" id="numbers">
+  <h2>Measured on&nbsp;Windows.</h2>
+  <p>Wall-clock times on one workstation: an RTX&nbsp;4000&nbsp;Ada (20&nbsp;GB) and an Intel i9-13900, with
+  CPU runs on 10&nbsp;Microsoft MPI ranks. All the cases are&nbsp;public.</p>
+</section>
+<section class="gpu" style="margin-top:44px">
+  <h2>A heated duct, 2.1&nbsp;million&nbsp;cells.</h2>
+  <dl class="race" style="--max:1711; --room:10.5em">
+    <div style="--s:73"><dt>Coupled solver, one GPU</dt><dd><i></i><b>73 s</b></dd></div>
+    <div style="--s:246"><dt>Coupled solver, 10 CPU cores</dt><dd><i></i><b>246 s</b></dd></div>
+    <div style="--s:1711"><dt>OpenFOAM’s foamRun, 10 CPU cores</dt><dd><i></i><b>1,711 s</b></dd></div>
+  </dl>
+  <p class="small">Laminar, walls at 350&nbsp;K. The heated wall flux is 76.70728 on both coupled paths.</p>
+</section>
+<section class="plain">
+  <div class="sheet" tabindex="0" role="region" aria-label="Large cases, seconds to converge"><table>
+    <thead><tr><th>Large cases, to convergence</th><th class="n">GPU, coupled</th><th class="n">CPU, coupled</th><th class="n">CPU, OpenFOAM’s own</th><th class="n">GPU against OpenFOAM’s own</th></tr></thead>
+    <tbody>
+      <tr><th>Square duct, 2.1&nbsp;M cells</th><td class="n">45.8 s</td><td class="n">166.9 s</td><td class="n">904.3 s</td><td class="n">19.7×</td></tr>
+      <tr><th>Square duct, heated, 2.1&nbsp;M cells</th><td class="n">73.3 s</td><td class="n">245.8 s</td><td class="n">1,710.9 s</td><td class="n">23.3×</td></tr>
+      <tr><th>Conjugate duct, 0.88&nbsp;M fluid and 1.1&nbsp;M solid cells</th><td class="n">33.7 s</td><td class="n">not run</td><td class="n">474.8 s</td><td class="n">14.1×</td></tr>
+    </tbody>
+  </table></div>
+  <p class="small">Release win.7. The conjugate case’s interface temperature is within 7×10<sup>-5</sup>&nbsp;K of foamMultiRun’s.</p>
+
+  <h3 style="margin-top:56px">On small meshes the CPU often&nbsp;wins.</h3>
+  <p>The same tests at three sizes, as a speed-up over <code>foamRun</code> on 10&nbsp;cores. Below 1× the GPU
+  is the slower&nbsp;one.</p>
+  <div class="sheet" tabindex="0" role="region" aria-label="GPU speed-up by mesh size"><table>
+    <thead><tr><th>Case</th><th class="n">Small</th><th class="n">Medium</th><th class="n">Large</th></tr></thead>
+    <tbody>
+      <tr><th>gpuSimpleFoam, steady cavity, time to converge<br><span class="small">33k, 262k and 1M cells</span></th><td class="n">1.6×</td><td class="n">4.1×</td><td class="n">12.6×</td></tr>
+      <tr><th>coupledSimpleFoamAmgX, the same cavity</th><td class="n slow">0.7×</td><td class="n">1.0×</td><td class="n">11.6×</td></tr>
+      <tr><th>gpuSimpleFoam, k-epsilon duct, time per step<br><span class="small">20k, 164k and 625k cells</span></th><td class="n">4.1×</td><td class="n">10.7×</td><td class="n">23.4×</td></tr>
+      <tr><th><code>solver AmgX;</code> for the pressure only, transient cavity, time per step<br><span class="small">33k, 262k and 1M cells</span></th><td class="n slow">0.3×</td><td class="n slow">0.7×</td><td class="n">1.8×</td></tr>
+    </tbody>
+  </table></div>
+  <p class="small">Release win.16, <a href="https://github.com/dhanninacs/foamWin/blob/main/docs/benchmarks/win16-rtx4000ada.md">full results</a>.
+  <code>scripts/bench-gpu.ps1</code> in the repository repeats them on your own card.</p>
+
+  <h3 style="margin-top:56px">Against Linux, on the&nbsp;CPU.</h3>
+  <p>A 1M-cell laminar duct in coupledSimpleFoam on 6&nbsp;ranks took 77&nbsp;s natively on Windows and
+  70&nbsp;s under WSL, with the same friction factor to every printed&nbsp;digit.</p>
+</section>
+
+<section class="plain" id="install">
+  <h2>Install&nbsp;it.</h2>
+  <p>Run <code>OF14-win-setup.exe</code> and open the <b>OpenFOAM&nbsp;14</b> shortcut. Or extract the ZIP anywhere
+  and double-click <code>of14-shell.bat</code>. The smoke test in the same folder meshes and solves a small cavity:</p>
+<pre tabindex="0" style="background:var(--celadon)"><code>powershell -NoProfile -ExecutionPolicy Bypass -File .\of14-smoke-test.ps1</code></pre>
+  <p>Add <a href="https://www.microsoft.com/en-us/download/details.aspx?id=105289">Microsoft MPI</a> to use several
+  cores. The GPU solvers need an NVIDIA card from Turing onwards, a current driver and the CUDA&nbsp;12 libraries.
+  ParaView is not included. Check a download against
+  <a href="https://github.com/dhanninacs/foamWin/releases/latest/download/SHA256SUMS.txt">SHA256SUMS.txt</a>.</p>
+  <p>Want a window instead of a shell? <a href="{{ '/#install' | relative_url }}">Stokes</a> can download FoamWin
+  for you and drive&nbsp;it.</p>
+</section>
+
+<section class="plain" id="limits">
+  <h2>What it won’t&nbsp;do.</h2>
+  <ul style="padding-left:1.2em; max-width:44em">
+    <li>Run on more than one computer: only local parallel runs have been tested.</li>
+    <li>Use two GPUs, or a card that is not from NVIDIA.</li>
+    <li>Compile code inside a case (<code>#codeStream</code>, coded conditions) without extra set-up.</li>
+    <li>Vouch for your physics. Its tests show that the programs run and match OpenFOAM on small cases; they do not
+    validate a model for your&nbsp;problem.</li>
+  </ul>
+</section>
+
+<section class="plain" id="links">
+  <h2>Links.</h2>
+  <div class="links">
+    <div><h3>Get it</h3><ul>
+      <li><a href="https://github.com/dhanninacs/foamWin/releases/latest">Latest release</a></li>
+      <li><a href="https://github.com/dhanninacs/foamWin/releases">All releases</a></li>
+      <li><a href="https://github.com/dhanninacs/foamWin/blob/main/CHANGELOG.md">Changelog</a></li>
+      <li><a href="https://github.com/dhanninacs/foamWin">Source code</a></li>
+      <li><a href="https://github.com/dhanninacs/foamWin/issues">Report a problem</a></li>
+    </ul></div>
+    <div><h3>Use it</h3><ul>
+      <li><a href="https://github.com/dhanninacs/foamWin/blob/main/docs/MANUAL.md">Manual: parallel, GPU, building</a></li>
+      <li><a href="https://github.com/dhanninacs/foamWin/blob/main/packaging/WINDOWS-README.md">Installation and paths</a></li>
+      <li><a href="https://github.com/dhanninacs/foamWin/blob/main/docs/NATIVE-ENGINE.md">Drive it from your own program</a></li>
+      <li><a href="https://github.com/dhanninacs/foamWin/tree/main/skills">Skills for AI agents</a></li>
+      <li><a href="{{ '/guides/openfoam-14-on-windows-without-wsl.html' | relative_url }}">Guide: OpenFOAM 14 without WSL</a></li>
+    </ul></div>
+    <div><h3>Behind it</h3><ul>
+      <li><a href="https://github.com/dhanninacs/gpuSimpleFoam">gpuSimpleFoam</a></li>
+      <li><a href="https://github.com/dhanninacs/coupledSimpleFoam">coupledSimpleFoam</a></li>
+      <li><a href="https://github.com/dhanninacs/foamWin/blob/main/PORTING-NOTES.md">Porting notes</a></li>
+      <li><a href="https://github.com/dhanninacs/foamWin/blob/main/ROADMAP.md">Roadmap</a></li>
+      <li><a href="https://dhanninacs.github.io/foamWin/" data-track="out_foamwin_site" data-track-label="FoamWin project site">FoamWin project site</a></li>
+    </ul></div>
+  </div>
+</section>

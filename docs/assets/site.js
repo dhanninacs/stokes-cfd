@@ -67,13 +67,16 @@
       var el = e.target.closest && e.target.closest("[data-track]");
       if (el) track(el.getAttribute("data-track"), el.getAttribute("data-track-label") || el.textContent.trim().slice(0, 100));
     });
-    // The demo video: a play and a finish, once per page view.
-    var film = document.querySelector(".film video");
-    if (film) {
+    // Films: a play and a finish, once per page view. The home page's keeps its first event names;
+    // the others carry the film's name (data-film), so each case run is counted on its own.
+    document.querySelectorAll(".film video").forEach(function (film) {
+      var name = film.getAttribute("data-film") || "agent";
+      var tail = name === "agent" ? "" : "_" + name;
+      var label = name === "agent" ? "Demo video" : "Video " + name;
       var played = false, ended = false;
-      film.addEventListener("play", function () { if (!played) { played = true; track("video_play", "Demo video: play"); } });
-      film.addEventListener("ended", function () { if (!ended) { ended = true; track("video_complete", "Demo video: watched to the end"); } });
-    }
+      film.addEventListener("play", function () { if (!played) { played = true; track("video_play" + tail, label + ": play"); } });
+      film.addEventListener("ended", function () { if (!ended) { ended = true; track("video_complete" + tail, label + ": watched to the end"); } });
+    });
   }
 
   // The address is assembled only when someone asks for it, so it never sits in the page source.

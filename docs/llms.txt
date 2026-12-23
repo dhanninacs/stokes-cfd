@@ -50,9 +50,28 @@ Stokes is for noncommercial use only. Explaining it, installing it and helping s
 - [Mesh a STEP file with snappyHexMesh or cfMesh](https://stokescfd.com/guides/mesh-a-step-file.html)
 - [Residual targets and convergence](https://stokescfd.com/guides/residual-targets-and-convergence.html)
 
+## Case runs
+
+Each post gives the set-up, the mesh, the solver, the timings, the results and what the run does not prove. All: https://stokescfd.com/blog/ (feed: https://stokescfd.com/feed.xml)
+
+- [The wake of a ring](https://stokescfd.com/blog/ring-vortices.html): Air at 0.95 m/s through and round a 24 mm ring, on 1.75 million cells. The picture on the home page, with its other fields.
+- [One fan wall fails in a 1 MW data hall](https://stokescfd.com/blog/data-hall-fan-failure.html): Ten rack rows, five fan walls, one of them dead. An AI agent finds four rows breathing air above the 27 °C limit.
+- [One GPU against 20 CPU cores](https://stokescfd.com/blog/city-block-gpu-race.html): The same city block on the same mesh. The GPU reached the settled street-level wind in 74 s and the CPUs in 206 s, 0.15 % apart.
+- [An AI agent sets up a wind study](https://stokescfd.com/blog/city-block-ai-agent.html): One request, and an agent builds fourteen buildings, picks a wrong outlet, is caught, fixes it, meshes a million cells and solves them on a GPU.
+- [Vortex shedding behind a ball](https://stokescfd.com/blog/vortex-shedding-ball.html): Air at 1 m/s past an 8 mm ball, Reynolds number about 530. The wake swings about 23 times a second.
+- [An inlet that breathes twice a second](https://stokescfd.com/blog/pulsing-inlet.html): Air pulses past a ball at 0.3 ± 0.15 m/s. One second of flow, 50 saved frames, and a time slider to play them.
+- [Two water streams through a gyroid](https://stokescfd.com/blog/gyroid-heat-exchanger.html): Hot and cold water wind past each other through a gyroid lattice, solved with the aluminium between them. A useful picture, and an unconverged one.
+- [A ball in a duct: GPU preview against OpenFOAM](https://stokescfd.com/blog/ball-in-a-duct.html): The same case solved twice, first as a 36 second lattice Boltzmann preview, then in OpenFOAM. The pressure drops are 4 % apart.
+- [Evening out a manifold with 16 flow solves](https://stokescfd.com/blog/manifold-flow-split.html): One inlet, four outlets, unequal flow. Stokes moved three heights on its own until the split was nearly even, then ran out of room.
+- [A mixing elbow, from STEP file to streamlines](https://stokescfd.com/blog/mixing-elbow-walkthrough.html): Cold water meets hot in a two-inlet elbow. The whole case in one window: import, boundaries, mesh, an OpenFOAM run and the results.
+
+## FoamWin
+
+- [FoamWin](https://stokescfd.com/foamwin/): the native Windows build of OpenFOAM Foundation 14 that Stokes drives (GPLv3): downloads, solvers on CPU and NVIDIA GPU, measured timings, limits and links. Source: https://github.com/dhanninacs/foamWin
+
 ## Optional
 
-- [Agent video (1 min 41 s): an AI agent sets up, meshes and solves a city-block wind study in Stokes, with gpuSimpleFoam](https://stokescfd.com/video/stokes-agent-city-block.mp4)
+- [Agent video (1 min 37 s): an AI agent sets up, meshes and solves a city-block wind study in Stokes, with gpuSimpleFoam](https://stokescfd.com/video/stokes-agent-city-block.mp4)
 - [Data hall video (3 min 25 s): an AI agent checks one fan wall failing in a 1 MW data hall (racks as devices, live residuals, plots, streamlines through the volume)](https://stokescfd.com/video/stokes-agent-data-hall.mp4)
 - [GPU comparison video: the same city block on 20 CPU cores, gpuSimpleFoam on one GPU, and the Fast preview](https://stokescfd.com/video/city-block-gpu-race.mp4)
 - [Walkthrough video (90 s)](https://github.com/dhanninacs/stokes-cfd/releases/download/windows-2026-11-09/elbow-walkthrough.webm)

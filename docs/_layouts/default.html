@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 {% seo %}
 {% include schema.html %}
+{% feed_meta %}
 <meta name="color-scheme" content="light">
 <!-- Opt out of AI training (honoured by some crawlers; search indexing is unaffected). -->
 <meta name="robots" content="max-image-preview:large, max-snippet:-1, max-video-preview:-1, noai, noimageai">
@@ -24,39 +25,48 @@
     </a>
     <nav class="nav" aria-label="Site">
       <a class="wide" href="{{ '/#agents' | relative_url }}">Agents</a>
-      <a href="{{ '/#guides' | relative_url }}">Guides</a>
-      <a href="{{ '/#install' | relative_url }}">Install</a>
-      <a class="wide" href="https://dhanninacs.github.io/foamWin/" data-track="out_foamwin_nav" data-track-label="FoamWin engine (header)">FoamWin</a>
-      <a href="https://github.com/dhanninacs/stokes-cfd" data-track="out_github_nav" data-track-label="GitHub (header)">GitHub</a>
-      <button class="link-btn" type="button" data-contact data-track="contact_open_nav" data-track-label="Contact (header)">Contact</button>
+      <a href="{{ '/foamwin/' | relative_url }}">FoamWin</a>
+      <a href="{{ '/blog/' | relative_url }}">Blog</a>
+      <a class="wide" href="{{ '/#guides' | relative_url }}">Guides</a>
+      <a class="mid" href="{{ '/#install' | relative_url }}">Install</a>
+      <a class="wide" href="https://github.com/dhanninacs/stokes-cfd" data-track="out_github_nav" data-track-label="GitHub (header)">GitHub</a>
+      <button class="link-btn wide" type="button" data-contact data-track="contact_open_nav" data-track-label="Contact (header)">Contact</button>
+      <a class="coffee" href="{{ site.coffee }}" data-track="out_coffee_nav" data-track-label="Buy me a coffee (header)" aria-label="Buy me a coffee"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9h11v6a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4zM16 10.5h1.5a2.5 2.5 0 0 1 0 5H16M8.5 3.5v2.5M12.5 3.5v2.5"/></svg><span class="long">Buy me a coffee</span><span class="short">Coffee</span></a>
     </nav>
   </div>
 </header>
 
 <main id="main">
-{% if page.url == '/' %}
+{% if page.url == '/' or page.wide %}
 {{ content }}
 {% else %}
 <article class="prose">
-  <p class="crumbs"><a href="{{ '/' | relative_url }}">Stokes</a>{% if page.url contains '/guides/' %}<span aria-hidden="true">›</span><a href="{{ '/#guides' | relative_url }}">Guides</a>{% endif %}</p>
+  <p class="crumbs"><a href="{{ '/' | relative_url }}">Stokes</a>{% if page.url contains '/guides/' %}<span aria-hidden="true">›</span><a href="{{ '/#guides' | relative_url }}">Guides</a>{% elsif page.url contains '/blog/' %}<span aria-hidden="true">›</span><a href="{{ '/blog/' | relative_url }}">Blog</a>{% endif %}</p>
   {% if page.url contains '/guides/' %}<h1>{{ page.title }}</h1>{% endif %}
   {{ content }}
 </article>
 {% endif %}
 </main>
 
+<aside class="cup" aria-label="Support this work">
+  <p><b>Stokes and FoamWin are built by one person.</b> If they save you time, buy me a coffee. It pays for the
+  build machines and the signing certificate the first installer&nbsp;needs.</p>
+  <a class="coffee big" href="{{ site.coffee }}" data-track="out_coffee_band" data-track-label="Buy me a coffee (band)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9h11v6a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4zM16 10.5h1.5a2.5 2.5 0 0 1 0 5H16M8.5 3.5v2.5M12.5 3.5v2.5"/></svg>Buy me a coffee</a>
+</aside>
+
 <footer class="foot">
   <div class="foot-in">
     <ul class="foot-links">
       <li><a href="https://github.com/dhanninacs/stokes-cfd" data-track="out_github_footer" data-track-label="GitHub (footer)">Source</a></li>
       <li><a href="https://github.com/dhanninacs/stokes-cfd/releases" data-track="out_releases" data-track-label="Releases">Releases</a></li>
+      <li><a href="{{ '/blog/' | relative_url }}">Blog</a></li>
       <li><a href="https://www.linkedin.com/company/stokes-cfd/" data-track="out_linkedin_footer" data-track-label="LinkedIn (footer)">LinkedIn</a></li>
-      <li><a href="https://dhanninacs.github.io/foamWin/" data-track="out_foamwin_site" data-track-label="FoamWin engine (footer)">FoamWin engine</a></li>
+      <li><a href="{{ '/foamwin/' | relative_url }}">FoamWin engine</a></li>
       <li><a href="https://github.com/dhanninacs/foamWin" data-track="out_foamwin_source" data-track-label="FoamWin source (footer)">FoamWin source</a></li>
       <li><a href="https://github.com/dhanninacs/stokes-cfd/blob/main/AI-USE.md" data-track="out_ai_use" data-track-label="AI use terms">AI use</a></li>
       <li><a href="{{ '/llms.txt' | relative_url }}">llms.txt</a></li>
       <li><button class="link-btn" type="button" data-contact data-track="contact_open_footer" data-track-label="Contact (footer)">Contact</button></li>
-      <li><a href="https://buymeacoffee.com/csdhan" data-track="out_coffee" data-track-label="Buy me a coffee">Buy me a coffee</a></li>
+      <li><a href="{{ site.coffee }}" data-track="out_coffee" data-track-label="Buy me a coffee">Buy me a coffee</a></li>
     </ul>
     <p>OPENFOAM® is a registered trade mark of OpenCFD Limited, producer and distributor of the OpenFOAM
     software via www.openfoam.com. Stokes is not approved or endorsed by OpenCFD Limited or the OpenFOAM
