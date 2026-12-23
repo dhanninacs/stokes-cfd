@@ -8,13 +8,13 @@
 {% feed_meta %}
 <meta name="color-scheme" content="light">
 <meta name="robots" content="max-image-preview:large, max-snippet:-1, max-video-preview:-1">
-<meta name="theme-color" content="#ffffff">
+<meta name="theme-color" content="{% if page.tone == 'night' %}#04090b{% else %}#ffffff{% endif %}">
 <link rel="icon" type="image/png" href="{{ '/assets/favicon.png' | relative_url }}">
 <link rel="preload" href="{{ '/assets/fonts/funnel-display.woff2' | relative_url }}" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="{{ '/assets/site.css' | relative_url }}">
 {% if site.goatcounter and site.goatcounter != "" %}<meta name="stokes-goatcounter" content="{{ site.goatcounter }}">{% endif %}
 </head>
-<body class="{% if page.url == '/' %}home{% else %}doc{% endif %}">
+<body class="{% if page.url == '/' %}home{% else %}doc{% endif %}{% if page.tone %} {{ page.tone }}{% endif %}">
 <a class="skip" href="#main">Skip to content</a>
 <header class="bar">
   <div class="bar-in">
@@ -23,6 +23,7 @@
       <span>Stokes CFD</span>
     </a>
     <nav class="nav" aria-label="Site">
+      <a href="{{ '/play/' | relative_url }}">Play</a>
       <a class="wide" href="{{ '/#agents' | relative_url }}">Agents</a>
       <a class="wide" href="{{ '/cloud/' | relative_url }}">Cloud</a>
       <a class="wide" href="{{ '/foamwin/' | relative_url }}">FoamWin</a>
@@ -130,6 +131,7 @@
 
 <script src="{{ '/assets/site.js' | relative_url }}" defer></script>
 {% if page.url == '/' %}<script src="{{ '/assets/flow.js' | relative_url }}" defer></script>{% endif %}
-{% if page.script %}<script src="{{ page.script | prepend: '/assets/' | append: '.js' | relative_url }}" defer></script>{% endif %}
+{% for s in page.scripts %}<script src="{{ s | prepend: '/assets/' | append: '.js' | relative_url }}" defer></script>
+{% endfor %}{% if page.script %}<script src="{{ page.script | prepend: '/assets/' | append: '.js' | relative_url }}" defer></script>{% endif %}
 </body>
 </html>

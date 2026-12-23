@@ -1,0 +1,133 @@
+---
+layout: default
+wide: true
+tone: night
+title: "Slipstream: a calm game where you are the wind"
+description: A free, calm browser game made of real fluid dynamics. Move the wind with your hand, carry petals to sleeping flowers in six places from a forest to Titan, or draw a shape and hear the note it hums.
+image: /images/site/slipstream.jpg
+permalink: /play/
+scripts: [play-sim, play]
+---
+<section class="stage" data-stage data-world="forest" data-level="free" aria-label="Slipstream, a wind tunnel you draw in">
+  <canvas data-air aria-hidden="true"></canvas>
+  <canvas data-over role="img" aria-label="The tunnel. Wind blows past the shape you draw. The ready-made shapes in Drift need no drawing."></canvas>
+
+  <div class="veil" data-veil aria-hidden="true"></div>
+
+  <div class="intro">
+    <h1>Slipstream</h1>
+    <p class="intro-line">You are the&nbsp;wind.</p>
+    <p class="intro-sent" data-sent></p>
+    <p class="cta"><button type="button" class="button" data-begin="trip">Begin</button>
+    <button type="button" class="ghost" data-begin="free">Draw in the wind</button>
+    <button type="button" class="ghost" data-begin="play">Seven puzzles</button></p>
+    <p class="intro-foot">Best with headphones. The air is solved live in your browser; the petals go where it&nbsp;takes&nbsp;them.</p>
+  </div>
+
+  <p class="line" data-line role="status"></p>
+  <button type="button" class="hud onward ghost" data-onward hidden>Onward</button>
+  <nav class="hud path" data-only="journey" aria-label="The journey">
+    <button type="button" data-trip="forest" aria-label="Forest"></button><button type="button" data-trip="desert" aria-label="Desert"></button><button type="button" data-trip="ocean" aria-label="Ocean"></button><button type="button" data-trip="arctic" aria-label="Arctic"></button><button type="button" data-trip="mars" aria-label="Mars"></button><button type="button" data-trip="titan" aria-label="Titan"></button>
+    <span class="gap" aria-hidden="true"></span>
+    <button type="button" class="word" data-mode="free">Draw</button><button type="button" class="word" data-mode="game">Puzzles</button>
+    <button type="button" class="word icon" data-sound aria-label="Sound" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4h4l5 4V6L8 10z"/><path class="a" d="M16.5 9a4 4 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11"/><path class="b" d="M17 10l4 4M21 10l-4 4"/></svg></button>
+  </nav>
+
+  <div class="hud goal" data-only="game" hidden>
+    <h2 data-name></h2>
+    <p data-ask></p>
+    <p class="meter"><b data-value>–</b> <span data-unit></span></p>
+    <div class="starline" data-bar data-stars="0" aria-hidden="true"><i></i><i></i><i></i></div>
+    <div class="inkline" data-ink><i></i><span>Ink</span></div>
+  </div>
+
+  <div class="hud goal" data-only="free" hidden>
+    <h2>Drift</h2>
+    <dl class="facts-live" data-facts></dl>
+    <div class="kitbox">
+      <div class="row" role="group" aria-label="Place"><button type="button" data-world-to="forest" aria-pressed="true">Forest</button><button type="button" data-world-to="desert" aria-pressed="false">Desert</button><button type="button" data-world-to="ocean" aria-pressed="false">Ocean</button><button type="button" data-world-to="arctic" aria-pressed="false">Arctic</button><button type="button" data-world-to="mars" aria-pressed="false">Mars</button><button type="button" data-world-to="titan" aria-pressed="false">Titan</button></div>
+      <label class="wind">Wind <output data-wind-out>1.5 m/s</output><input type="range" min="0.1" max="4" step="0.1" value="1.5" data-wind></label>
+      <div class="row" role="group" aria-label="Ready-made shapes"><button type="button" data-stamp="post">Post</button><button type="button" data-stamp="wing">Wing</button><button type="button" data-stamp="plate">Plate</button><button type="button" data-stamp="twins">Twins</button><button type="button" data-stamp="fish">Fish</button><button type="button" data-stamp="mill">Mill</button></div>
+      <div class="row"><button type="button" data-spin aria-pressed="false">Pin it and let it spin</button><button type="button" data-tool="stir" aria-pressed="false">Stir the air</button></div>
+    </div>
+  </div>
+
+  <nav class="hud levels" data-only="game free" aria-label="Puzzles">
+    <button type="button" data-mode="journey" class="free">Journey</button>
+    <button type="button" data-go="less">1</button><button type="button" data-go="hush">2</button><button type="button" data-go="tune">3</button><button type="button" data-go="lift">4</button><button type="button" data-go="mill">5</button><button type="button" data-go="mail">6</button><button type="button" data-go="camp">7</button><button type="button" data-go="free" class="free">Drift</button>
+  </nav>
+
+  <div class="hud dock" data-only="game free" role="toolbar" aria-label="Tools">
+    <button type="button" data-tool="draw" aria-pressed="true">Draw</button>
+    <button type="button" data-tool="rub" aria-pressed="false">Erase</button>
+    <button type="button" data-undo>Undo</button>
+    <button type="button" data-clear>Clear</button>
+    <span class="gap" aria-hidden="true"></span>
+    <button type="button" data-look="silk" aria-pressed="true">Silk</button>
+    <button type="button" data-look="spin" aria-pressed="false">Spin</button>
+    <button type="button" data-look="push" aria-pressed="false">Pressure</button>
+    <span class="gap" aria-hidden="true"></span>
+    <button type="button" class="icon" data-pause aria-label="Pause" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="a" d="M8 5v14M16 5v14"/><path class="b" d="M8 5l11 7-11 7z"/></svg></button>
+    <button type="button" class="icon" data-sound aria-label="Sound" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4h4l5 4V6L8 10z"/><path class="a" d="M16.5 9a4 4 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11"/><path class="b" d="M17 10l4 4M21 10l-4 4"/></svg></button>
+    <button type="button" data-share aria-expanded="false">Share</button>
+    <div class="share" data-share-menu hidden><button type="button" data-copy-link>Copy a link to this drawing</button><button type="button" data-save-picture>Save a picture</button><button type="button" data-save-clip>Record eight seconds</button></div>
+  </div>
+
+  <div class="hud won" data-win hidden role="status">
+    <div class="wonstars" aria-hidden="true"><i></i><i></i><i></i></div>
+    <h2 data-win-title></h2><p class="won-value" data-win-value></p><p data-why></p>
+    <p class="cta"><button type="button" class="button" data-next>Next</button><button type="button" class="ghost" data-stay>Keep going</button></p>
+  </div>
+  <p class="hud reading-line" data-only="game free" data-re></p>
+  <p class="hud note" data-note role="status"></p>
+  <div class="cannot-note"><h2>Slipstream</h2><p>This one needs WebGL&nbsp;2 with floating-point pictures, which this browser or graphics card does not offer.
+  Try a recent Chrome, Edge, Firefox or Safari, or read about <a href="{{ '/guides/reynolds-number.html' | relative_url }}">the live&nbsp;cylinder</a>.</p></div>
+</section>
+
+<section class="under">
+  <div class="split">
+    <h2>Nothing in it is&nbsp;staged.</h2>
+    <div>
+      <p>There is no recording and no script for what the air does. Your browser solves the flow on 165,888&nbsp;cells, many hundred
+      times a second on a good graphics card, round whatever is in its way. Your hand is a real push on that air, and the petals go only where it
+      takes&nbsp;them.</p>
+      <p>Each place is its own fluid: warm and cold air, sea water, the thin carbon dioxide of Mars, the thick nitrogen of Titan. The same shape
+      behaves differently in&nbsp;each.</p>
+    </div>
+  </div>
+  <div class="split">
+    <h2>Where the music comes&nbsp;from.</h2>
+    <div>
+      <p>When wind passes a wire, eddies peel off one side and then the other, and the wire hums at that beat. The low hum you hear is that beat at
+      its true pitch: a 2&nbsp;mm post in a gentle wind gives about 90&nbsp;Hz. The picture is slowed down so you can see&nbsp;it.</p>
+      <p>The bells are ours to tune, not nature’s. Each eddy that lets go plays a note from a scale we chose for the place, and every open flower
+      holds one&nbsp;more.</p>
+    </div>
+  </div>
+  <div class="split">
+    <h2>How close is&nbsp;it?</h2>
+    <div>
+      <p>Close enough to learn from, not to design with. This is a round post at a Reynolds number of 100, run offline with the same scheme on the
+      same grid, against two-dimensional results in the&nbsp;literature.</p>
+      <div class="sheet" tabindex="0" role="region" aria-label="Slipstream against published values"><table>
+        <thead><tr><th>What</th><th class="n">Here</th><th class="n">Published</th></tr></thead>
+        <tbody><tr><th>Drag coefficient</th><td class="n">1.52</td><td class="n">1.37 to 1.40</td></tr>
+        <tr><th>Beat of the wake (Strouhal number)</th><td class="n">0.178</td><td class="n">0.165 to 0.168</td></tr></tbody>
+      </table></div>
+      <p class="small">So it reads about 6 to 11&nbsp;% high here. The tunnel is narrow, the picture is flat, and shapes are built from square cells.
+      Real air at the higher winds would also move in the third direction. Published values:
+      <a href="https://eng.monash.edu/lbe/Publications/2017/AlZhHo-JFS-2017.pdf">a study of cylinder wakes</a> and
+      <a href="https://home.iitk.ac.in/~smittal/publi_&amp;_present/sm_journals/control_of_votex_shedding_behind.pdf">one on
+      controlling&nbsp;them</a>.</p>
+    </div>
+  </div>
+  <div class="split">
+    <h2>Got a real&nbsp;part?</h2>
+    <div>
+      <p>The same question on your own geometry, in three dimensions, is what Stokes is for. It is a desktop app for
+      OpenFOAM&nbsp;14 on Windows and Linux, free for noncommercial&nbsp;use.</p>
+      <p class="cta"><a class="button" href="{{ '/' | relative_url }}" data-track="play_to_home" data-track-label="Slipstream to home">See Stokes</a>
+      <a class="more" href="{{ '/guides/reynolds-number.html' | relative_url }}">Learn what a Reynolds number&nbsp;is</a></p>
+    </div>
+  </div>
+</section>
