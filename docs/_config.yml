@@ -13,6 +13,9 @@ social:
 # https://www.goatcounter.com/signup. Empty turns analytics off entirely: no script, no requests, no
 # footer note. GoatCounter sets no cookies and stores no personal data, so there is no consent banner.
 goatcounter: "dhanninacs"
+# The contact box: a Web3Forms access key (https://web3forms.com). It names an inbox without showing its
+# address and is meant to be public. Empty: the box points to GitHub and LinkedIn instead.
+web3forms: "8e51280e-4ad5-4d8c-bb43-3059b4e7ab97"
 # Every "Buy me a coffee" link on the site.
 coffee: https://buymeacoffee.com/csdhan
 # The blog: one post per case run (docs/_posts), listed at /blog/ and in /feed.xml.

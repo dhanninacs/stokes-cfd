@@ -1,0 +1,53 @@
+---
+layout: default
+wide: true
+title: "Stokes Cloud: GPU runs for OpenFOAM cases (early access)"
+description: Planned GPU compute for Stokes, the OpenFOAM GUI. Your project stays on your computer and big runs go to a rented NVIDIA card. How it will work, planned prices, and how to ask for early access.
+permalink: /cloud/
+---
+<section class="page-head">
+  <h1>Big runs, no&nbsp;big&nbsp;computer.</h1>
+  <p class="lede">Stokes Cloud will send a run from the app to a rented NVIDIA GPU and bring the results back. Your
+  project stays on your own&nbsp;computer.</p>
+  <p class="cta"><button class="button" type="button" data-contact="cloud" data-track="contact_open_cloud" data-track-label="Ask for early access (cloud)">Ask for early access</button></p>
+  <p class="small"><b>It is not running yet.</b> We are finding out who needs it and for what. Asking commits you to nothing, and
+  a person answers. Stokes itself works today, on your own hardware, without an&nbsp;account.</p>
+</section>
+
+<section class="plain" id="how">
+  <h2>How it will&nbsp;work.</h2>
+  <ol class="steps">
+    <li><b>Set up at home</b>Geometry, boundaries and mesh in Stokes, as&nbsp;now.</li>
+    <li><b>See the price first</b>“Where to run” lists your own computer and the cloud, with an estimated time and cost for&nbsp;each.</li>
+    <li><b>Run</b>A machine starts for you alone. Close the laptop if you like; the run carries&nbsp;on.</li>
+    <li><b>Get the results</b>They come back to your project. The machine is destroyed, and our copy is deleted after 7&nbsp;days.</li>
+  </ol>
+</section>
+
+<section class="plain" id="prices">
+  <h2>Planned&nbsp;prices.</h2>
+  <p>In US dollars, before tax. They may change before anything goes on sale, and nothing can be bought on this page&nbsp;today.</p>
+  <div class="plans">
+    <div><h3>Free</h3><p class="cost">$0</p><p class="small">Study, hobby, noncommercial&nbsp;research</p>
+      <ul><li>The whole app on your own computer</li><li>Your own remote machines</li><li>No account</li></ul></div>
+    <div><h3>Cloud credit</h3><p class="cost">from $20</p><p class="small">Prepaid, noncommercial&nbsp;use</p>
+      <ul><li>48&nbsp;GB GPU: $3.60 an hour, $1 minimum a session</li><li>80&nbsp;GB GPU: $9 an hour, $2 minimum a session</li><li>Charged by the second while a job runs</li></ul></div>
+    <div><h3>Pro</h3><p class="cost">$99 a month</p><p class="small">$49 for the first 20&nbsp;customers</p>
+      <ul><li>A licence to use Stokes at work, one person</li><li>$25 of cloud compute each month</li><li>Email support</li></ul></div>
+    <div><h3>Team</h3><p class="cost">$89 a month</p><p class="small">For each person, three or&nbsp;more</p>
+      <ul><li>A licence to use Stokes at work</li><li>$25 of compute a person, shared</li><li>One invoice</li></ul></div>
+  </div>
+  <p class="small">You will set a daily spending limit, and an AI agent will not be able to spend past it. Need a commercial
+  licence before then? <button class="link-btn" type="button" data-contact="licence" style="min-height:0;font-size:inherit;text-decoration:underline" data-track="contact_open_licence" data-track-label="Commercial licence (cloud)">Ask about&nbsp;one</button>.</p>
+</section>
+
+<section class="plain" id="fit">
+  <h2>Is it for&nbsp;you?</h2>
+  <p>It suits steady and transient cases above about a million cells, on a computer without an NVIDIA GPU. On small meshes your
+  own processor is as fast or faster. It will run OpenFOAM&nbsp;14 cases set up in Stokes, not cases for
+  other&nbsp;solvers.</p>
+  <p class="cta"><button class="button" type="button" data-contact="cloud" data-track="contact_open_cloud_end" data-track-label="Ask for early access (cloud, end)">Ask for early access</button>
+  <a class="more" href="{{ '/#install' | relative_url }}">Install Stokes</a></p>
+  <p class="small">OPENFOAM® is a registered trade mark of OpenCFD Limited. Stokes Cloud is not approved or endorsed by
+  OpenCFD Limited or the OpenFOAM&nbsp;Foundation.</p>
+</section>
