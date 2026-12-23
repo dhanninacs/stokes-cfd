@@ -7,6 +7,7 @@ Changelog; versions follow semantic versioning.
 
 ### Changed
 
+- Documentation (2026-12-23): Slipstream, a calm game at `/play/`. The player is the wind: a two-dimensional lattice Boltzmann solver in the browser (`docs/assets/play-sim.js`) carries petals to sleeping flowers in six places, each its own fluid. The title stands in the wind until Begin, colour spreads from each open flower, and blowing on the microphone (only when asked, only measured on the device) is a gust. Also free drawing with measured drag, lift, hum and spin, and seven puzzles. Music is made from the eddies. Linked from the header and the home page.
 - Documentation (2026-12-23): the website's contact buttons open a message box that sends an email, and the address is no longer in the page. New pages: Stokes Cloud (planned, with early access and planned prices) and Privacy.
 - Documentation (2026-12-23): AI training crawlers may read the website, so that assistants can know and describe Stokes. `robots.txt`, the page tags, `llms.txt` and `AI-USE.md` say the same. The terms for the source code are unchanged.
 - Documentation (2026-12-23): the website has a guides page (`/guides/`), a live Reynolds number guide (a cylinder wake solved in the browser by `docs/assets/wake.js`, with readings checked against published values, and a calculator), and a sourced comparison of OpenFOAM GUIs. Guides list their own headings, link to the next one, and code blocks have a copy button. New structured data for the guides, and a page for addresses that do not exist.
