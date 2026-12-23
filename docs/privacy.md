@@ -24,7 +24,9 @@ Please do not send confidential designs through the form.
   cookies.
 - **Hosting:** GitHub hosts the site and may log your IP address for security, under
   [its own privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
-- **Live flows:** they are solved in your browser. Nothing about them is sent.
+- **Live flows and Slipstream:** they are solved in your browser. Nothing about them is sent. If you press Blow in
+  Slipstream, your browser asks to use the microphone; its loudness is measured on your device, and the sound is never
+  recorded or sent.
 
 ## Seeing or deleting what we hold
 

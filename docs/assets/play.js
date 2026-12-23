@@ -84,6 +84,8 @@
     { id: "j-mars", world: "mars", wind: 3, line: "Nothing has ever bloomed here.", from: 72, buds: [[126, 150], [196, 206], [262, 140], [328, 212], [390, 152]] },
     { id: "j-titan", world: "titan", wind: 0.35, line: "So far from the sun, and still.", from: 150, buds: [[112, 76], [164, 224], [214, 84], [262, 222], [310, 74], [352, 216], [398, 96]], stones: [[186, 150, 12], [286, 150, 12]] }
   ];
+  // The way home: nothing to do but be there. One flower from each place.
+  JOURNEY.push({ id: "j-dawn", world: "dawn", wind: 1, line: "Home again. It is morning.", from: 144, home: true, buds: [[118, 210], [168, 80], [226, 214], [284, 74], [338, 206], [392, 92]] });
   JOURNEY.forEach(function (j) {
     j.kind = "journey"; j.name = ""; j.ask = ""; j.ink = Infinity; j.goal = null;
     j.source = { x: 16, y: j.from, r: 13 };
@@ -98,6 +100,7 @@
     ocean: { air: "Sea water, 20 °C", wind: 0.4, most: 1.2, root: 98, scale: [0, 4, 7, 11, 12, 14, 16, 19, 23], bell: [[1, 1, 4.2], [2, 0.12, 2.4]], hush: 620, drone: 420, noise: [240, 0.5, 0.09], room: 6.5 },
     arctic: { air: "Arctic air, −30 °C", wind: 1.5, most: 4, root: 329.63, scale: [0, 3, 5, 7, 10, 12, 15, 17, 19], bell: [[1, 0.8, 3.4], [2.76, 0.2, 1.7], [5.4, 0.07, 0.8]], hush: 3600, drone: 1400, noise: [1700, 1.2, 0.022], room: 5.5 },
     mars: { air: "Martian air, −63 °C", wind: 3, most: 4, root: 87.31, scale: [0, 5, 7, 10, 12, 17, 19, 22, 24], bell: [[1, 1, 3], [2, 0.2, 1.4]], hush: 430, drone: 300, noise: [200, 0.7, 0.07], room: 2.4 }, // the thin air there swallows high notes
+    dawn: { air: "Forest air, 15 °C", wind: 1, most: 4, root: 146.83, scale: [0, 2, 4, 7, 9, 12, 14, 16, 19], bell: [[1, 1, 3.2], [2.01, 0.22, 1.4], [3.9, 0.06, 0.4]], hush: 1900, drone: 1000, noise: [1000, 0.6, 0.03], room: 4.6 },
     titan: { air: "Titan’s air, −179 °C", wind: 0.4, most: 1.2, root: 73.42, scale: [0, 7, 12, 14, 19, 21, 24, 26, 31], bell: [[1, 1, 5], [1.5, 0.22, 3], [2.99, 0.08, 1.4]], hush: 900, drone: 520, noise: [330, 0.6, 0.06], room: 7 }
   };
 
@@ -108,13 +111,30 @@
   function keep() { try { localStorage.setItem("slipstream", JSON.stringify(saved)); } catch (e) { /* private window */ } }
   var flowers = [], woke = 0, breeze = 0, touched = false, log = [], changed = 0, result = null, won = 0, seeds = [], where = new Float32Array(1024).fill(-1), calm = [], used = 0, tall = 0, left = 0, right = 0;
 
+  // The title is a thing in the tunnel: its letters are laid on the lattice where the page shows them.
+  function letters() {
+    var h1 = $("[data-title-word]"), box = canvas.getBoundingClientRect(), k = 2, c = document.createElement("canvas"), g, st = getComputedStyle(h1), m = blank();
+    c.width = Math.max(2, Math.round(box.width * k)); c.height = Math.max(2, Math.round(box.height * k)); g = c.getContext("2d", { willReadFrequently: true });
+    var range = document.createRange(); range.selectNodeContents(h1); var q = range.getBoundingClientRect();
+    g.scale(k, k); g.font = st.fontWeight + " " + st.fontSize + " " + st.fontFamily; if ("letterSpacing" in g) g.letterSpacing = st.letterSpacing;
+    var t = g.measureText(h1.textContent), up = t.fontBoundingBoxAscent, down = t.fontBoundingBoxDescent;
+    g.fillText(h1.textContent, q.left - box.left, q.top - box.top + q.height * up / (up + down));
+    var px = g.getImageData(0, 0, c.width, c.height).data;
+    for (var j = 0; j < NY; j++) for (var i = 0; i < NX; i++) {
+      var sum = 0;
+      for (var a = 0; a < 9; a++) { var p = air.toScreen(i + 0.17 + 0.33 * (a % 3), j + 0.17 + 0.33 * Math.floor(a / 3)), x = Math.floor(p[0] * c.width), y = Math.floor(p[1] * c.height); if (x >= 0 && y >= 0 && x < c.width && y < c.height) sum += px[(y * c.width + x) * 4 + 3]; }
+      m[j * NX + i] = sum / 9;
+    }
+    return m;
+  }
+  var titled = false, melt = 0;
   function push() {
     var rg = new Uint8Array(NX * NY * 2), far = 1, moment = 0, top = -1, low = NY, a = NX, b = -1;
     used = 0;
     for (var j = 0, k = 0; j < NY; j++) for (var i = 0; i < NX; i++, k++) {
       var g = given[k], v = Math.max(g, ink[k]);
       if (!v) continue;
-      rg[k * 2] = v; rg[k * 2 + 1] = level.kind === "journey" ? 0 : g;
+      rg[k * 2] = v; rg[k * 2 + 1] = level.kind === "journey" && !titled ? 0 : g;
       if (ink[k] > g) used += (ink[k] - g) / 255;
       if (v > 127) {
         var d = (i + 0.5 - HX) * (i + 0.5 - HX) + (j + 0.5 - HY) * (j + 0.5 - HY);
@@ -131,13 +151,16 @@
   function remember() { past.push(ink.slice()); if (past.length > 30) past.shift(); }
 
   function open(next, quiet) {
+    melt = 0; titled = false; air.white = 0; stage.classList.remove("titled");
     level = next; won = 0; past = [];
     given = blank(); ink = blank();
     if (level.given) level.given(given);
     air.source = level.source || null; air.free = !!level.free;
     var trip = level.kind === "journey";
-    air.petals = trip; air.rows = trip ? 1 : 2; air.awake = trip ? 0 : 1; woke = 0; touched = false;
-    flowers = trip ? level.buds.map(function (b, i) { return { x: b[0], y: b[1], fed: 0, open: 0, lean: 0, n: i, glow: 0 }; }) : [];
+    air.petals = trip; air.rows = 2; air.awake = trip ? 0 : 1; air.lit = []; woke = 0; touched = false;
+    flowers = trip ? level.buds.map(function (b, i) { return { x: b[0], y: b[1], fed: 0, open: 0, lean: 0, n: i, glow: 0, ring: 0, kind: level.home ? JOURNEY[i].world : level.world }; }) : [];
+    air.open = trip ? [] : null;
+    if (level.home) flowers.forEach(function (f, i) { setTimeout(function () { if (level.home && flowers[i] === f && started) { f.fed = 1; f.sung = true; bloomed(); pluck(f, 0.26); tune(); } }, 5200 + 2600 * i); });
     if (air.source) air.gather();
     air.look = looks.indexOf(look);
     air.set(level.world, level.wind); air.restart();
@@ -181,7 +204,7 @@
   };
   air.onSeeds = function (d, at) {
     var g = level.gate;
-    if (flowers.length) { tend(d, at); return; }
+    if (flowers.length) { if (started) tend(d, at); return; }
     if (!g) return;
     for (var i = 0; i < 1024; i++) {
       var x = d[i * 4] + d[i * 4 + 1], y = d[i * 4 + 2] + d[i * 4 + 3], p = where[i];
@@ -189,9 +212,10 @@
       where[i] = x;
     }
   };
+  function bloomed() { air.open = []; flowers.forEach(function (f) { if (f.fed >= 1) air.open.push(f.x, f.y); }); }
   var tended = 0;
   function tend(d, at) { // which petals are touching which buds, and how the air there leans
-    var n = d.length / 4, part = Math.max(0, Math.min(3, (at - tended) / 16)); tended = at; // the same on a slow machine
+    var n = d.length / 8, part = Math.max(0, Math.min(3, (at - tended) / 16)); tended = at; // the same on a slow machine
     flowers.forEach(function (f) {
       var hit = 0, lean = 0;
       for (var i = 0; i < n; i++) {
@@ -199,23 +223,22 @@
         if (a * a + b * b < 225) { hit++; if (where[i] >= 0) lean += Math.max(-9, Math.min(9, x - where[i])); }
       }
       if (hit) { f.lean += (lean / hit * 0.05 - f.lean) * 0.1; f.glow = Math.min(1, f.glow + 0.03 * hit); }
-      if (f.fed < 1 && hit) {
+      if (f.fed < 1 && hit && !level.home) {
         f.fed = Math.min(1, f.fed + Math.min(hit, 14) * part / 2600);
         if (Math.random() < 0.012 * hit) pluck(f, 0.03 + 0.03 * f.fed);
-        if (f.fed >= 1) { pluck(f, 0.3); f.sung = true; tune(); if (flowers.every(function (q) { return q.fed >= 1; })) awaken(); }
+        if (f.fed >= 1) { pluck(f, 0.3); f.sung = true; tune(); bloomed(); if (flowers.every(function (q) { return q.fed >= 1; })) awaken(); }
       }
     });
     for (var i = 0; i < n; i++) where[i] = d[i * 4] + d[i * 4 + 1];
   }
   function awaken() {
-    saved.trip = saved.trip || {}; saved.trip[level.world] = 1; keep(); stars();
+    saved.trip = saved.trip || {}; if (!level.home) saved.trip[level.world] = 1; keep(); stars();
     event("awake_" + level.world);
-    var here = level, last_ = JOURNEY.indexOf(level) === JOURNEY.length - 1;
+    var here = level;
     setTimeout(function () { if (level === here) chime(3); }, 1400);
     setTimeout(function () {
       if (level !== here) return;
-      if (last_) say_("Every place is awake. Thank you for the wind.", true);
-      $("[data-onward]").textContent = last_ ? "Stay, and draw in it" : "Onward"; $("[data-onward]").hidden = false;
+      $("[data-onward]").textContent = level.world === "titan" ? "Home" : "Onward"; $("[data-onward]").hidden = false;
     }, 4200);
   }
   function say_(t, stay_) { // a line of the story: it comes, and it goes
@@ -373,7 +396,7 @@
     if (air.free) { var k = at(HX, HY); pen.beginPath(); pen.arc(k[0], k[1], px * 2.3, 0, 7); pen.fillStyle = css(L.ps, 1); pen.fill(); }
     // The push of the air on the whole shape, drawn to scale.
     var s = log.length > 8 && !air.free && level.kind !== "journey" && level.goal !== "mail" && level.goal !== "calm" && tall ? log[log.length - 1] : null;
-    arrow[0] += ((s ? s.d : 0) - arrow[0]) * 0.12; arrow[1] += ((s ? s.l : 0) - arrow[1]) * 0.12;
+    var ease = 1 - Math.pow(0.88, beat); arrow[0] += ((s ? s.d : 0) - arrow[0]) * ease; arrow[1] += ((s ? s.l : 0) - arrow[1]) * ease;
     var size_ = Math.hypot(arrow[0], arrow[1]);
     if (size_ > 3 && started) {
       var x0 = Math.min(right + 10, NX - 160), reach = Math.min(1, 95 / size_), p0 = at(x0, HY), p1 = at(x0 + arrow[0] * reach, HY + arrow[1] * reach);
@@ -382,6 +405,7 @@
       pen.beginPath(); pen.moveTo(p0[0], p0[1]); pen.lineTo(p1[0] - head * 0.7 * Math.cos(th), p1[1] - head * 0.7 * Math.sin(th)); pen.stroke();
       pen.beginPath(); pen.moveTo(p1[0], p1[1]); pen.lineTo(p1[0] - head * Math.cos(th - 0.42), p1[1] - head * Math.sin(th - 0.42)); pen.lineTo(p1[0] - head * Math.cos(th + 0.42), p1[1] - head * Math.sin(th + 0.42)); pen.fill();
     }
+    if (ghost.a > 0.02) { var gh = at(ghost.x, ghost.y), gr = pen.createRadialGradient(gh[0], gh[1], 0, gh[0], gh[1], px * 16); gr.addColorStop(0, css(L.ps, 0.34 * ghost.a)); gr.addColorStop(1, css(L.ps, 0)); pen.fillStyle = gr; pen.beginPath(); pen.arc(gh[0], gh[1], px * 16, 0, 7); pen.fill(); }
     if (hover && started && tool !== "stir" && tool !== "wind" && !coarse) {
       var q = at(hover[0], hover[1]);
       pen.beginPath(); pen.arc(q[0], q[1], Math.max(3, (tool === "rub" ? 9 : size) * px), 0, 7);
@@ -392,7 +416,7 @@
   // Flowers, drawn petal by petal. Each place grows its own kind.
   var KINDS = {
     forest: { n: 8, long: 1, wide: 0.44, tip: 0.5, rows: 2 }, desert: { n: 13, long: 1.12, wide: 0.24, tip: 0.15, rows: 2 }, ocean: { n: 19, long: 1.05, wide: 0.13, tip: 0.8, rows: 3 },
-    arctic: { n: 6, long: 1.15, wide: 0.3, tip: 0, rows: 3 }, mars: { n: 5, long: 1.05, wide: 0.62, tip: 0.7, rows: 2 }, titan: { n: 9, long: 1.1, wide: 0.36, tip: 0.3, rows: 3 }
+    arctic: { n: 6, long: 1.15, wide: 0.3, tip: 0, rows: 3 }, mars: { n: 5, long: 1.05, wide: 0.62, tip: 0.7, rows: 2 }, dawn: { n: 8, long: 1, wide: 0.44, tip: 0.5, rows: 2 }, titan: { n: 9, long: 1.1, wide: 0.36, tip: 0.3, rows: 3 }
   };
   function petal(l, w, tip) {
     pen.beginPath(); pen.moveTo(0, 0);
@@ -400,23 +424,23 @@
     pen.bezierCurveTo(l * (0.72 + 0.2 * tip), -w * (0.75 + 0.3 * tip), l * 0.28, -w, 0, 0);
   }
   function garden(w, h, px, at, L, time) {
-    var k = KINDS[air.world], all_ = 0;
+    var k, all_ = 0;
     flowers.forEach(function (f) {
-      f.open += ((f.fed >= 1 ? 1 : 0.34 * f.fed * f.fed) - f.open) * 0.022; f.glow *= 0.96; f.lean *= 0.985; all_ += f.fed >= 1 ? 1 : 0;
-      var p = at(f.x, f.y), sway = (Math.sin(time * 0.7 + f.n * 1.9) * 0.05 + f.lean) , o = f.open, R = px * (5.2 + 11.5 * o) * (0.88 + 0.26 * ((f.n * 0.618) % 1)), beat = 0.5 + 0.5 * Math.sin(time * 1.3 + f.n * 1.1);
+      f.open += ((f.fed >= 1 ? 1 : 0.34 * f.fed * f.fed) - f.open) * (1 - Math.pow(0.978, beat)); f.glow *= Math.pow(0.96, beat); f.lean *= Math.pow(0.985, beat); k = KINDS[f.kind]; L = air.lights[f.kind]; all_ += f.fed >= 1 ? 1 : 0;
+      var p = at(f.x, f.y), sway = (Math.sin(time * 0.7 + f.n * 1.9) * 0.05 + f.lean) , o = f.open, R = px * (5.2 + 11.5 * o) * (0.88 + 0.26 * ((f.n * 0.618) % 1)), pulse = 0.5 + 0.5 * Math.sin(time * 1.3 + f.n * 1.1);
       var cx = p[0] + sway * px * 26, cy = p[1], foot = p[0] - px * 9 * Math.sin(f.n * 2.3), low_ = h + 4;
       pen.lineCap = "round"; // the stem reaches the ground whichever way the screen is held
       var stem = pen.createLinearGradient(0, cy, 0, low_); stem.addColorStop(0, css(L.pb, 0.2 + 0.35 * o)); stem.addColorStop(0.55, css(L.pb, 0.06 + 0.12 * o)); stem.addColorStop(1, css(L.pb, 0.02));
       pen.strokeStyle = stem; pen.lineWidth = px * 0.7;
       pen.beginPath(); pen.moveTo(foot, low_); pen.bezierCurveTo(foot, low_ - (low_ - cy) * 0.45, cx - sway * px * 40, cy + (low_ - cy) * 0.35, cx, cy); pen.stroke();
-      var halo = pen.createRadialGradient(cx, cy, 0, cx, cy, R * (2.6 + 0.6 * beat)), a = 0.1 + 0.1 * beat * (1 - o) + 0.3 * o + 0.35 * f.glow;
+      var halo = pen.createRadialGradient(cx, cy, 0, cx, cy, R * (2.6 + 0.6 * pulse)), a = 0.1 + 0.1 * pulse * (1 - o) + 0.3 * o + 0.35 * f.glow;
       halo.addColorStop(0, css(L.ps, a)); halo.addColorStop(0.4, css(L.pa, a * 0.35)); halo.addColorStop(1, css(L.pa, 0));
       pen.globalCompositeOperation = "lighter"; pen.fillStyle = halo; pen.beginPath(); pen.arc(cx, cy, R * 3.3, 0, 7); pen.fill(); pen.globalCompositeOperation = "source-over";
-      pen.save(); pen.translate(cx, cy); pen.rotate(sway * 1.6 - Math.PI / 2 + f.n * 0.5);
+      pen.save(); pen.translate(cx, cy); pen.rotate(sway * 1.6 - Math.PI / 2 + f.n * 0.5 * o);
       for (var row = 0; row < k.rows; row++) for (var i = 0; i < k.n; i++) {
-        var q = row / k.rows, spread = (i + (row % 2) * 0.5) / k.n * 6.2832 + q * 0.3, close = 1 - o; // closed petals fold together over the heart
+        var q = row / k.rows, spread = (i + 0.5 + (row % 2) * 0.5) / k.n * 6.2832 - 3.1416; // closed petals fold together over the heart
         var turn_ = spread * (0.12 + 0.88 * o), len = R * k.long * (1 - 0.27 * q) * (0.86 + 0.14 * Math.sin(i * 5.1 + row)), wide = R * k.wide * (0.42 + 0.58 * o) * (1 - 0.15 * q);
-        pen.save(); pen.rotate(o < 0.999 ? turn_ - (0.12 * close) * 3.1416 : turn_);
+        pen.save(); pen.rotate(turn_);
         var paint_ = pen.createLinearGradient(0, 0, len, 0), t = 0.32 + 0.68 * Math.min(1, o * 1.3 + f.fed * 0.25);
         paint_.addColorStop(0, css(L.ps.map(function (v) { return v * t; }), 0.95)); paint_.addColorStop(0.45, css(L.pa.map(function (v, z) { return (v * 0.8 + L.ps[z] * 0.2) * t; }), 0.9)); paint_.addColorStop(1, css(L.pa.map(function (v) { return (0.35 + v * 0.65) * t; }), 0.82));
         pen.fillStyle = paint_; petal(len, wide, k.tip); pen.fill();
@@ -426,7 +450,16 @@
       if (o > 0.3) for (var j = 0; j < 9; j++) { var th = j * 2.4, d = R * 0.2 * Math.sqrt(j / 9) * o; pen.beginPath(); pen.arc(Math.cos(th) * d, Math.sin(th) * d, px * 0.62, 0, 7); pen.fillStyle = css(L.ps, 0.95); pen.fill(); }
       pen.restore();
     });
-    woke += (all_ / flowers.length - woke) * 0.008; air.awake = woke;
+    var lit = [], done = all_ === flowers.length;
+    air.lively = false;
+    flowers.forEach(function (f) {
+      var aim = f.fed < 1 ? 0 : done ? 2.6 : 0.36, step = (aim - f.ring) * (1 - Math.pow(done ? 0.9935 : 0.982, beat));
+      f.ring += step; if (step > 0.0004) air.lively = true;
+      if (f.ring > 0.01) { var q = air.toScreen(f.x, f.y); lit.push(q[0], 1 - q[1], f.ring, Math.min(1, Math.max(0, step * 160 / beat))); }
+    });
+    air.lit = lit;
+    woke += (all_ / flowers.length - woke) * (1 - Math.pow(1 - 0.008, beat)); air.awake = done && flowers[0].ring > 2 ? 1 : 0;
+    if (level.home && all_ === flowers.length && !level.said) { level.said = true; event("home"); setTimeout(function () { if (level.home) { say_("Every place is awake. Thank you for the wind.", true); chime(3); } }, 5200); }
   }
 
   // ---------------------------------------------------------------- the panel
@@ -549,17 +582,68 @@
   all("[data-sound]").forEach(function (b) { b.addEventListener("click", function () { listen(!loud); }); });
   $("[data-next]").addEventListener("click", function () { var i = LEVELS.indexOf(level); closeWin(); travel(function () { open(LEVELS[i + 1] || FREE); }); });
   $("[data-stay]").addEventListener("click", closeWin);
-  all("[data-begin]").forEach(function (b) { b.addEventListener("click", function () { listen(true); var to = b.dataset.begin; if (to === "trip" && sent) { started = true; stage.classList.add("on"); if (!playing) toggle(true); quieten(); } else if (to === "trip" && level.kind === "journey") { started = true; stage.classList.add("on"); if (!playing) toggle(true); say_(level.line); } else travel(function () { if (to === "free") drift(); else open(to === "trip" ? JOURNEY[0] : LEVELS[0]); }); event("begin_" + b.dataset.begin); }); });
-  function drift() { FREE.world = air.world; FREE.wind = PLACES[air.world].wind; open(FREE); ink = STAMPS.post(blank()); push(); }
-  $("[data-onward]").addEventListener("click", function () { var i = JOURNEY.indexOf(level); this.hidden = true; travel(function () { if (JOURNEY[i + 1]) open(JOURNEY[i + 1]); else drift(); }); });
+  all("[data-begin]").forEach(function (b) { b.addEventListener("click", function () { listen(true); var to = b.dataset.begin; if (to === "trip" && sent) { started = true; stage.classList.add("on"); if (!playing) toggle(true); quieten(); } else if (to === "trip" && level.kind === "journey") { started = true; stage.classList.add("on"); if (!playing) toggle(true); melt = titled ? 1 : 0; flowers.forEach(function (f) { f.fed = 0; }); bloomed(); setTimeout(function () { if (level.kind === "journey" && !touched) say_(level.line); }, 2600); } else travel(function () { if (to === "free") drift(); else open(to === "trip" ? JOURNEY[0] : LEVELS[0]); }); event("begin_" + b.dataset.begin); }); });
+  function drift() { FREE.world = air.world === "dawn" ? "forest" : air.world; FREE.wind = PLACES[air.world].wind; open(FREE); ink = STAMPS.post(blank()); push(); }
+  $("[data-onward]").addEventListener("click", function () { var i = JOURNEY.indexOf(level); this.hidden = true; travel(function () { if (JOURNEY[i + 1]) { JOURNEY[i + 1].said = false; open(JOURNEY[i + 1]); } else drift(); }); });
   all("[data-trip]").forEach(function (b) { b.addEventListener("click", function () { travel(function () { open(JOURNEY.filter(function (j) { return j.world === b.dataset.trip; })[0]); }); }); });
   all("[data-mode]").forEach(function (b) { b.addEventListener("click", function () { travel(function () { if (b.dataset.mode === "free") drift(); else if (b.dataset.mode === "game") open(LEVELS[0]); else open(JOURNEY[0]); }); }); });
   function byId(id) { return LEVELS.concat(JOURNEY).filter(function (l) { return l.id === id; })[0] || FREE; }
+  // The letters go the way sand does: from the windward side, a grain at a time.
+  function dissolve() {
+    var left_ = 0, base = blank();
+    if (melt > 0) for (var k = 0; k < given.length; k++) if (given[k]) {
+      var x = k % NX, y = (k - x) / NX, grain = Math.abs(Math.sin((x >> 1) * 12.9898 + (y >> 1) * 78.233) * 43758.5453) % 1;
+      if (x / NX * 0.55 + grain * 0.45 > 1 - melt) { base[k] = given[k]; left_++; }
+    }
+    if (!left_) { melt = 0; titled = false; air.white = 0; stage.classList.remove("titled"); level.given(base); }
+    given = base; push();
+  }
+  // Breath: blow on the microphone and it is a wide gust. The sound is measured here and goes nowhere.
+  var mouth = null, breath = 0;
+  function breathe(ms) {
+    if (!mouth) return;
+    mouth.a.getFloatTimeDomainData(mouth.d);
+    for (var i = 0, s = 0; i < mouth.d.length; i++) s += mouth.d[i] * mouth.d[i];
+    var v = Math.max(0, Math.min(1, (Math.sqrt(s / mouth.d.length) - 0.07) * 5)); // blowing roars in a microphone; music and talk do not reach this
+    breath += (v - breath) * Math.min(1, ms / (v > breath ? 60 : 260));
+    if (breath > 0.06) { var t = performance.now() / 1000, y = (hover ? hover[1] : (level.source ? level.source.y : HY)) + 34 * Math.sin(t * 2.1) + 16 * Math.sin(t * 5.3); mouth.x = mouth.x > 380 ? 70 : mouth.x + ms * 0.16; var k = 1000 / (60 * pace); air.stir(mouth.x, y, 0.3 * breath * k, 0.1 * breath * k * Math.cos(t * 2.1), 34); breeze = Math.min(1, breeze + 0.12 * breath); if (!touched) { touched = true; say_(""); } }
+  }
+  function mic() {
+    var b = $("[data-mic]");
+    if (mouth) { mouth.s.getTracks().forEach(function (t) { t.stop(); }); mouth = null; b.setAttribute("aria-pressed", "false"); return; }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { say("This browser cannot listen to a microphone here."); return; }
+    navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }).then(function (st) {
+      if (!ear) build();
+      var a = ear.c.createAnalyser(); a.fftSize = 1024; ear.c.createMediaStreamSource(st).connect(a);
+      mouth = { s: st, a: a, d: new Float32Array(1024), x: 90 }; b.setAttribute("aria-pressed", "true"); event("breath");
+      say_("Now breathe out, softly, onto your " + (coarse ? "phone." : "computer."));
+    }, function () { say("No microphone, no matter. Your hand is wind enough."); });
+  }
+  $("[data-mic]").addEventListener("click", mic);
+  var ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }, held = {}, ghost = { x: 200, y: 144, u: 0, v: 0, a: 0 };
+  document.addEventListener("keyup", function (e) { delete held[e.key]; });
+  window.addEventListener("blur", function () { held = {}; });
+  function keys(ms) { // it gathers speed and glides, as a hand does
+    var x = 0, y = 0, any = false;
+    Object.keys(held).forEach(function (k) { x += ARROWS[k][0]; y += ARROWS[k][1]; any = true; });
+    if (air.turned) { var q = x; x = y; y = -q; }
+    ghost.u += (x * 0.2 - ghost.u) * 0.09 * beat; ghost.v += (y * 0.2 - ghost.v) * 0.09 * beat; ghost.a += ((any ? 1 : 0) - ghost.a) * 0.05 * beat;
+    if (ghost.a < 0.02) return;
+    ghost.x = Math.max(24, Math.min(NX - 40, ghost.x + ghost.u * ms)); ghost.y = Math.max(20, Math.min(NY - 20, ghost.y + ghost.v * ms));
+    blow([ghost.x, ghost.y], ghost.u, ghost.v);
+  }
+  function wide() { // full screen, where the browser has it
+    var d = document, on = d.fullscreenElement || d.webkitFullscreenElement;
+    if (on) (d.exitFullscreen || d.webkitExitFullscreen).call(d); else { var f = stage.requestFullscreen || stage.webkitRequestFullscreen; if (f) Promise.resolve(f.call(stage)).catch(function () { /* refused */ }); }
+  }
+  all("[data-wide]").forEach(function (b) { if (!stage.requestFullscreen && !stage.webkitRequestFullscreen) b.hidden = true; b.addEventListener("click", wide); });
   document.addEventListener("keydown", function (e) {
     if (!started || !seen || e.altKey || e.target.closest("input,select,textarea,dialog")) return;
     var k = e.key.toLowerCase();
     if ((e.ctrlKey || e.metaKey) && k === "z") { e.preventDefault(); undo(); return; }
     if (e.ctrlKey || e.metaKey) return;
+    if (ARROWS[e.key] && (level.kind === "journey" || tool === "stir")) { e.preventDefault(); held[e.key] = true; return; }
+    if (k === "f") { wide(); return; }
     if (k === "d") pick("draw"); else if (k === "e") pick("rub"); else if (k === "z") undo(); else if (k === "c") clear(); else if (k === "m") listen(!loud);
     else if (k === "v") setLook(looks[(looks.indexOf(look) + 1) % 3]);
     else if (k === " " && e.target === document.body) { e.preventDefault(); toggle(!playing); }
@@ -632,7 +716,8 @@
     var c = document.createElement("canvas"), tall_ = canvas.height > canvas.width; c.width = tall_ ? 1080 : 1600; c.height = tall_ ? 1350 : 900;
     once(); card(c, c.width, c.height); c.toBlob(function (b) { if (b) save(b, "slipstream.png"); }); event("share_picture");
   });
-  $("[data-save-clip]").addEventListener("click", function () {
+  all("[data-save-clip]").forEach(function (b) { b.addEventListener("click", film); });
+  function film() {
     var c = document.createElement("canvas");
     if (clip || !c.captureStream || !window.MediaRecorder) { say(clip ? "Already recording." : "This browser cannot record a clip."); return; }
     var tall_ = canvas.height > canvas.width; c.width = tall_ ? 810 : 1280; c.height = tall_ ? 1080 : 720; card(c, c.width, c.height);
@@ -644,28 +729,33 @@
     rec.onstop = function () { clip = null; stage.classList.remove("rec"); save(new Blob(parts, { type: type }), "slipstream." + (/mp4/.test(type) ? "mp4" : "webm")); say("Clip saved."); };
     if (!playing) toggle(true);
     clip = c; stage.classList.add("rec"); rec.start(); say("Recording eight seconds."); setTimeout(function () { rec.stop(); }, 8000); event("share_clip");
-  });
+  }
 
   // ---------------------------------------------------------------- the loop
-  var raf = 0, last = 0, pace = coarse ? 12 : 16, mean = 16, rate = 0;
+  var beat = 1, owed = 0, raf = 0, last = 0, pace = coarse ? 12 : 16, mean = 16, rate = 0;
   function once() { air.size(); air.frame(0, 0); draw(0); }
   function frame(t) {
     raf = 0;
     if (air.lost) { stage.classList.add("cannot"); return; }
     if (!playing || !seen || document.hidden) { last = 0; return; }
+    var gap = last ? Math.min(t - last, 100) : 0;
     if (last) {
-      var gap = Math.min(t - last, 100);
       mean += (gap - mean) * 0.07;
       // As many steps a frame as the machine keeps up with; then a coarser picture before a slower one.
-      if (mean > 23 && pace > 6) { pace -= 1; mean = 18; } else if (mean < 18.2 && pace < 20) pace += 0.05;
+      if (mean > 23 && pace > 6) { pace -= 1; mean = 18; } else if (mean < 18.2 && pace < 18) pace += 0.03 * mean / 16.7;
       else if (mean > 30 && pace <= 6 && (air.sharp || 2) > 1) { air.sharp = 1; mean = 20; }
-      rate += (Math.floor(pace) * 1000 / Math.max(gap, 1) - rate) * 0.04;
+      rate += (pace * 60 * Math.min(1, 50 / Math.max(gap, 16)) - rate) * 0.04;
     }
     last = t;
     if (dirty) { dirty = false; push(); }
-    air.frame(Math.floor(pace), t / 1000);
+    if (melt > 0 && air.taken % 3 < 2) { melt -= 0.012 * beat; dissolve(); }
+    keys(gap || 16); breathe(gap || 16);
+    var look_ = hover || (blown && t - blown.t < 4000 ? blown.p : null); air.eye += ((look_ ? (look_[0] - NX / 2) / NX : 0) - air.eye) * 0.02 * beat;
+    beat = Math.max(0.3, Math.min(3, (gap || 16.7) / 16.7)); air.beat = beat;
+    owed = Math.min(owed + pace * beat, 40); var n = Math.floor(owed); owed -= n;
+    air.frame(n, t / 1000);
     if (level.camp && air.taken - changed > 3500) air.probe(level.camp.x, level.camp.y, level.camp.w, level.camp.h, function (v) { calm.push(v); if (calm.length > 260) calm.shift(); });
-    breeze *= 0.94;
+    breeze *= Math.pow(0.94, beat);
     draw(t / 1000);
     if (clip) card(clip, clip.width, clip.height);
     if (started && t - tick > 160) { tick = t; if (level.kind !== "journey") show(); sing(); }
@@ -684,11 +774,19 @@
   ["pointermove", "pointerdown", "keydown", "focusin"].forEach(function (n) { stage.addEventListener(n, stay); }); document.addEventListener("keydown", stay); stay();
   window.addEventListener("resize", function () { if (!playing) once(); });
   // For the checks: what the game has measured, without drawing on it.
-  window.slipstream = { state: function () { return { level: level.id, score: result, taken: air.taken, awake: air.awake, fed: flowers.map(function (f) { return Math.round(f.fed * 100); }), used: used, omega: air.omega, turns: air.angle / 6.2832, hum: hum(), span: span(3000), pace: pace, precise: air.precise }; }, open: function (id) { open(byId(id)); }, set: function (f) { ink = blank(); f(ink, { line: line, disc: disc, curve: curve, HX: HX, HY: HY }); push(); }, steps: function (n) { pace = n; }, blow: blow, air: air, buds: function () { return flowers.map(function (f) { return [f.x, f.y]; }); }, bloom: function (n, fed) { flowers.slice(0, n).forEach(function (f) { f.fed = fed || 1; f.sung = !fed; f.open = fed ? 0 : 1; }); if (!fed) woke = n / flowers.length; } };
+  window.slipstream = { state: function () { return { level: level.id, score: result, taken: air.taken, awake: air.awake, fed: flowers.map(function (f) { return Math.round(f.fed * 100); }), used: used, omega: air.omega, turns: air.angle / 6.2832, hum: hum(), span: span(3000), pace: pace, precise: air.precise }; }, open: function (id) { open(byId(id)); }, set: function (f) { ink = blank(); f(ink, { line: line, disc: disc, curve: curve, HX: HX, HY: HY }); push(); }, steps: function (n) { pace = n; }, blow: blow, air: air, buds: function () { return flowers.map(function (f) { return [f.x, f.y]; }); }, ripe: function (i) { flowers[i].fed = Math.max(flowers[i].fed, 0.97); }, bloom: function (n, fed) { flowers.slice(0, n).forEach(function (f) { f.fed = fed || 1; f.sung = !fed; f.open = fed ? 0 : 1; }); if (!fed) woke = n / flowers.length; } };
 
   stars();
   if (read()) { sent = true; $("[data-sent]").textContent = "Someone drew this for you."; $("[data-begin=trip]").textContent = "Look closer"; }
-  else open(JOURNEY.filter(function (j) { return !(saved.trip || {})[j.world]; })[0] || JOURNEY[0], true);
+  else {
+    open(JOURNEY.filter(function (j) { return !j.home && !(saved.trip || {})[j.world]; })[0] || JOURNEY[0], true);
+    var lay = function () { if (started) return; air.size(); titled = true; air.white = 1; given = letters(); push(); stage.classList.add("titled"); };
+    // Before Begin the place is as it was: awake. Begin is when it falls asleep.
+    flowers.forEach(function (f) { f.fed = 1; f.open = 1; f.ring = 2.6; }); bloomed(); air.gather();
+    var word = getComputedStyle($("[data-title-word]"));
+    Promise.race([document.fonts.load(word.fontWeight + " 60px " + word.fontFamily, "Slipstream"), new Promise(function (r_) { setTimeout(r_, 2500); })]).then(lay, lay);
+    window.addEventListener("resize", function () { if (titled) { clearTimeout(lay.t); lay.t = setTimeout(lay, 250); } });
+  }
   stage.classList.add("ready");
   if (!still) { playing = true; wake(); } else { air.size(); for (var i = 0; i < 40; i++) air.frame(20, 1); draw(1); }
 })();

@@ -18,6 +18,7 @@ window.Slipstream = function (canvas, options) {
     ocean: { nu: 1.05e-6, rho: 1025 },   // sea water at 20 C
     arctic: { nu: 1.08e-5, rho: 1.45 },  // air at -30 C
     mars: { nu: 5.3e-4, rho: 0.02 },     // thin carbon dioxide at -63 C
+    dawn: { nu: 1.47e-5, rho: 1.23 },    // the forest again, at 15 C
     titan: { nu: 1.2e-6, rho: 5.4 }      // cold, thick nitrogen at -179 C
   };
   var gl = canvas.getContext("webgl2", { alpha: false, antialias: false, powerPreference: "high-performance" });
@@ -74,32 +75,34 @@ window.Slipstream = function (canvas, options) {
     "float spin(vec2 p){return air(p+vec2(1,0)).w-air(p-vec2(1,0)).w-air(p+vec2(0,1)).z+air(p-vec2(0,1)).z;}\n";
   var BODY = "uniform sampler2D M;uniform vec2 turn;vec2 held(vec2 p){vec2 d=p-HUB;return (vec2(turn.x*d.x+turn.y*d.y,turn.x*d.y-turn.y*d.x)+HUB)/vec2(N);}\n";
   var MOVE = HEAD + FIELD + BODY +
-    "uniform sampler2D T;uniform float dt,seed;uniform vec4 source;uniform int seeds;out vec4 o;\n" +
+    "uniform sampler2D T;uniform float dt,seed;uniform vec4 source;uniform vec2 open[8];uniform int seeds,opened;out vec4 o;\n" +
     "float rnd(vec3 v){uvec3 q=floatBitsToUint(v+1.7);q=q*1664525u+1013904223u;q.x+=q.y*q.z;q.y+=q.z*q.x;q.z+=q.x*q.y;q^=q>>16u;q.x+=q.y*q.z;q.y+=q.z*q.x;return float((q.x^q.y)>>8u)/16777216.;}\n" +
     "void main(){ivec2 id=ivec2(gl_FragCoord.xy);vec4 s=texelFetch(T,id,0);vec2 p=s.xz+s.yw,v=air(p).zw;p+=dt*air(p+.5*dt*v).zw;\n" +
-    " vec3 k=vec3(gl_FragCoord.xy,seed);bool sown=id.y<seeds;float die=rnd(k);\n" +
-    " bool gone=p.x>float(N.x)-3.||p.y<2.||p.y>float(N.y)-2.||p.x<1.||(textureLod(M,held(p),0.).r>.5)||die<(sown?.0004:.004);\n" +
-    " if(gone){float a=rnd(k+3.1),b=rnd(k+7.7);p=sown?source.xy+vec2(-a*source.w*8.,(b*2.-1.)*source.z):vec2(a*float(N.x-6)+3.,b*float(N.y-6)+3.);}\n" +
+    " vec3 k=vec3(gl_FragCoord.xy,seed);bool sown=id.y<seeds,shed=sown&&id.y>0&&opened>=0;float die=rnd(k);\n" +
+    " bool gone=p.x>float(N.x)-3.||p.y<2.||p.y>float(N.y)-2.||p.x<1.||(textureLod(M,held(p),0.).r>.5)||die<(shed?.0016:sown?.0004:.004);\n" +
+    " if(gone){float a=rnd(k+3.1),b=rnd(k+7.7);if(shed){if(opened==0||(s.x>float(N.x)-3.&&rnd(k+5.9)>.009*dt/16.)){o=vec4(float(N.x-2),0.,1.,0.);return;}int w=int(floor(rnd(k+11.3)*float(opened)));float t=a*6.2832;p=open[min(w,opened-1)]+(2.+9.*b)*vec2(cos(t),sin(t));}\n" +
+    "  else p=sown?source.xy+vec2(-a*source.w*8.,(b*2.-1.)*source.z):vec2(a*float(N.x-6)+3.,b*float(N.y-6)+3.);}\n" +
     " vec2 q=floor(p);o=vec4(q.x,p.x-q.x,q.y,p.y-q.y);}";
   var VIEW = "uniform vec4 view;uniform float turned;vec2 screen(vec2 p){vec2 q=(p-view.xy)/view.zw*2.-1.;return turned>.5?vec2(-q.y,q.x):q;}\n";
   var THREAD = HEAD + FIELD + VIEW +
-    "uniform sampler2D T;uniform float len,U,gain,glow,dots,petal;uniform int seeds;uniform vec3 pa,pb,pc,ps;out vec4 ink;out vec3 way;\n" +
+    "uniform sampler2D T;uniform float len,U,gain,glow,dots,petal;uniform int seeds,opened;uniform vec2 open[8];uniform vec3 pa,pb,pc,ps;out vec4 ink;out vec3 way;out float soft;\n" +
     "void main(){int n=gl_VertexID,id=dots>0.?n:n>>1;ivec2 z=textureSize(T,0);ivec2 k=ivec2(id%z.x,id/z.x);vec4 s=texelFetch(T,k,0);\n" +
     " vec2 p=s.xz+s.yw,v=air(p).zw;float w=spin(p)*gain,q=length(v)/U;bool sown=k.y<seeds;\n" +
     " float t=1.-exp(-abs(w)*1.3);vec3 c=mix(pc*(.22+.5*min(q,1.6)),(w>0.?pa:pb)*(1.+.9*t),t);\n" +
     " float a=glow*(.34+.42*t+.16*min(max(q-1.,0.),1.));if(sown){c=ps;a=glow*(petal<-.5?1.6:5.);}\n" +
+    " if(!sown&&opened>0){float near=0.;for(int i=0;i<opened;i++){vec2 d=p-open[i];near+=exp(-dot(d,d)/1250.);}near=min(near,1.);c=mix(c,ps*1.15,near*.72);a*=1.+1.1*near;}\n" +
     " if(dots<=0.&&(n&1)==0)p-=v*len*(sown?1.6:1.);ink=vec4(c*a,1.);\n" +
     " gl_Position=vec4(screen(p),0.,1.);gl_PointSize=dots;\n" +
-    " if(petal>.5){float n1=fract(float(id)*.61803),a=float(id)*2.4+p.x*(.03+.05*n1)+w*.5,z=.62+.75*fract(float(id)*.3819);gl_PointSize=dots*z;way=vec3(cos(a),sin(a),.35+.65*abs(cos(p.x*.05+p.y*.03+float(id))));\n" +
-    "  ink=vec4(mix(ps,pa,n1*.75)*mix(1.,1.25,fract(float(id)*.27)),smoothstep(14.,44.,p.x)*(1.-smoothstep(float(N.x)-60.,float(N.x)-14.,p.x)));}}";
-  var INK = "#version 300 es\nprecision highp float;in vec4 ink;in vec3 way;uniform float dots,petal;out vec4 o;void main(){float a=1.;\n" +
+    " if(petal>.5){float n1=fract(float(id)*.61803),a=float(id)*2.4+p.x*(.03+.05*n1)+w*.5,z=.62+.75*fract(float(id)*.3819);bool nigh=id%47==5;gl_PointSize=dots*z*(nigh?4.6:1.);soft=nigh?1.:0.;way=vec3(cos(a),sin(a),.35+.65*abs(cos(p.x*.05+p.y*.03+float(id))));\n" +
+    "  ink=vec4(mix(ps,pa,n1*.75)*mix(1.,1.25,fract(float(id)*.27)),smoothstep(14.,44.,p.x)*(1.-smoothstep(float(N.x)-60.,float(N.x)-14.,p.x))*(nigh?.3:1.));}}";
+  var INK = "#version 300 es\nprecision highp float;in vec4 ink;in vec3 way;in float soft;uniform float dots,petal;out vec4 o;void main(){float a=1.;\n" +
     " if(petal>.5){vec2 d=gl_PointCoord*2.-1.;d=vec2(way.x*d.x+way.y*d.y,way.x*d.y-way.y*d.x);d.y/=way.z;float t=d.x*.5+.5;if(t<0.||t>1.)discard;\n" + // a petal seen at some tilt
-    "  float w=.62*sin(3.1416*pow(t,.72)),e=1.-smoothstep(w-.16,w,abs(d.y));if(e<=0.)discard;float vein=1.-.22*exp(-d.y*d.y*60.);o=vec4(ink.rgb*(.55+.5*t)*vein,e*ink.a*.95);return;}\n" +
+    "  float w=.62*sin(3.1416*pow(t,.72)),e=1.-smoothstep(w-mix(.16,.6,soft),w,abs(d.y));if(soft>.5)e*=smoothstep(0.,.25,t)*smoothstep(1.,.7,t);if(e<=0.)discard;float vein=1.-.22*exp(-d.y*d.y*60.);o=vec4(ink.rgb*(.55+.5*t)*vein,e*ink.a*.95);return;}\n" +
     " if(dots>0.){vec2 d=gl_PointCoord*2.-1.;a=exp(-3.*dot(d,d));}o=vec4(ink.rgb*a,1.);}";
   var FADE = "#version 300 es\nprecision highp float;out vec4 o;void main(){o=vec4(0,0,0,1);}";
   // Where we are. Each place is a few layers of noise, kept dim so the air stays the light. It changes
   // slowly, so it is painted at half size a few times a second and laid behind the rest.
-  var SCENE = HEAD + "in vec2 uv;uniform float time,aspect,awake;uniform int where;uniform vec3 sky,ground,limb,pa,pb,ps;out vec4 o;\n" +
+  var SCENE = HEAD + "in vec2 uv;uniform float time,aspect,awake,eye;uniform vec4 lit[8];uniform int where,lamps;float aw=0.;uniform vec3 sky,ground,limb,pa,pb,ps;out vec4 o;\n" +
     "float h1(vec2 p){uvec2 q=uvec2(ivec2(floor(p*16.+.5))+90001);q=q*1664525u+1013904223u;q.x+=q.y*1664525u;q.y+=q.x*1664525u;q^=q>>16u;q.x+=q.y*1664525u;return float((q.x^(q.x>>16u))>>8u)/16777216.;}\n" +
     "float n1(float x){float i=floor(x),f=fract(x);f=f*f*(3.-2.*f);return mix(h1(vec2(i,3.)),h1(vec2(i+1.,3.)),f);}\n" +
     "float n2(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h1(i),h1(i+vec2(1,0)),f.x),mix(h1(i+vec2(0,1)),h1(i+1.),f.x),f.y);}\n" +
@@ -114,33 +117,36 @@ window.Slipstream = function (canvas, options) {
     "float peaks(float x){float a=1.-abs(n1(x)*2.-1.),b=1.-abs(n1(x*2.3+3.7)*2.-1.),c=1.-abs(n1(x*5.3+1.9)*2.-1.),d=n1(x*17.);return a*.56+b*.26+c*.13+d*.05;}\n" +
     "vec3 stars(float a){vec2 q=gl_FragCoord.xy/7.,g=floor(q),k=fract(q)-.5;float n=h1(g);if(n<.9925)return vec3(0);float m=(n-.9925)/.0075;\n" +
     " return mix(vec3(.6,.75,1.),vec3(1.,.86,.72),fract(n*7e3))*m*m*.7*exp(-dot(k,k)*26.)*(.7+.3*sin(time*.9+n*4e4))*a;}\n" +
-    "vec3 backdrop(){float x=uv.x*aspect,y=uv.y,t=time;vec3 c=mix(limb,sky,smoothstep(-.05,.95,y));\n" +
-    " if(where==0){float moon=length(vec2(x-aspect*.78,y-.8));c=mix(limb*.75,sky,smoothstep(.0,.8,y))+vec3(.75,.85,.8)*(smoothstep(.052,.049,moon)*.34+exp(-moon*7.)*.11)+stars(smoothstep(.45,.9,y));\n" +
-    "  for(int i=0;i<4;i++){float f=float(i),b=.36-.085*f+.05*hill(x*1.3,f*11.)+(.13+.05*f)*pines(x+f*3.7,7.-1.1*f,f*5.);\n" +
+    "vec3 backdrop(){float x0=uv.x*aspect,x=x0,y=uv.y,t=time;vec3 c=mix(limb,sky,smoothstep(-.05,.95,y));\n" +
+    " if(where==0||where==6){bool day=where==6;float moon=length(vec2(x-aspect*(day?.62:.78),y-(day?.47:.8)));c=mix(limb*(day?1.05:.75),sky,smoothstep(day?.2:.0,day?.95:.8,y));\n" +
+    "  c+=day?vec3(1.,.72,.42)*(smoothstep(.074,.07,moon)*.75+exp(-moon*3.1)*.42)+vec3(.5,.24,.14)*fbm(vec2(x*1.6+t*.01,y*9.))*smoothstep(.35,.6,y)*smoothstep(1.,.65,y)*.5:vec3(.75,.85,.8)*(smoothstep(.052,.049,moon)*.34+exp(-moon*7.)*.11)+stars(smoothstep(.45,.9,y));\n" +
+    "  for(int i=0;i<4;i++){float f=float(i),x=x0+eye*(.01+.022*f),b=.36-.085*f+.05*hill(x*1.3,f*11.)+(.13+.05*f)*pines(x+f*3.7,7.-1.1*f,f*5.);\n" +
     "   vec3 tone=mix(limb*.42,ground,(f+1.)/4.);tone+=limb*.3*exp(-max(y-(.2-.05*f),0.)*9.)*(.6+.4*fbm(vec2(x*1.5+t*.012*(f+1.),f)));c=mix(c,tone,smoothstep(b+.002,b-.002,y));}}\n" +
     " else if(where==1){float sun=length(vec2(x-aspect*.7,(y-.4)*1.02));c=mix(limb*1.15,sky,smoothstep(.22,.92,y))+vec3(1.,.55,.3)*(smoothstep(.092,.089,sun)*.5+exp(-sun*4.6)*.22)+stars(smoothstep(.6,1.,y));\n" +
-    "  for(int i=0;i<4;i++){float f=float(i),k=1.15-.17*f;float r1=n1(x*k+f*5.3),b=.4-.1*f+.15*pow(r1,1.5),sl=n1((x+.02)*k+f*5.3)-r1;\n" +
+    "  for(int i=0;i<4;i++){float f=float(i),x=x0+eye*(.01+.022*f),k=1.15-.17*f;float r1=n1(x*k+f*5.3),b=.4-.1*f+.15*pow(r1,1.5),sl=n1((x+.02)*k+f*5.3)-r1;\n" +
     "   float lit=smoothstep(-.004,.012,-sl);vec3 tone=mix(limb*.34,ground,f/3.)*(.55+.9*lit)+limb*.1*lit*exp(-(b-y)*14.);tone*=.93+.07*sin((x*38.+y*150.)*(1.4-.2*f)+4.*n1(x*4.));c=mix(c,tone,smoothstep(b+.0022,b-.0022,y));}}\n" +
-    " else if(where==2){c=mix(sky,limb,pow(y,1.7));float ray=0.;for(int i=0;i<3;i++){float f=float(i);ray+=pow(n1((x+(y-1.)*(.32+.1*f))*(4.+3.*f)+t*.05*(1.+f)+f*9.),3.);}c+=vec3(.25,.6,.62)*ray*.17*pow(y,1.5);\n" +
+    " else if(where==2){c=mix(sky,limb,pow(y,1.7));float ray=0.;for(int i=0;i<3;i++){float f=float(i),x=x0+eye*(.01+.022*f);ray+=pow(n1((x+(y-1.)*(.32+.1*f))*(4.+3.*f)+t*.05*(1.+f)+f*9.),3.);}c+=vec3(.25,.6,.62)*ray*.17*pow(y,1.5);\n" +
     "  float ca=pow(1.-abs(fbm(vec2(x*5.,y*11.)+t*.07)-fbm(vec2(x*5.+3.,y*11.)-t*.06)),14.);c+=vec3(.3,.7,.7)*ca*smoothstep(.72,1.,y)*.22;\n" +
-    "  for(int i=0;i<3;i++){float f=float(i),b=.17-.055*f+.12*hill(x*1.1,f*7.+2.);vec3 tone=mix(limb*.24,ground,(f+1.)/3.);c=mix(c,tone,smoothstep(b+.003,b-.003,y));c=mix(c,tone,weed(vec2(x+f*2.3,y-b),7.5-1.6*f,f*3.+1.));}\n" +
+    "  for(int i=0;i<3;i++){float f=float(i),x=x0+eye*(.01+.022*f),b=.17-.055*f+.12*hill(x*1.1,f*7.+2.);vec3 tone=mix(limb*.24,ground,(f+1.)/3.);c=mix(c,tone,smoothstep(b+.003,b-.003,y));c=mix(c,tone,weed(vec2(x+f*2.3,y-b),7.5-1.6*f,f*3.+1.));}\n" +
     "  vec2 q=vec2(x*9.,y*9.-t*.16),g=floor(q),k=fract(q)-.5;float n=h1(g);if(n>.82){k-=.3*(vec2(h1(g+3.),h1(g+5.))-.5);c+=vec3(.4,.7,.75)*exp(-dot(k,k)*(500.+900.*n))*.35;}}\n" +
-    " else if(where==3){c=mix(limb*.7,sky,smoothstep(.1,.75,y))+stars(smoothstep(.3,.7,y));for(int i=0;i<3;i++){float f=float(i),b=.52+.1*f+.16*(fbm(vec2(x*.7+t*.012+f*4.,t*.02+f))-.5)*2.;\n" +
+    " else if(where==3){c=mix(limb*.7,sky,smoothstep(.1,.75,y))+stars(smoothstep(.3,.7,y));for(int i=0;i<3;i++){float f=float(i),x=x0+eye*(.01+.022*f),b=.52+.1*f+.16*(fbm(vec2(x*.7+t*.012+f*4.,t*.02+f))-.5)*2.;\n" +
     "   float d=y-b,v=exp(-max(d,0.)*(5.2-f))*smoothstep(-.025,.012,d),w=x+.05*fbm(vec2(x*3.+f,t*.04)),st=.35+.4*n1(w*21.+t*.1)+.25*n1(w*67.-t*.16);c+=mix(vec3(.12,.95,.55),vec3(.5,.25,.95),smoothstep(0.,.32,d))*v*st*(.27-.05*f)*(.6+.4*n1(x*1.3-t*.05+f*8.));}\n" +
-    "  for(int i=0;i<3;i++){float f=float(i),k=1.5-.25*f,r1=peaks(x*k+f*8.3),b=.4-.115*f+.36*(r1-.62)*(1.-.2*f),xs=x+max(b-y,0.)*(.95*n1(x*7.+f*3.)-.38),sl=peaks((xs+.006)*k+f*8.3)-peaks(xs*k+f*8.3),lit=smoothstep(-.012,.012,-sl+.004*sin(y*90.+x*40.));vec3 snow=mix(vec3(.07,.11,.17),ground*.5,f/2.)*(.42+.75*lit)*(.88+.24*n2(vec2(x*22.+y*30.,y*46.)));snow+=vec3(.02,.1,.075)*lit*exp(-(b-y)*13.);snow=mix(snow,limb*.3,.35*exp(-max(y-(.2-.09*f),0.)*16.)*(1.-f*.3));c=mix(c,snow,smoothstep(b+.002,b-.002,y));}}\n" +
+    "  for(int i=0;i<3;i++){float f=float(i),x=x0+eye*(.01+.022*f),k=1.5-.25*f,r1=peaks(x*k+f*8.3),b=.4-.115*f+.36*(r1-.62)*(1.-.2*f),xs=x+max(b-y,0.)*(.95*n1(x*7.+f*3.)-.38),sl=peaks((xs+.006)*k+f*8.3)-peaks(xs*k+f*8.3),lit=smoothstep(-.012,.012,-sl+.004*sin(y*90.+x*40.));vec3 snow=mix(vec3(.07,.11,.17),ground*.5,f/2.)*(.42+.75*lit)*(.88+.24*n2(vec2(x*22.+y*30.,y*46.)));snow+=vec3(.02,.1,.075)*lit*exp(-(b-y)*13.);snow=mix(snow,limb*.3,.35*exp(-max(y-(.2-.09*f),0.)*16.)*(1.-f*.3));c=mix(c,snow,smoothstep(b+.002,b-.002,y));}}\n" +
     " else if(where==4){float sun=length(vec2(x-aspect*.72,y-.53));c=mix(limb,sky,smoothstep(.2,1.,y))+vec3(.32,.55,.8)*(exp(-sun*5.2)*.42+exp(-sun*17.)*.35)+vec3(.9,.97,1.)*smoothstep(.026,.023,sun)*.8;\n" + // sunsets there are blue
-    "  for(int i=0;i<4;i++){float f=float(i),h=hill(x*(.9+.25*f),f*13.+4.),b=.34-.085*f+.17*(f<2.?smoothstep(.4,.47,h)*.55+smoothstep(.56,.6,h)*.35+h*.2:h*.6);vec3 tone=mix(limb*.5,ground,f/3.)*(.8+.35*n2(vec2(x*30.,y*90.)));c=mix(c,tone,smoothstep(b+.002,b-.002,y));}}\n" +
+    "  for(int i=0;i<4;i++){float f=float(i),x=x0+eye*(.01+.022*f),h=hill(x*(.9+.25*f),f*13.+4.),b=.34-.085*f+.17*(f<2.?smoothstep(.4,.47,h)*.55+smoothstep(.56,.6,h)*.35+h*.2:h*.6);vec3 tone=mix(limb*.5,ground,f/3.)*(.8+.35*n2(vec2(x*30.,y*90.)));c=mix(c,tone,smoothstep(b+.002,b-.002,y));}}\n" +
     " else{float sun=length(vec2(x-aspect*.7,y-.74));c=mix(limb,sky*1.3,smoothstep(.1,1.05,y))*(.86+.28*fbm(vec2(x*1.1+t*.01,y*3.)))+vec3(.9,.6,.2)*exp(-sun*3.4)*.16;float far=.31+.05*hill(x*1.6,3.);c=mix(c,limb*.3,smoothstep(far+.004,far-.004,y));\n" +
     "  if(y<.27){float rip=n2(vec2(x*7.+t*.05,y*160.-t*.3));vec3 lake=mix(limb*.55,ground,smoothstep(.27,.0,y))+vec3(.9,.55,.16)*exp(-abs(x-aspect*.7)*(3.6+6.*rip))*(.1+.16*rip)*smoothstep(.0,.27,y);c=lake;}float shore=.075+.06*hill(x*2.,9.);c=mix(c,ground*.55,smoothstep(shore+.003,shore-.003,y));}\n" +
     " return max(c,0.);}\n" +
-    "vec3 meadow(vec3 c){float x=uv.x*aspect,y=uv.y;for(int i=0;i<3;i++){float f=float(i),k=62.-13.*f,base=.03-.018*f+.03*hill(x*1.6,f*9.+20.);if(y>base+.2)continue;\n" +
-    "  for(int o_=-1;o_<2;o_++){float n=floor(x*k)+float(o_),q=h1(vec2(n,f+40.)),tall=(.035+.075*q*q+.012*f)*(.45+.75*awake),h=(y-base)/tall;if(h<0.||h>1.25)continue;\n" +
+    "vec3 meadow(vec3 c){float x=uv.x*aspect+eye*.1,y=uv.y;for(int i=0;i<3;i++){float f=float(i),k=62.-13.*f,base=.03-.018*f+.03*hill(x*1.6,f*9.+20.);if(y>base+.2)continue;\n" +
+    "  for(int o_=-1;o_<2;o_++){float n=floor(x*k)+float(o_),q=h1(vec2(n,f+40.)),tall=(.035+.075*q*q+.012*f)*(.45+.75*aw),h=(y-base)/tall;if(h<0.||h>1.25)continue;\n" +
     "   float gust=sin(x*5.-time*1.15+f)*.5+sin(x*2.1-time*.55)*.5,cx=n+.5+(q-.5)*.8+(.5+.55*gust+.5*q)*h*h*k*tall*.55,d=x*k-cx,w=(.17+.05*f)*(1.-h*.85);\n" +
-    "   vec3 blade=mix(ground*.7,mix(limb,pb,.22)*.55,h*(.4+.6*awake))*(.8+.5*q);if(h<=1.)c=mix(c,blade,smoothstep(w,w*.4,abs(d))*.95);\n" +
-    "   float r1=length(vec2(d,(y-base-tall)*k));if(q>.8-.35*awake){float on=smoothstep(q*.9,q*.9+.12,awake*1.12);c+=mix(pa,ps,fract(q*37.))*on*(.55*smoothstep(.5,.12,r1)+.2*exp(-r1*2.7));}}}return c;}\n" +
-    "void main(){vec3 c=backdrop();float g=dot(c,vec3(.3,.55,.15));c=mix(vec3(g)*vec3(.6,.68,.78)*.72,c*(1.1+.4*awake),smoothstep(0.,1.,awake));o=vec4(meadow(c),1.);}";
+    "   vec3 blade=mix(ground*.7,mix(limb,pb,.22)*.55,h*(.4+.6*aw))*(.8+.5*q);if(h<=1.)c=mix(c,blade,smoothstep(w,w*.4,abs(d))*.95);\n" +
+    "   float r1=length(vec2(d,(y-base-tall)*k));if(q>.8-.35*aw){float on=smoothstep(q*.9,q*.9+.12,aw*1.12);c+=mix(pa,ps,fract(q*37.))*on*(.55*smoothstep(.5,.12,r1)+.2*exp(-r1*2.7));}}}return c;}\n" +
+    "void main(){aw=awake;float edge=0.;for(int i=0;i<lamps;i++){float d=length((uv-lit[i].xy)*vec2(aspect,1.))+.05*(fbm(uv*vec2(aspect,1.)*3.+time*.06)-.5),q=lit[i].z;\n" +
+    " aw=max(aw,smoothstep(q,q*.45-.02,d));edge+=lit[i].w*exp(-abs(d-q)*(16.+20.*(1.-lit[i].w)));}\n" +
+    " vec3 c=backdrop();float g=dot(c,vec3(.3,.55,.15));c=mix(vec3(g)*vec3(.6,.68,.78)*(where==0?.42:.66),c*(1.1+.45*aw),aw);c=meadow(c);c+=mix(pa,ps,.7)*min(edge,1.4)*.34;o=vec4(c,1.);}";
   var PAINT = HEAD + FIELD + BODY +
-    "in vec2 uv;uniform sampler2D L,K;uniform vec4 view;uniform float turned,U,gain,time;uniform int look;uniform vec3 pa,pb;out vec4 o;\n" +
+    "in vec2 uv;uniform sampler2D L,K;uniform vec4 view;uniform float turned,U,gain,time,white;uniform int look;uniform vec3 pa,pb;out vec4 o;\n" +
     "float h1(vec2 p){uvec2 q=uvec2(ivec2(floor(p*16.+.5))+90001);q=q*1664525u+1013904223u;q.x+=q.y*1664525u;q.y+=q.x*1664525u;q^=q>>16u;q.x+=q.y*1664525u;return float((q.x^(q.x>>16u))>>8u)/16777216.;}\n" +
     "vec2 lat(vec2 u){vec2 q=turned>.5?vec2(u.y,1.-u.x):u;return view.xy+q*view.zw;}\n" +
     "float smo(vec2 p){float s=0.;for(int j=-1;j<2;j++)for(int i=-1;i<2;i++)s+=spin(p+1.2*vec2(i,j))*(i==0&&j==0?.25:i==0||j==0?.125:.0625);return s;}\n" +
@@ -160,16 +166,17 @@ window.Slipstream = function (canvas, options) {
     "  if(in_>0.){float pay=textureLod(M,k,0.).g;vec3 N3=normalize(vec3(-n*1.5,1.));vec3 light=normalize(vec3(-.5,.7,.65));\n" +
     "   float dif=max(dot(N3,light),0.),spec=pow(max(dot(reflect(-light,N3),vec3(0,0,1)),0.),38.);\n" +
     "   vec3 stone=mix(vec3(.012,.018,.022)+vec3(.05,.065,.075)*dif,vec3(.62,.63,.6)*(.3+.75*dif),pay);\n" +
-    "   stone+=spec*mix(.85,.4,pay)+rim*(smoothstep(.12,.95,nl)*.85);c=mix(c,stone,in_);}\n" +
+    "   stone=mix(stone,vec3(.97,.985,.96)*(1.15+.75*dif),white);stone+=spec*mix(.85,.4,pay)+rim*(smoothstep(.12,.95,nl)*mix(.85,.16,white));c=mix(c,stone,in_);}\n" +
     "  c+=rim*(1.-in_)*smoothstep(.02,.5,near)*smoothstep(.0,.3,near)*mix(.26,.5,textureLod(M,k,2.).g);}\n" +
     " c=1.-exp(-c*1.18);c=pow(c,vec3(.92));vec2 z=uv*2.-1.;c*=1.-.16*dot(z,z);c+=(h1(gl_FragCoord.xy+fract(time))-.5)/160.;o=vec4(c,1.);}";
   // Two dyes for the two directions of spin, silk for still air, and the light of each world.
   var LIGHT = {
-    forest: { place: 0, pa: [1, 0.42, 0.44], pb: [0.3, 0.95, 0.68], pc: [0.62, 0.78, 0.7], ps: [1, 0.86, 0.5], sky: [0.008, 0.024, 0.028], limb: [0.16, 0.3, 0.27], ground: [0.004, 0.013, 0.012] },
+    forest: { place: 0, pa: [1, 0.42, 0.44], pb: [0.3, 0.95, 0.68], pc: [0.62, 0.78, 0.7], ps: [1, 0.86, 0.5], sky: [0.012, 0.05, 0.062], limb: [0.2, 0.47, 0.4], ground: [0.004, 0.018, 0.017] },
     desert: { place: 1, pa: [1, 0.5, 0.3], pb: [0.62, 0.56, 1], pc: [0.92, 0.74, 0.62], ps: [1, 0.9, 0.62], sky: [0.022, 0.014, 0.05], limb: [0.62, 0.27, 0.16], ground: [0.034, 0.014, 0.022] },
     ocean: { place: 2, pa: [1, 0.62, 0.72], pb: [0.25, 0.9, 1], pc: [0.42, 0.74, 0.86], ps: [1, 0.93, 0.7], sky: [0.002, 0.018, 0.04], limb: [0.05, 0.34, 0.44], ground: [0.001, 0.01, 0.018] },
     arctic: { place: 3, pa: [0.86, 0.5, 1], pb: [0.34, 1, 0.74], pc: [0.68, 0.82, 1], ps: [1, 0.9, 0.66], sky: [0.006, 0.012, 0.034], limb: [0.1, 0.16, 0.3], ground: [0.02, 0.032, 0.055] },
     mars: { place: 4, pa: [1, 0.46, 0.26], pb: [0.48, 0.8, 1], pc: [0.9, 0.66, 0.52], ps: [0.62, 0.95, 1], sky: [0.05, 0.022, 0.018], limb: [0.3, 0.14, 0.09], ground: [0.03, 0.01, 0.007] },
+    dawn: { place: 6, pa: [1, 0.5, 0.42], pb: [0.42, 0.86, 0.78], pc: [1, 0.84, 0.7], ps: [1, 0.9, 0.62], sky: [0.07, 0.1, 0.17], limb: [0.72, 0.4, 0.27], ground: [0.02, 0.028, 0.03] },
     titan: { place: 5, pa: [1, 0.62, 0.22], pb: [0.7, 0.55, 1], pc: [0.92, 0.74, 0.44], ps: [0.7, 1, 0.9], sky: [0.042, 0.024, 0.006], limb: [0.46, 0.25, 0.06], ground: [0.016, 0.009, 0.004] }
   };
 
@@ -184,7 +191,7 @@ window.Slipstream = function (canvas, options) {
     gl.bindAttribLocation(p, 0, "p"); gl.linkProgram(p);
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
     for (var i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i++) {
-      var n = gl.getActiveUniform(p, i).name; u[n] = gl.getUniformLocation(p, n);
+      var n = gl.getActiveUniform(p, i).name; u[n.replace("[0]", "")] = gl.getUniformLocation(p, n); // a list is called name[0]
     }
     return { p: p, u: u };
   }
@@ -236,7 +243,7 @@ window.Slipstream = function (canvas, options) {
 
   var me = {
     NX: NX, NY: NY, HX: HX, HY: HY, cell: CELL, worlds: WORLDS, gl: gl, precise: !!full,
-    world: "forest", wind: 1, look: 0, awake: 1, petals: false, rows: 2, source: null, free: false, taken: 0, angle: 0, omega: 0, inertia: 1, rub: 0, far: 20,
+    world: "forest", wind: 1, look: 0, awake: 1, petals: false, rows: 2, open: null, lit: [], lively: false, eye: 0, white: 0, source: null, free: false, taken: 0, angle: 0, omega: 0, inertia: 1, rub: 0, far: 20,
     U: 0.09, nu: 0.02, dt: 1, view: [0, 0, 1, 1], turned: false, onForce: null, onSeeds: null, lost: false
   };
   var stir = { x: 0, y: 0, u: 0, v: 0, r: 19, k: 0 };
@@ -258,9 +265,9 @@ window.Slipstream = function (canvas, options) {
     gl.generateMipmap(gl.TEXTURE_2D);
   };
   // A gust: the air round the hand is drawn along at the hand's own speed, in cells a step, up to twice the wind.
-  me.stir = function (x, y, u, v) {
+  me.stir = function (x, y, u, v, wide) {
     var q = Math.hypot(u, v), top = 0.17, k = q > top ? top / q : 1;
-    stir.x = x; stir.y = y; stir.u = u * k; stir.v = v * k; stir.k = Math.min(0.05, q * 0.6);
+    stir.r = wide || 19; stir.x = x; stir.y = y; stir.u = u * k; stir.v = v * k; stir.k = Math.min(0.05, q * 0.6);
   };
 
   function lattice(u) {
@@ -343,6 +350,8 @@ window.Slipstream = function (canvas, options) {
     gl.uniform1i(u.T, 0); gl.uniform1i(u.C, 2); gl.uniform1i(u.M, 3); turn(u, me.angle);
     gl.uniform1f(u.dt, n); gl.uniform1f(u.seed, me.taken % 9973 + 0.5); gl.uniform1i(u.seeds, s ? me.rows : 0);
     if (s) gl.uniform4f(u.source, s.x, s.y, s.r, me.U * n);
+    gl.uniform1i(u.opened, me.open ? Math.min(8, me.open.length / 2) : -1);
+    if (me.open && me.open.length) gl.uniform2fv(u.open, new Float32Array(me.open.slice(0, 16)));
     rect(); g = 1 - g;
     if (s && me.onSeeds) ask(threads[g].fb, PW, me.rows, me.onSeeds);
   }
@@ -362,10 +371,11 @@ window.Slipstream = function (canvas, options) {
   };
   function colours(u, l) { ["pa", "pb", "pc", "ps", "sky", "ground", "limb"].forEach(function (n) { if (u[n]) gl.uniform3fv(u[n], l[n]); }); }
   function seen(u) { gl.uniform4fv(u.view, me.view); gl.uniform1f(u.turned, me.turned ? 1 : 0); }
+  function lamp(u) { gl.uniform1i(u.opened, me.open ? Math.min(8, me.open.length / 2) : 0); if (me.open && me.open.length) gl.uniform2fv(u.open, new Float32Array(me.open.slice(0, 16))); }
   function silk(n) {
     gl.bindVertexArray(corners); gl.enable(gl.BLEND);
     use(P.fade, trail.fb, trail.w, trail.h);
-    gl.blendColor(0, 0, 0, me.keep || 0.93); gl.blendFunc(gl.ZERO, gl.CONSTANT_ALPHA); rect();
+    gl.blendColor(0, 0, 0, Math.pow(0.93, me.beat || 1)); gl.blendFunc(gl.ZERO, gl.CONSTANT_ALPHA); rect();
     gl.blendFunc(gl.ONE, gl.ONE); gl.bindVertexArray(none);
     var u = use(P.thread, trail.fb, trail.w, trail.h), l = LIGHT[me.world];
     bind(0, threads[g].t[0]); bind(2, flow[f].t[2]);
@@ -373,8 +383,8 @@ window.Slipstream = function (canvas, options) {
     gl.uniform1f(u.len, n * 1.5); gl.uniform1f(u.U, me.U); gl.uniform1f(u.gain, 7 / me.U);
     gl.uniform1i(u.seeds, me.source ? me.rows : 0);
     // The same light whatever the size of the screen: more pixels, more light a thread.
-    gl.uniform1f(u.glow, 0.05 * Math.sqrt(trail.w * trail.h / 1e6) * Math.sqrt(131072 / (PW * PH)));
-    gl.uniform1f(u.petal, me.petals ? -1 : 0); gl.uniform1f(u.dots, 0); gl.drawArrays(gl.LINES, 0, PW * PH * 2);
+    gl.uniform1f(u.glow, 0.05 * Math.min(me.beat || 1, 2.5) * Math.sqrt(trail.w * trail.h / 1e6) * Math.sqrt(131072 / (PW * PH)));
+    lamp(u); gl.uniform1f(u.petal, me.petals ? -1 : 0); gl.uniform1f(u.dots, 0); gl.drawArrays(gl.LINES, 0, PW * PH * 2);
     if (me.source && !me.petals) { gl.uniform1f(u.dots, Math.max(3, trail.w / 330)); gl.drawArrays(gl.POINTS, 0, PW * me.rows); }
     gl.disable(gl.BLEND);
     bind(0, trail.t[0]); gl.generateMipmap(gl.TEXTURE_2D);
@@ -382,17 +392,18 @@ window.Slipstream = function (canvas, options) {
   function paint(time) {
     var l = LIGHT[me.world], u;
     gl.bindVertexArray(corners);
-    if (Math.abs(time - painted) > 0.12) {
+    if (Math.abs(time - painted) > (me.lively ? 0.03 : 0.1)) {
       painted = time;
       u = use(P.scene, scene.fb, scene.w, scene.h); colours(u, l);
-      gl.uniform1f(u.time, time % 1000); gl.uniform1f(u.aspect, canvas.width / canvas.height); gl.uniform1i(u.where, l.place); gl.uniform1f(u.awake, me.awake);
+      gl.uniform1f(u.time, time % 1000); gl.uniform1f(u.aspect, canvas.width / canvas.height); gl.uniform1i(u.where, l.place); gl.uniform1f(u.awake, me.awake); gl.uniform1f(u.eye, me.eye);
+      gl.uniform1i(u.lamps, me.lit.length / 4); if (me.lit.length) gl.uniform4fv(u.lit, new Float32Array(me.lit));
       rect();
     }
     u = use(P.paint, null, canvas.width, canvas.height); bind(1, scene.t[0]); gl.uniform1i(u.K, 1);
     bind(0, trail.t[0]); bind(2, flow[f].t[2]); bind(3, mask);
     gl.uniform1i(u.L, 0); gl.uniform1i(u.C, 2); gl.uniform1i(u.M, 3); seen(u); turn(u, me.angle); colours(u, l);
     gl.uniform1f(u.U, me.U); gl.uniform1f(u.gain, 7 / me.U); gl.uniform1f(u.time, time % 1000);
-    gl.uniform1i(u.look, me.look);
+    gl.uniform1i(u.look, me.look); gl.uniform1f(u.white, me.white);
     rect();
     if (me.source && me.petals) {
       gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE); gl.bindVertexArray(none);
@@ -404,14 +415,15 @@ window.Slipstream = function (canvas, options) {
   }
   me.frame = function (n, time) {
     me.size(); collect();
-    if (n > 0) { steps(n); weigh(); carry(n); silk(n); stir.k *= 0.8; }
+    if (n > 0) { steps(n); weigh(); carry(n); silk(n); stir.k *= Math.pow(0.8, me.beat || 1); }
     paint(time);
   };
   me.gather = function () { // lay the seeds out along the stream they will arrive in
     var n = PW * me.rows, d = new Float32Array(n * 4), s = me.source;
-    for (var i = 0; i < n; i++) { var x = s.x + Math.random() * (NX - s.x - 20), y = s.y + (Math.random() * 2 - 1) * s.r; d.set([Math.floor(x), x % 1, Math.floor(y), y % 1], i * 4); }
+    for (var i = 0; i < n; i++) { var x = s.x + Math.random() * (NX - s.x - 20), y = s.y + (Math.random() * 2 - 1) * s.r; d.set(me.open && i >= PW ? [NX - 2, 0, 1, 0] : [Math.floor(x), x % 1, Math.floor(y), y % 1], i * 4); }
     gl.bindTexture(gl.TEXTURE_2D, threads[g].t[0]); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, PW, me.rows, gl.RGBA, gl.FLOAT, d);
   };
+  me.lights = LIGHT;
   me.light = function () { return LIGHT[me.world]; };
   me.toScreen = function (x, y) {
     var a = (x - me.view[0]) / me.view[2], b = (y - me.view[1]) / me.view[3];

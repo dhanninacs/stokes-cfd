@@ -15,7 +15,7 @@ scripts: [play-sim, play]
   <div class="veil" data-veil aria-hidden="true"></div>
 
   <div class="intro">
-    <h1>Slipstream</h1>
+    <h1 data-title-word>Slipstream</h1>
     <p class="intro-line">You are the&nbsp;wind.</p>
     <p class="intro-sent" data-sent></p>
     <p class="cta"><button type="button" class="button" data-begin="trip">Begin</button>
@@ -30,6 +30,9 @@ scripts: [play-sim, play]
     <button type="button" data-trip="forest" aria-label="Forest"></button><button type="button" data-trip="desert" aria-label="Desert"></button><button type="button" data-trip="ocean" aria-label="Ocean"></button><button type="button" data-trip="arctic" aria-label="Arctic"></button><button type="button" data-trip="mars" aria-label="Mars"></button><button type="button" data-trip="titan" aria-label="Titan"></button>
     <span class="gap" aria-hidden="true"></span>
     <button type="button" class="word" data-mode="free">Draw</button><button type="button" class="word" data-mode="game">Puzzles</button>
+    <button type="button" class="word" data-mic aria-pressed="false">Blow</button>
+    <button type="button" class="word" data-save-clip>Film</button>
+    <button type="button" class="word icon" data-wide aria-label="Full screen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
     <button type="button" class="word icon" data-sound aria-label="Sound" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4h4l5 4V6L8 10z"/><path class="a" d="M16.5 9a4 4 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11"/><path class="b" d="M17 10l4 4M21 10l-4 4"/></svg></button>
   </nav>
 
@@ -90,7 +93,8 @@ scripts: [play-sim, play]
     <div>
       <p>There is no recording and no script for what the air does. Your browser solves the flow on 165,888&nbsp;cells, many hundred
       times a second on a good graphics card, round whatever is in its way. Your hand is a real push on that air, and the petals go only where it
-      takes&nbsp;them.</p>
+      takes&nbsp;them. Press Blow and your breath on the microphone is wind too; the sound is only measured, on your own device, and is never
+      recorded or&nbsp;sent.</p>
       <p>Each place is its own fluid: warm and cold air, sea water, the thin carbon dioxide of Mars, the thick nitrogen of Titan. The same shape
       behaves differently in&nbsp;each.</p>
     </div>

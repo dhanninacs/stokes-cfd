@@ -388,23 +388,26 @@ dialog.contact form[data-message] { position: relative; display: grid; grid-temp
 .night .brand, .night .nav a:not(.coffee), .night .nav .link-btn { color: var(--bright); }
 .night .nav a:not(.coffee):hover, .night .nav .link-btn:hover { color: #ff8fa3; }
 .stage { position: relative; height: calc(100svh - 64px); min-height: 520px; overflow: hidden; background: #04090b; color: var(--bright); user-select: none; -webkit-user-select: none; --spark: #ffcc4d; }
-.stage[data-world="arctic"] { --spark: #a6f5d0; } .stage[data-world="ocean"] { --spark: #ffe9b8; } .stage[data-world="mars"] { --spark: #9fdcff; } .stage[data-world="titan"] { --spark: #ffd58a; }
+.stage[data-world="arctic"] { --spark: #a6f5d0; } .stage[data-world="ocean"] { --spark: #ffe9b8; } .stage[data-world="dawn"] { --spark: #ffd9a0; } .stage[data-world="mars"] { --spark: #9fdcff; } .stage[data-world="titan"] { --spark: #ffd58a; }
 .veil { position: absolute; inset: 0; background: #04090b; opacity: 0; pointer-events: none; transition: opacity .9s ease; }
 .veil.down { opacity: 1; transition-duration: .5s; }
 .stage.idle .hud { opacity: 0; transition-duration: 1.6s; } .stage.idle .goal[data-only="game"] { opacity: .45; } .stage.idle canvas { cursor: none !important; }
 .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .stage canvas[data-over] { touch-action: none; }
+.stage:fullscreen { height: 100vh; }
 .stage:not(.on) canvas[data-over] { touch-action: auto; }
 .stage button { font-family: var(--text); }
 .stage :focus-visible { outline-color: var(--spark); }
 .hud { position: absolute; opacity: 0; pointer-events: none; transition: opacity .6s; }
 .stage.on .hud { opacity: 1; pointer-events: auto; }
 .stage.on .goal, .stage.on .reading-line, .stage.on .note { pointer-events: none; }
-.intro { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; padding: 0 var(--gutter) clamp(34px, 7vh, 84px); background: linear-gradient(180deg, rgba(4, 9, 11, 0) 25%, rgba(4, 9, 11, .74)); pointer-events: none; transition: opacity .5s, visibility .5s; }
+.intro { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; padding: 0 var(--gutter) clamp(34px, 7vh, 84px); background: linear-gradient(180deg, rgba(4, 9, 11, 0) 62%, rgba(4, 9, 11, .62)); pointer-events: none; transition: opacity .5s, visibility .5s; }
 .intro > * { pointer-events: auto; }
 .stage.on .intro { opacity: 0; visibility: hidden; }
 .intro h1 { font-size: clamp(62px, 10.4vw, 190px); font-weight: 600; line-height: .86; letter-spacing: -.045em; margin-left: -.045em; }
-.intro-line { margin: 22px 0 24px; font: 400 clamp(20px, 2.1vw, 30px)/1.25 var(--display); }
+/* The letters stand in the tunnel; the page's own are kept for reading aloud */
+.stage.titled .intro h1 { opacity: 0; }
+.intro-line { margin: 34px 0 26px; font: 400 clamp(20px, 2.1vw, 30px)/1.25 var(--display); }
 .intro-sent { margin: 0 0 16px; color: var(--spark); font-weight: 500; }
 .intro-sent:empty { display: none; }
 .intro-foot { margin: 20px 0 0; font-size: 15px; color: var(--dim); }
@@ -421,7 +424,7 @@ dialog.contact form[data-message] { position: relative; display: grid; grid-temp
 .path button[data-trip][data-awake="1"]::before { background: var(--spark); box-shadow: 0 0 14px var(--spark); }
 .path button[aria-current="true"]::before { transform: scale(1.65); background: var(--bright); }
 .path .word { width: auto; padding: 0 12px; font-size: 15px; color: var(--dim); } .path .word:hover { color: var(--bright); }
-.path .word[aria-pressed="true"] { background: none; color: var(--dim); }
+.path .word[aria-pressed="true"] { background: none; color: var(--dim); } .path [data-mic][aria-pressed="true"] { color: var(--spark); }
 .path svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .path .gap { width: 1px; height: 20px; margin: 0 8px; background: var(--line); }
 .goal { left: var(--gutter); top: clamp(18px, 4vh, 44px); width: min(330px, calc(100% - 2 * var(--gutter))); text-shadow: 0 1px 18px rgba(2, 8, 10, .8); }
