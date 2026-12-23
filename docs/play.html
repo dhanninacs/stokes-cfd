@@ -51,7 +51,7 @@ scripts: [play-sim, play]
       <div class="row" role="group" aria-label="Place"><button type="button" data-world-to="forest" aria-pressed="true">Forest</button><button type="button" data-world-to="desert" aria-pressed="false">Desert</button><button type="button" data-world-to="ocean" aria-pressed="false">Ocean</button><button type="button" data-world-to="arctic" aria-pressed="false">Arctic</button><button type="button" data-world-to="mars" aria-pressed="false">Mars</button><button type="button" data-world-to="titan" aria-pressed="false">Titan</button></div>
       <label class="wind">Wind <output data-wind-out>1.5 m/s</output><input type="range" min="0.1" max="4" step="0.1" value="1.5" data-wind></label>
       <div class="row" role="group" aria-label="Ready-made shapes"><button type="button" data-stamp="post">Post</button><button type="button" data-stamp="wing">Wing</button><button type="button" data-stamp="plate">Plate</button><button type="button" data-stamp="twins">Twins</button><button type="button" data-stamp="fish">Fish</button><button type="button" data-stamp="mill">Mill</button></div>
-      <div class="row"><button type="button" data-spin aria-pressed="false">Pin it and let it spin</button><button type="button" data-tool="stir" aria-pressed="false">Stir the air</button></div>
+      <div class="row"><button type="button" data-spin aria-pressed="false">Pin it and let it spin</button><button type="button" data-tool="stir" aria-pressed="false">Stir the air</button><button type="button" data-weather aria-pressed="false">Weather</button></div>
     </div>
   </div>
 
@@ -97,6 +97,26 @@ scripts: [play-sim, play]
       recorded or&nbsp;sent.</p>
       <p>Each place is its own fluid: warm and cold air, sea water, the thin carbon dioxide of Mars, the thick nitrogen of Titan. The same shape
       behaves differently in&nbsp;each.</p>
+    </div>
+  </div>
+  <div class="split">
+    <h2>Every place has its own&nbsp;weather.</h2>
+    <div>
+      <p>Press and hold, or hold the space bar, and each place gives you something&nbsp;different.</p>
+      <div class="sheet" tabindex="0" role="region" aria-label="What each place does"><table>
+        <thead><tr><th>Place</th><th>You make</th><th>What the air does with&nbsp;it</th></tr></thead>
+        <tbody>
+        <tr><th>Forest</th><td>Rain</td><td>Drops fall, drag the air down with them, and water the buds</td></tr>
+        <tr><th>Desert</th><td>Heat</td><td>Hot air rises, carries petals up, and bends the light</td></tr>
+        <tr><th>Ocean</th><td>Bubbles</td><td>They lift the water, and spiral into the middle of eddies</td></tr>
+        <tr><th>Arctic</th><td>Ice</td><td>A wall for the wind to break on, until it melts</td></tr>
+        <tr><th>Mars</th><td>A dust devil</td><td>Dust and petals ride round it</td></tr>
+        <tr><th>Titan</th><td>Cold gas</td><td>It is heavier than the air, so it sinks and&nbsp;spreads</td></tr>
+        </tbody></table></div>
+      <p>Drops, grains and bubbles each have their own weight and lag behind the air, so sand is thrown out of an eddy while a bubble is drawn in.
+      The strengths are chosen so that you can play with them: at this tiny size real rain and warmth would move the air far less. In the puzzles the
+      weather is off, so the numbers there are the plain&nbsp;flow.</p>
+      <p>Stay with a place long enough and it shows you something&nbsp;rare.</p>
     </div>
   </div>
   <div class="split">

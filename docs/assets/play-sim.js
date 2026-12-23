@@ -41,7 +41,7 @@ window.Slipstream = function (canvas, options) {
     " return textureLod(M,(vec2(turn.x*d.x+turn.y*d.y,turn.x*d.y-turn.y*d.x)+HUB)/vec2(N),0.).r>.5;}\n" +
     "vec2 skin(ivec2 q){vec2 d=vec2(q)+.5-HUB;return om*vec2(-d.y,d.x);}\n";
   var STEP = HEAD + LATTICE +
-    "uniform float U,tau;uniform vec4 stir;uniform vec2 reach;uniform int init;\n" +
+    "uniform sampler2D S;uniform vec2 up;uniform float lift;uniform vec4 whirl,swell;uniform float U,tau;uniform vec4 stir;uniform vec2 reach;uniform int init;\n" +
     "layout(location=0) out vec4 a;layout(location=1) out vec4 b;layout(location=2) out vec4 c;\n" +
     "float eq(int i,float r,vec2 u){float e=dot(vec2(E[i]),u);return W[i]*(r+(1.+r)*(3.*e+4.5*e*e-1.5*dot(u,u)));}\n" +
     "void put(float f[9],float r,vec2 u){a=vec4(f[0],f[1],f[2],f[3]);b=vec4(f[4],f[5],f[6],f[7]);c=vec4(f[8],r,u);}\n" +
@@ -54,6 +54,10 @@ window.Slipstream = function (canvas, options) {
     " bool close=textureLod(M,(vec2(turn.x*k.x+turn.y*k.y,turn.x*k.y-turn.y*k.x)+HUB)/vec2(N),2.).r>0.;\n" +
     " for(int i=0;i<9;i++){ivec2 q=x-E[i];f[i]=close&&wall(q)?at(x,O[i])+6.*W[i]*dot(vec2(E[i]),skin(q)):at(q,i);r+=f[i];u+=f[i]*vec2(E[i]);}\n" +
     " u/=1.+r;vec2 d=gl_FragCoord.xy-stir.xy;u=mix(u,stir.zw,reach.y*exp(-dot(d,d)/(reach.x*reach.x)));\n" +
+    // Weather, all of it off in the puzzles: gas that is lighter or heavier than the air, a whirl, a long swell.
+    " if(lift!=0.)u+=up*lift*textureLod(S,gl_FragCoord.xy/vec2(N),0.).r;\n" +
+    " if(whirl.w!=0.){vec2 w=gl_FragCoord.xy-whirl.xy;float q=dot(w,w)/(whirl.z*whirl.z);u=mix(u,whirl.w*vec2(-w.y,w.x)/whirl.z*exp(.5-.5*q),.03*exp(-.5*q));}\n" +
+    " if(swell.x!=0.)u.y+=swell.x*sin(swell.y*gl_FragCoord.x-swell.z);\n" +
     " float edge=float(min(min(x.x,N.x-1-x.x),min(x.y,N.y-1-x.y)));\n" +
     " float s=x.x>N.x-14||edge>13.?0.:.06*(1.-edge/14.);u=mix(u,free,s);r*=1.-s;\n" +
     " float sp=length(u);if(sp>.25)u*=.25/sp;\n" +
@@ -83,6 +87,25 @@ window.Slipstream = function (canvas, options) {
     " if(gone){float a=rnd(k+3.1),b=rnd(k+7.7);if(shed){if(opened==0||(s.x>float(N.x)-3.&&rnd(k+5.9)>.009*dt/16.)){o=vec4(float(N.x-2),0.,1.,0.);return;}int w=int(floor(rnd(k+11.3)*float(opened)));float t=a*6.2832;p=open[min(w,opened-1)]+(2.+9.*b)*vec2(cos(t),sin(t));}\n" +
     "  else p=sown?source.xy+vec2(-a*source.w*8.,(b*2.-1.)*source.z):vec2(a*float(N.x-6)+3.,b*float(N.y-6)+3.);}\n" +
     " vec2 q=floor(p);o=vec4(q.x,p.x-q.x,q.y,p.y-q.y);}";
+  // The gas: how much of it is in each cell. The solved air carries it, and it pushes back through `lift`.
+  var GAS = HEAD + FIELD + BODY + "uniform sampler2D S;uniform float dt,fade;uniform vec4 pour;out vec4 o;\n" +
+    "float gas(vec2 p){return textureLod(S,p/vec2(N),0.).r;}\n" +
+    "void main(){vec2 p=gl_FragCoord.xy;if(textureLod(M,held(p),0.).r>.5){o=vec4(0);return;}vec2 v=air(p).zw;vec2 q=p-dt*air(p-.5*dt*v).zw;\n" +
+    " float g=q.x<1.?0.:gas(q)*.92+.02*(gas(q+vec2(1,0))+gas(q-vec2(1,0))+gas(q+vec2(0,1))+gas(q-vec2(0,1)));vec2 d=p-pour.xy;\n" +
+    " g=g*fade+pour.w*exp(-dot(d,d)/(pour.z*pour.z));o=vec4(min(g,1.4),0.,0.,1.);}";
+  // Weather with weight. Each drop, grain or bubble has its own speed: the air drags it towards its own, its
+  // weight pulls it, and `beta` is how much of the air's own acceleration it feels (0 for a raindrop, 3 for a
+  // bubble). That last term is why bubbles spiral into eddies and sand is flung out of them.
+  var FALL = HEAD + FIELD + BODY +
+    "uniform sampler2D T,V;uniform float dt,seed,tau,beta,amount;uniform vec2 drop;uniform vec4 edge,pour;layout(location=0) out vec4 o;layout(location=1) out vec4 w;\n" +
+    "float rnd(vec3 v){uvec3 q=floatBitsToUint(v+1.7);q=q*1664525u+1013904223u;q.x+=q.y*q.z;q.y+=q.z*q.x;q.z+=q.x*q.y;q^=q>>16u;q.x+=q.y*q.z;q.y+=q.z*q.x;return float((q.x^q.y)>>8u)/16777216.;}\n" +
+    "void put(vec2 p,vec2 v){vec2 q=floor(p);o=vec4(q.x,p.x-q.x,q.y,p.y-q.y);w=vec4(v,0.,1.);}\n" +
+    "void main(){ivec2 id=ivec2(gl_FragCoord.xy);vec4 s=texelFetch(T,id,0);vec2 p=s.xz+s.yw,v=texelFetch(V,id,0).xy;vec3 k=vec3(gl_FragCoord.xy,seed);bool mine=id.y>=16;\n" +
+    " if(s.z<0.){float go=mine?pour.w:amount;if(rnd(k)<go){float a=rnd(k+3.1),b=rnd(k+7.7),c=a*6.2832;p=mine?pour.xy+pour.z*sqrt(b)*vec2(cos(c),sin(c)):mix(edge.xy,edge.zw,a);put(p,air(p).zw+drop*.6);}else{o=vec4(0.,0.,-9.,0.);w=vec4(0);}return;}\n" +
+    " vec2 u=air(p).zw,to=u+drop*(.7+.6*fract(float(id.x)*.618+float(id.y)*.381));\n" +
+    " vec2 gx=(air(p+vec2(1,0)).zw-air(p-vec2(1,0)).zw)*.5,gy=(air(p+vec2(0,1)).zw-air(p-vec2(0,1)).zw)*.5;\n" +
+    " vec2 v1=to+(v-to)*exp(-dt/tau)+beta*tau*(1.-exp(-dt/tau))*(u.x*gx+u.y*gy);float q=length(v1);if(q>.3)v1*=.3/q;p+=dt*.5*(v+v1);\n" +
+    " if(p.x<2.||p.y<2.||p.x>float(N.x)-3.||p.y>float(N.y)-2.||textureLod(M,held(p),0.).r>.5||rnd(k+5.)<dt*4e-5){o=vec4(0.,0.,-9.,0.);w=vec4(0);return;}put(p,v1);}";
   var VIEW = "uniform vec4 view;uniform float turned;vec2 screen(vec2 p){vec2 q=(p-view.xy)/view.zw*2.-1.;return turned>.5?vec2(-q.y,q.x):q;}\n";
   var THREAD = HEAD + FIELD + VIEW +
     "uniform sampler2D T;uniform float len,U,gain,glow,dots,petal;uniform int seeds,opened;uniform vec2 open[8];uniform vec3 pa,pb,pc,ps;out vec4 ink;out vec3 way;out float soft;\n" +
@@ -99,10 +122,19 @@ window.Slipstream = function (canvas, options) {
     " if(petal>.5){vec2 d=gl_PointCoord*2.-1.;d=vec2(way.x*d.x+way.y*d.y,way.x*d.y-way.y*d.x);d.y/=way.z;float t=d.x*.5+.5;if(t<0.||t>1.)discard;\n" + // a petal seen at some tilt
     "  float w=.62*sin(3.1416*pow(t,.72)),e=1.-smoothstep(w-mix(.16,.6,soft),w,abs(d.y));if(soft>.5)e*=smoothstep(0.,.25,t)*smoothstep(1.,.7,t);if(e<=0.)discard;float vein=1.-.22*exp(-d.y*d.y*60.);o=vec4(ink.rgb*(.55+.5*t)*vein,e*ink.a*.95);return;}\n" +
     " if(dots>0.){vec2 d=gl_PointCoord*2.-1.;a=exp(-3.*dot(d,d));}o=vec4(ink.rgb*a,1.);}";
+  var DROP = HEAD + VIEW + "uniform sampler2D T,V;uniform float dots;out vec2 way;out float much;\n" +
+    "void main(){ivec2 k=ivec2(gl_VertexID%128,gl_VertexID/128);vec4 s=texelFetch(T,k,0);vec2 v=texelFetch(V,k,0).xy;float n=fract(float(gl_VertexID)*.61803);\n" +
+    " gl_Position=s.z<0.?vec4(3.,3.,0.,1.):vec4(screen(s.xz+s.yw),0.,1.);gl_PointSize=dots*(.55+.9*n*n);way=turned>.5?vec2(-v.y,v.x):v;way/=max(length(way),1e-5);much=.45+.55*n;}";
+  var WET = "#version 300 es\nprecision highp float;in vec2 way;in float much;uniform vec3 ps;uniform vec4 tint;uniform int kind;out vec4 o;\n" +
+    "void main(){vec2 d=(gl_PointCoord*2.-1.)*vec2(1,-1);float r=length(d),a;vec3 c=tint.rgb;if(r>1.)discard;\n" +
+    " if(kind==0){float l=dot(d,way),x=dot(d,vec2(-way.y,way.x));a=exp(-x*x*160.)*smoothstep(1.,.1,abs(l))*(.55+.45*l);}\n" + // a streak
+    " else if(kind==1)a=exp(-r*r*4.)*.9;\n" + // a flake, or dust
+    " else{a=.75*smoothstep(.16,.0,abs(r-.78))+.1*(1.-r)+.9*exp(-dot(d-vec2(-.34,.36),d-vec2(-.34,.36))*26.);c=mix(c,vec3(1.),.4*a);}\n" + // a bubble
+    " o=vec4(c,a*tint.a*much);}";
   var FADE = "#version 300 es\nprecision highp float;out vec4 o;void main(){o=vec4(0,0,0,1);}";
   // Where we are. Each place is a few layers of noise, kept dim so the air stays the light. It changes
   // slowly, so it is painted at half size a few times a second and laid behind the rest.
-  var SCENE = HEAD + "in vec2 uv;uniform float time,aspect,awake,eye;uniform vec4 lit[8];uniform int where,lamps;float aw=0.;uniform vec3 sky,ground,limb,pa,pb,ps;out vec4 o;\n" +
+  var SCENE = HEAD + "in vec2 uv;uniform float time,aspect,awake,eye,wonder,since;uniform vec4 lit[8];uniform int where,lamps;float aw=0.;uniform vec3 sky,ground,limb,pa,pb,ps;out vec4 o;\n" +
     "float h1(vec2 p){uvec2 q=uvec2(ivec2(floor(p*16.+.5))+90001);q=q*1664525u+1013904223u;q.x+=q.y*1664525u;q.y+=q.x*1664525u;q^=q>>16u;q.x+=q.y*1664525u;return float((q.x^(q.x>>16u))>>8u)/16777216.;}\n" +
     "float n1(float x){float i=floor(x),f=fract(x);f=f*f*(3.-2.*f);return mix(h1(vec2(i,3.)),h1(vec2(i+1.,3.)),f);}\n" +
     "float n2(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h1(i),h1(i+vec2(1,0)),f.x),mix(h1(i+vec2(0,1)),h1(i+1.),f.x),f.y);}\n" +
@@ -142,15 +174,29 @@ window.Slipstream = function (canvas, options) {
     "   float gust=sin(x*5.-time*1.15+f)*.5+sin(x*2.1-time*.55)*.5,cx=n+.5+(q-.5)*.8+(.5+.55*gust+.5*q)*h*h*k*tall*.55,d=x*k-cx,w=(.17+.05*f)*(1.-h*.85);\n" +
     "   vec3 blade=mix(ground*.7,mix(limb,pb,.22)*.55,h*(.4+.6*aw))*(.8+.5*q);if(h<=1.)c=mix(c,blade,smoothstep(w,w*.4,abs(d))*.95);\n" +
     "   float r1=length(vec2(d,(y-base-tall)*k));if(q>.8-.35*aw){float on=smoothstep(q*.9,q*.9+.12,aw*1.12);c+=mix(pa,ps,fract(q*37.))*on*(.55*smoothstep(.5,.12,r1)+.2*exp(-r1*2.7));}}}return c;}\n" +
+    // One rare sight for each place.
+    "vec3 marvel(vec3 c){float x=uv.x*aspect,y=uv.y,t=time,W=wonder;\n" +
+    " if(where==0){float R=min(.86,aspect*.62),k=(length(vec2(x-aspect*.45,y-(.86-R)))-R+.09)/.09;vec3 h=clamp(1.6*cos(6.2832*(vec3(.02,.34,.62)-(1.-k)*.78))*.5+.42,0.,1.);c+=h*smoothstep(0.,.2,k)*smoothstep(1.,.8,k)*smoothstep(.22,.6,y)*.42*W;}\n" +
+    " else if(where==1){float b=(y-.8)-.24*(x/aspect-.5)*aspect,n=fbm(vec2(x*3.+4.,y*7.)),m=exp(-b*b*(40.-22.*n))*smoothstep(.44,.72,y);c+=(mix(vec3(.4,.42,.95),vec3(1.,.66,.5),n)*(.1+.42*n*n)*m+stars(1.)*m*1.6)*W;}\n" +
+    " else if(where==2){vec2 q=vec2(x-(mod(since*.034+.12,aspect+1.3)-.65),y-.47-.025*sin(t*.3))/.36;float s_=q.x;q.y-=.09*sin(t*.9+s_*2.2)*(1.-s_)*.5;float h=.21*sqrt(max(1.-s_*s_,0.))*(s_>0.?.8+.2*s_:.8-.62*s_*s_);float m=smoothstep(.02,-.02,abs(q.y)-h)*step(abs(s_),1.);\n" +
+    "  vec2 a=q-vec2(-1.04,.02);m=max(m,smoothstep(1.1,.85,length(vec2((a.x+abs(a.y)*.7)/.13,a.y/.17))));a=q-vec2(.3,-.25);a=vec2(a.x*.8+a.y*.6,a.y*.8-a.x*.6);m=max(m,smoothstep(1.1,.8,length(a/vec2(.07,.2))));\n" +
+    "  c=mix(c,c*.22+vec3(.0,.02,.035)+vec3(.12,.3,.34)*smoothstep(-.1,.24,q.y)*.55,m*.86*W);}\n" +
+    " else if(where==3){for(int i=0;i<4;i++){float f=float(i),T=t*.16+f*.27,j=floor(T),u=fract(T)*3.2;if(u>1.)continue;vec2 a=vec2((.25+.75*h1(vec2(j,f)))*aspect,.98-.2*h1(vec2(j,f+7.))),e=normalize(vec2(-1.,-.42)),q=vec2(x,y)-a-e*u*.55;float l=dot(q,e),z=dot(q,vec2(-e.y,e.x));c+=vec3(.8,.95,1.)*exp(-z*z*3e5)*smoothstep(-.26,0.,l)*step(l,0.)*sin(3.1416*u)*W;}}\n" +
+    " else if(where==4){vec2 a=vec2(x-aspect*(.22+.03*sin(t*.02)),y-.8);float n=n2(a*70.+9.),d=length(a*vec2(1.,1.18))+.006*n;c+=vec3(.95,.8,.7)*smoothstep(.052,.048,d)*(.25+.5*smoothstep(-.05,.05,a.x-.4*a.y))*(.7+.4*n)*W;a=vec2(x-aspect*.47,y-.9);c+=vec3(1.,.9,.8)*smoothstep(.013,.01,length(a))*.6*W;a=vec2(x-aspect*.6,y-.72);c+=vec3(.55,.75,1.)*(exp(-dot(a,a)*6e4)+.25*exp(-length(a)*60.))*W;}\n" + // Phobos, Deimos, and Earth as the evening star
+    " else if(where==5){vec2 a=vec2(x-aspect*.3,y-.74);a=vec2(a.x*.94+a.y*.34,a.y*.94-a.x*.34);float d=length(a),R=min(.11,aspect*.13),e=length(vec2(a.x,a.y*3.6))/R;float ball=smoothstep(R,R-.004,d),ring=smoothstep(1.24,1.28,e)*smoothstep(2.3,2.24,e)*(1.-.75*smoothstep(.05,.0,abs(e-1.95)))*(.78+.22*sin(e*13.));if(a.y>0.)ring*=1.-ball;\n" +
+    "  c+=(vec3(1.,.82,.5)*ball*(1.-step(0.,-a.y)*.6*ring)*(.36+.06*sin(a.y*90.))*smoothstep(-1.1,.6,(a.x+a.y)/R)+vec3(1.,.87,.64)*ring*.36)*W;}\n" +
+    " return c;}\n" +
     "void main(){aw=awake;float edge=0.;for(int i=0;i<lamps;i++){float d=length((uv-lit[i].xy)*vec2(aspect,1.))+.05*(fbm(uv*vec2(aspect,1.)*3.+time*.06)-.5),q=lit[i].z;\n" +
     " aw=max(aw,smoothstep(q,q*.45-.02,d));edge+=lit[i].w*exp(-abs(d-q)*(16.+20.*(1.-lit[i].w)));}\n" +
-    " vec3 c=backdrop();float g=dot(c,vec3(.3,.55,.15));c=mix(vec3(g)*vec3(.6,.68,.78)*(where==0?.42:.66),c*(1.1+.45*aw),aw);c=meadow(c);c+=mix(pa,ps,.7)*min(edge,1.4)*.34;o=vec4(c,1.);}";
+    " vec3 c=backdrop();float g=dot(c,vec3(.3,.55,.15));c=mix(vec3(g)*vec3(.6,.68,.78)*(where==0?.42:.66),c*(1.1+.45*aw),aw);if(wonder>0.)c=marvel(c);c=meadow(c);c+=mix(pa,ps,.7)*min(edge,1.4)*.34;o=vec4(c,1.);}";
   var PAINT = HEAD + FIELD + BODY +
-    "in vec2 uv;uniform sampler2D L,K;uniform vec4 view;uniform float turned,U,gain,time,white;uniform int look;uniform vec3 pa,pb;out vec4 o;\n" +
+    "in vec2 uv;uniform sampler2D L,K,S;uniform vec4 fog;uniform float bend;uniform vec4 view;uniform float turned,U,gain,time,white;uniform int look;uniform vec3 pa,pb;out vec4 o;\n" +
     "float h1(vec2 p){uvec2 q=uvec2(ivec2(floor(p*16.+.5))+90001);q=q*1664525u+1013904223u;q.x+=q.y*1664525u;q.y+=q.x*1664525u;q^=q>>16u;q.x+=q.y*1664525u;return float((q.x^(q.x>>16u))>>8u)/16777216.;}\n" +
     "vec2 lat(vec2 u){vec2 q=turned>.5?vec2(u.y,1.-u.x):u;return view.xy+q*view.zw;}\n" +
     "float smo(vec2 p){float s=0.;for(int j=-1;j<2;j++)for(int i=-1;i<2;i++)s+=spin(p+1.2*vec2(i,j))*(i==0&&j==0?.25:i==0||j==0?.125:.0625);return s;}\n" +
-    "void main(){vec2 p=lat(uv);vec3 c=texture(K,uv).rgb;vec4 v=air(p);float edgeIn=1.;\n" +
+    "void main(){vec2 p=lat(uv);vec2 bent=uv;float g_=0.;if(fog.a>0.||bend>0.){vec2 z=p/vec2(N),e=2.5/vec2(N);g_=textureLod(S,z,0.).r;\n" +
+    " vec2 q=vec2(textureLod(S,z+vec2(e.x,0),0.).r-textureLod(S,z-vec2(e.x,0),0.).r,textureLod(S,z+vec2(0,e.y),0.).r-textureLod(S,z-vec2(0,e.y),0.).r);if(turned>.5)q=vec2(-q.y,q.x);bent+=bend*(q+.25*g_*vec2(sin(p.y*.5+time*7.),cos(p.x*.4+time*6.)));}\n" +
+    " vec3 c=texture(K,bent).rgb;c+=fog.rgb*fog.a*(1.-exp(-1.6*g_));vec4 v=air(p);float edgeIn=1.;\n" +
     " vec3 l=texture(L,uv).rgb;vec3 b=textureLod(L,uv,2.).rgb*.5+textureLod(L,uv,3.5).rgb*.42+textureLod(L,uv,5.).rgb*.3;\n" +
     " if(look==0)c+=l+b*.55;\n" +
     " else if(look==1){float w=smo(p)*gain*1.5,t=1.-exp(-abs(w)*.9);c+=(w>0.?pa:pb)*(t*.75+t*t*1.4)+l*.22;}\n" +
@@ -217,14 +263,16 @@ window.Slipstream = function (canvas, options) {
   function rect() { gl.drawArrays(gl.TRIANGLES, 0, 3); }
 
   var PW = 512, PH = Math.max(32, Math.round((options && options.threads || 131072) / PW));
-  var P = {}, flow, sums = [], push, threads, trail = null, scene = null, painted = -9, mask, f = 0, g = 0;
+  var P = {}, flow, sums = [], push, threads, trail = null, scene = null, painted = -9, mask, f = 0, g = 0, gas, drops, a_ = 0, b_ = 0, found = 0;
   try {
     P.step = program(QUAD, STEP); P.push = program(QUAD, PUSH); P.sum = program(QUAD, SUM); P.move = program(QUAD, MOVE);
-    P.thread = program(THREAD, INK); P.fade = program(QUAD, FADE); P.paint = program(QUAD, PAINT); P.scene = program(QUAD, SCENE);
+    P.thread = program(THREAD, INK); P.fade = program(QUAD, FADE); P.paint = program(QUAD, PAINT); P.scene = program(QUAD, SCENE); P.gas = program(QUAD, GAS); P.fall = program(QUAD, FALL); P.drop = program(DROP, WET);
     flow = [0, 1].map(function () { return target(NX, NY, FLOAT, 3, gl.NEAREST); });
     push = target(NX, NY, FLOAT, 1, gl.NEAREST);
     for (var w = NX, h = NY; w > 1 || h > 1;) { w = Math.ceil(w / 4); h = Math.ceil(h / 4); sums.push(target(w, h, FLOAT, 1, gl.NEAREST)); }
     threads = [0, 1].map(function () { return target(PW, PH, FLOAT, 1, gl.NEAREST); });
+    gas = [0, 1].map(function () { return target(NX, NY, gl.R16F, 1, gl.LINEAR); });
+    drops = [0, 1].map(function () { return target(128, 32, FLOAT, 2, gl.NEAREST); });
   } catch (e) { if (window.console) console.warn("Slipstream:", e.message); return null; }
   var tri = gl.createBuffer(), corners = gl.createVertexArray(), none = gl.createVertexArray();
   gl.bindVertexArray(corners); gl.bindBuffer(gl.ARRAY_BUFFER, tri);
@@ -258,7 +306,7 @@ window.Slipstream = function (canvas, options) {
     me.nu = nu * me.dt / (CELL * CELL);
     if (Math.abs(before - me.U) > 1e-4) me.restart();
   };
-  me.restart = function () { painted = -9; me.taken = 0; me.angle = 0; me.omega = 0; steps(1, true); };
+  me.restart = function () { hush(); painted = -9; me.taken = 0; me.angle = 0; me.omega = 0; steps(1, true); };
   me.shape = function (rg) { // NX x NY pairs of bytes: solid, and whether it is the part the player was given
     gl.bindTexture(gl.TEXTURE_2D, mask); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, NX, NY, gl.RG, gl.UNSIGNED_BYTE, rg);
@@ -270,6 +318,33 @@ window.Slipstream = function (canvas, options) {
     stir.r = wide || 19; stir.x = x; stir.y = y; stir.u = u * k; stir.v = v * k; stir.k = Math.min(0.05, q * 0.6);
   };
 
+  // Weather. `sky` is one place's: see SKIES in play.js. Null means still, plain air, as the puzzles need.
+  me.sky = null; me.amount = 0; me.pour = { x: 0, y: 0, k: 0 }; me.whirl = [0, 0, 1, 0]; me.swell = [0, 0, 0]; me.wonder = 0; me.onDrops = null;
+  function hush() { // nothing in the air
+    gl.clearColor(0, 0, 0, 1); gas.forEach(function (t) { gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb); gl.clear(gl.COLOR_BUFFER_BIT); });
+    drops.forEach(function (t) { gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb); gl.clearBufferfv(gl.COLOR, 0, [0, 0, -9, 0]); gl.clearBufferfv(gl.COLOR, 1, [0, 0, 0, 0]); });
+  }
+  function upward() { return me.turned ? [1, 0] : [0, 1]; }
+  function weather(n) {
+    var k = me.sky, u, up = upward(), q = me.pour, v = me.view;
+    if (!k) return;
+    gl.bindVertexArray(corners);
+    if (k.lift) {
+      u = use(P.gas, gas[1 - a_].fb, NX, NY); bind(4, gas[a_].t[0]); bind(2, flow[f].t[2]); bind(3, mask);
+      gl.uniform1i(u.S, 4); gl.uniform1i(u.C, 2); gl.uniform1i(u.M, 3); turn(u, me.angle);
+      gl.uniform1f(u.dt, n); gl.uniform1f(u.fade, Math.exp(-n / 5200)); gl.uniform4f(u.pour, q.x, q.y, k.wide || 15, q.k * (1 - Math.exp(-n / 260)));
+      rect(); a_ = 1 - a_;
+    }
+    u = use(P.fall, drops[1 - b_].fb, 128, 32); bind(0, drops[b_].t[0]); bind(1, drops[b_].t[1]); bind(2, flow[f].t[2]); bind(3, mask);
+    gl.uniform1i(u.T, 0); gl.uniform1i(u.V, 1); gl.uniform1i(u.C, 2); gl.uniform1i(u.M, 3); turn(u, me.angle);
+    gl.uniform1f(u.dt, n); gl.uniform1f(u.seed, me.taken % 9973 + 0.5); gl.uniform1f(u.tau, k.tau); gl.uniform1f(u.beta, k.beta || 0);
+    gl.uniform2f(u.drop, up[0] * k.rise, up[1] * k.rise);
+    // Where it comes from: the top of the picture, the bottom, or upwind.
+    var top = v[0] + v[2] - 2, e = k.from === "wind" ? [6, 8, 6, NY - 8] : me.turned ? (k.from === "top" ? [Math.min(top, NX - 8), 6, Math.min(top, NX - 8), NY - 6] : [6, 6, 6, NY - 6]) : k.from === "top" ? [4, NY - 5, NX - 60, NY - 5] : [4, 5, NX - 60, 5];
+    gl.uniform4f(u.edge, e[0], e[1], e[2], e[3]); gl.uniform1f(u.amount, me.amount * k.thick * n / 16); gl.uniform4f(u.pour, q.x, q.y, k.wide || 15, k.dry ? 0 : q.k * (k.pours || 0.012) * n / 16);
+    rect(); b_ = 1 - b_;
+    if (me.onDrops && q.k > 0) ask(drops[b_].fb, 128, 8, me.onDrops, gl.COLOR_ATTACHMENT0, 0, 16);
+  }
   function lattice(u) {
     gl.uniform1i(u.A, 0); gl.uniform1i(u.B, 1); gl.uniform1i(u.C, 2); gl.uniform1i(u.M, 3);
     bind(3, mask); gl.uniform1f(u.om, me.free ? me.omega : 0);
@@ -281,6 +356,8 @@ window.Slipstream = function (canvas, options) {
     lattice(u);
     gl.uniform1f(u.U, me.U); gl.uniform1f(u.tau, 0.5 + 3 * me.nu); gl.uniform1i(u.init, init ? 1 : 0);
     gl.uniform4f(u.stir, stir.x, stir.y, stir.u, stir.v); gl.uniform2f(u.reach, stir.r, stir.k);
+    var sky = init ? null : me.sky, w = me.whirl, up = upward(); bind(4, gas[a_].t[0]); gl.uniform1i(u.S, 4); gl.uniform2f(u.up, up[0], up[1]);
+    gl.uniform1f(u.lift, sky && sky.lift ? sky.lift : 0); gl.uniform4f(u.whirl, w[0], w[1], w[2], sky ? w[3] : 0); gl.uniform4f(u.swell, sky ? me.swell[0] : 0, me.swell[1], me.swell[2], 0);
     for (var k = 0; k < n; k++) {
       if (me.free) me.angle += me.omega;
       turn(u, me.angle);
@@ -391,11 +468,11 @@ window.Slipstream = function (canvas, options) {
   }
   function paint(time) {
     var l = LIGHT[me.world], u;
-    gl.bindVertexArray(corners);
+    gl.bindVertexArray(corners); gl.disable(gl.BLEND);
     if (Math.abs(time - painted) > (me.lively ? 0.03 : 0.1)) {
       painted = time;
       u = use(P.scene, scene.fb, scene.w, scene.h); colours(u, l);
-      gl.uniform1f(u.time, time % 1000); gl.uniform1f(u.aspect, canvas.width / canvas.height); gl.uniform1i(u.where, l.place); gl.uniform1f(u.awake, me.awake); gl.uniform1f(u.eye, me.eye);
+      gl.uniform1f(u.time, time % 1000); gl.uniform1f(u.aspect, canvas.width / canvas.height); gl.uniform1i(u.where, l.place); gl.uniform1f(u.awake, me.awake); gl.uniform1f(u.eye, me.eye); gl.uniform1f(u.wonder, me.wonder); if (!me.wonder) found = time; gl.uniform1f(u.since, time - found);
       gl.uniform1i(u.lamps, me.lit.length / 4); if (me.lit.length) gl.uniform4fv(u.lit, new Float32Array(me.lit));
       rect();
     }
@@ -404,7 +481,14 @@ window.Slipstream = function (canvas, options) {
     gl.uniform1i(u.L, 0); gl.uniform1i(u.C, 2); gl.uniform1i(u.M, 3); seen(u); turn(u, me.angle); colours(u, l);
     gl.uniform1f(u.U, me.U); gl.uniform1f(u.gain, 7 / me.U); gl.uniform1f(u.time, time % 1000);
     gl.uniform1i(u.look, me.look); gl.uniform1f(u.white, me.white);
+    var k = me.sky, z = k && k.lift ? k.fog : [0, 0, 0, 0]; bind(4, gas[a_].t[0]); gl.uniform1i(u.S, 4); gl.uniform4fv(u.fog, z); gl.uniform1f(u.bend, k && k.bend || 0);
     rect();
+    if (k) {
+      gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE); gl.bindVertexArray(none);
+      u = use(P.drop, null, canvas.width, canvas.height); bind(0, drops[b_].t[0]); bind(1, drops[b_].t[1]); gl.uniform1i(u.T, 0); gl.uniform1i(u.V, 1); seen(u);
+      gl.uniform1f(u.dots, Math.max(3, k.size * Math.sqrt(canvas.width * canvas.height) / 900)); gl.uniform4fv(u.tint, k.tint); gl.uniform1i(u.kind, k.kind);
+      gl.drawArrays(gl.POINTS, 0, 4096); gl.disable(gl.BLEND);
+    }
     if (me.source && me.petals) {
       gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE); gl.bindVertexArray(none);
       u = use(P.thread, null, canvas.width, canvas.height); bind(0, threads[g].t[0]); bind(2, flow[f].t[2]);
@@ -415,13 +499,20 @@ window.Slipstream = function (canvas, options) {
   }
   me.frame = function (n, time) {
     me.size(); collect();
-    if (n > 0) { steps(n); weigh(); carry(n); silk(n); stir.k *= Math.pow(0.8, me.beat || 1); }
+    if (n > 0) { steps(n); weigh(); weather(n); carry(n); silk(n); stir.k *= Math.pow(0.8, me.beat || 1); }
     paint(time);
   };
   me.gather = function () { // lay the seeds out along the stream they will arrive in
     var n = PW * me.rows, d = new Float32Array(n * 4), s = me.source;
     for (var i = 0; i < n; i++) { var x = s.x + Math.random() * (NX - s.x - 20), y = s.y + (Math.random() * 2 - 1) * s.r; d.set(me.open && i >= PW ? [NX - 2, 0, 1, 0] : [Math.floor(x), x % 1, Math.floor(y), y % 1], i * 4); }
     gl.bindTexture(gl.TEXTURE_2D, threads[g].t[0]); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, PW, me.rows, gl.RGBA, gl.FLOAT, d);
+  };
+  me.gas = function () { // for the checks: the most gas in any cell, all of it, and where its middle is
+    var d = new Float32Array(NX * NY * 4), m = 0, t = 0, y = 0, v = -1, e = new Float32Array(NX * NY * 4);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, gas[a_].fb); gl.readBuffer(gl.COLOR_ATTACHMENT0); gl.readPixels(0, 0, NX, NY, gl.RGBA, gl.FLOAT, d);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, flow[f].fb); gl.readBuffer(gl.COLOR_ATTACHMENT2); gl.readPixels(0, 0, NX, NY, gl.RGBA, gl.FLOAT, e);
+    for (var i = 0, w = 0; i < d.length; i += 4) { m = Math.max(m, d[i]); t += d[i]; y += d[i] * Math.floor(i / 4 / NX); w += d[i] * e[i + 3]; }
+    return { most: m, total: t, height: t ? y / t : 0, climb: t ? w / t / me.U : 0, error: gl.getError() };
   };
   me.lights = LIGHT;
   me.light = function () { return LIGHT[me.world]; };

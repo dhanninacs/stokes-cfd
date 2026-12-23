@@ -104,8 +104,21 @@
     titan: { air: "Titan’s air, −179 °C", wind: 0.4, most: 1.2, root: 73.42, scale: [0, 7, 12, 14, 19, 21, 24, 26, 31], bell: [[1, 1, 5], [1.5, 0.22, 3], [2.99, 0.08, 1.4]], hush: 900, drone: 520, noise: [330, 0.6, 0.06], room: 7 }
   };
 
+  // Weather and matter. Each place has its own, and its own thing to do by pressing and holding.
+  // `rise` is the speed (cells a step) a drop, grain or bubble settles at in still air, up or down; `tau` is how
+  // many steps it takes to follow the air; `beta` see play-sim.js; `lift` is the push of the gas on the air.
+  // kind: 0 streak, 1 flake, 2 bubble. `wet`: what lands on a bud helps it open. The strengths are chosen for play.
+  var SKIES = {
+    forest: { does: "rain", hold: "Press and hold to bring rain.", found: "After rain, light.", from: "top", kind: 0, size: 15, tint: [0.72, 0.92, 1, 0.7], rise: -0.16, tau: 420, thick: 0.011, lift: -5e-4, fog: [0.3, 0.5, 0.55, 0.32], wide: 20, wet: 0.7 },
+    desert: { does: "heat", hold: "Press and hold to warm the sand. Hot air rises.", found: "On a clear night, the whole river of stars.", from: "wind", kind: 1, size: 3.4, tint: [1, 0.76, 0.5, 0.62], rise: -0.012, tau: 260, thick: 0.02, lift: 9e-4, fog: [1, 0.46, 0.16, 0.5], bend: 0.07, wide: 17, dry: true },
+    ocean: { does: "bubbles", hold: "Press and hold to breathe out bubbles.", found: "Someone heard you.", from: "bottom", kind: 2, size: 11, tint: [0.7, 0.96, 1, 0.85], rise: 0.055, tau: 90, beta: 2.4, thick: 0.0007, lift: 6e-4, fog: [0.2, 0.6, 0.7, 0.16], wide: 15, pours: 0.003, wet: 0.7, swell: 1 },
+    arctic: { does: "ice", hold: "Press and hold to grow ice. It will not last.", found: "Make a wish.", from: "top", kind: 1, size: 5, tint: [0.92, 0.97, 1, 0.85], rise: -0.022, tau: 50, thick: 0.007, dry: true },
+    mars: { does: "devil", hold: "Press and hold to raise a dust devil.", found: "Two small moons. And there, that blue one, is home.", from: "wind", kind: 1, size: 3.2, tint: [1, 0.62, 0.42, 0.6], rise: -0.004, tau: 60, thick: 0.012, wide: 26 },
+    titan: { does: "cold", hold: "Press and hold to let the cold air fall.", found: "The haze parts, and there it is.", from: "top", kind: 0, size: 24, tint: [1, 0.86, 0.55, 0.62], rise: -0.04, tau: 700, thick: 0.002, lift: -7e-4, fog: [0.95, 0.72, 0.34, 0.36], wide: 20, wet: 1 }
+  };
+
   // ---------------------------------------------------------------- state
-  var level = FREE, given = blank(), ink = blank(), past = [], tool = "draw", size = 3, playing = false, started = false, seen = true;
+  var level = FREE, given = blank(), ink = blank(), ice = blank(), floes = [], past = [], tool = "draw", size = 3, playing = false, started = false, seen = true;
   var sent = false, saved = {};
   try { saved = JSON.parse(localStorage.getItem("slipstream") || "{}") || {}; } catch (e) { /* private window */ }
   function keep() { try { localStorage.setItem("slipstream", JSON.stringify(saved)); } catch (e) { /* private window */ } }
@@ -132,9 +145,9 @@
     var rg = new Uint8Array(NX * NY * 2), far = 1, moment = 0, top = -1, low = NY, a = NX, b = -1;
     used = 0;
     for (var j = 0, k = 0; j < NY; j++) for (var i = 0; i < NX; i++, k++) {
-      var g = given[k], v = Math.max(g, ink[k]);
+      var g = given[k], c = ice[k], v = Math.max(g, ink[k], c);
       if (!v) continue;
-      rg[k * 2] = v; rg[k * 2 + 1] = level.kind === "journey" && !titled ? 0 : g;
+      rg[k * 2] = v; rg[k * 2 + 1] = Math.max(c, level.kind === "journey" && !titled ? 0 : g);
       if (ink[k] > g) used += (ink[k] - g) / 255;
       if (v > 127) {
         var d = (i + 0.5 - HX) * (i + 0.5 - HX) + (j + 0.5 - HY) * (j + 0.5 - HY);
@@ -153,10 +166,11 @@
   function open(next, quiet) {
     melt = 0; titled = false; air.white = 0; stage.classList.remove("titled");
     level = next; won = 0; past = [];
-    given = blank(); ink = blank();
+    given = blank(); ink = blank(); ice = blank(); floes = []; still_();
     if (level.given) level.given(given);
     air.source = level.source || null; air.free = !!level.free;
     var trip = level.kind === "journey";
+    climate(trip && !level.home); born = 0; used_ = 0; hinted = false; air.wonder = 0; marvel_ = false;
     air.petals = trip; air.rows = 2; air.awake = trip ? 0 : 1; air.lit = []; woke = 0; touched = false;
     flowers = trip ? level.buds.map(function (b, i) { return { x: b[0], y: b[1], fed: 0, open: 0, lean: 0, n: i, glow: 0, ring: 0, kind: level.home ? JOURNEY[i].world : level.world }; }) : [];
     air.open = trip ? [] : null;
@@ -173,12 +187,84 @@
     $("[data-onward]").hidden = true; say_(trip ? level.line : "");
     showWind(); settle();
     all("[data-world-to]").forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.worldTo === level.world)); });
-    $("[data-spin]").setAttribute("aria-pressed", String(air.free));
+    $("[data-spin]").setAttribute("aria-pressed", String(air.free)); $("[data-weather]").setAttribute("aria-pressed", "false");
     closeWin(); stars(); pick(trip ? "wind" : "draw"); quieten();
     if (!quiet) { started = true; stage.classList.add("on"); if (!playing) toggle(true); }
   }
+  // The weather of a place comes and goes by itself: calm, building, passing.
+  var born = 0, used_ = 0, hinted = false, marvel_ = false, storm = 0, open_sky = false;
+  function climate(on) { air.sky = on ? SKIES[level === FREE ? air.world : level.world] : null; air.amount = 0; storm = 0; air.swell = [0, 0, 0]; still_(); open_sky = on; }
+  function still_() { air.pour.k = 0; air.whirl[3] = 0; if (hand) hand.on = false; }
+  function smooth(x) { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); }
+  function weather(ms, t) {
+    var k = air.sky;
+    if (!k) return;
+    if (started) born += ms;
+    var q = ((born / 1000 + 66 - 12) % 66) / 66, turnOf = started ? smooth(q / 0.12) * smooth((0.5 - q) / 0.16) : 0.25;
+    storm = turnOf;
+    air.amount = k.does === "ice" ? 0.22 + 0.78 * storm : k.does === "devil" ? 0.15 + 0.85 * storm : k.does === "bubbles" ? 0.4 + 0.6 * storm : storm;
+    // Long waves cross the sea all the time, and the desert and the snow when it blows.
+    var sway = k.does === "bubbles" ? 1.1e-5 * (0.45 + 0.55 * storm) : k.does === "heat" || k.does === "ice" ? 1.6e-5 * storm : 0;
+    air.swell = [sway, 0.022, (air.taken % 628318) * 0.0009];
+    power(ms, t);
+    // What the player makes is remembered, and answered once.
+    if (started && level.kind === "journey" && !hinted && !air.pour.k && (born > 26000 || flowers.some(function (f) { return f.fed >= 1; })) && flowers.some(function (f) { return f.fed < 1; })) { hinted = true; say_(k.hold); }
+    if (marvel_) air.wonder += (1 - air.wonder) * (1 - Math.pow(0.988, beat));
+  }
+  function power(ms, t) {
+    var k = air.sky, on = false, p = null;
+    if (hand && hand.from && started && (level.kind === "journey" || tool === "stir")) {
+      if (!hand.on && performance.now() - hand.since > 340) { if (Math.hypot(hand.p[0] - hand.from[0], hand.p[1] - hand.from[1]) < 9) hand.on = true; else { hand.from = hand.p; hand.since = performance.now(); } }
+      if (hand.on) { on = true; p = hand.p; }
+    } else if (held[" "]) { on = true; ghost.a = Math.max(ghost.a, 0.5); p = [ghost.x, ghost.y]; }
+    var to = on ? 1 : 0, now = air.pour.k + (to - air.pour.k) * (1 - Math.exp(-ms / (on ? 260 : 170)));
+    if (now < 0.01) now = 0;
+    if (p) { air.pour.x = p[0]; air.pour.y = p[1]; }
+    air.pour.k = now;
+    if (k.does === "devil") {
+      if (now > 0 || storm < 0.05) air.whirl = [air.pour.x, air.pour.y, 26, 0.75 * air.U * now * 1.6];
+      else { var a = born / 1000 * 0.21; air.whirl = [260 + 130 * Math.sin(a), 140 + 62 * Math.sin(1.7 * a + 1), 22, 0.8 * air.U * storm]; } // one that wanders by itself
+    }
+    if (k.does === "ice") freeze(on ? p : null, ms);
+    if (!on) return;
+    used_ += ms; breeze = Math.min(1, breeze + 0.02 * beat); touched = true; hinted = true;
+    if (k.does === "bubbles" && Math.random() < 0.007 * ms * 0.5) blip();
+    if (!marvel_ && used_ > 7000 && level.kind === "journey") {
+      marvel_ = true; saved.seen = saved.seen || {}; saved.seen[level.world] = 1; keep(); stars(); event("found_" + level.world);
+      var here = level; setTimeout(function () { if (level === here) { say_(k.found); chime(2); } }, 900);
+    }
+  }
+  // Ice: floes that grow under the hand and melt from the outside in. The solver sees them as any other wall.
+  var chill = 0;
+  function freeze(p, ms) {
+    var now = air.taken, near = p && !flowers.some(function (f) { return Math.hypot(f.x - p[0], f.y - p[1]) < 32; }) && p[0] > 42 && p[0] < 470 && p[1] > 28 && p[1] < NY - 28;
+    if (near) {
+      var f = floes[floes.length - 1];
+      if (!f || Math.hypot(f.x - p[0], f.y - p[1]) > 30 || f.old) { if (f) f.old = true; f = { x: p[0], y: p[1], r: 2, a: floes.length * 0.7 }; floes.push(f); if (floes.length > 14) floes.shift(); }
+      f.r = Math.min(24, f.r + ms * 0.011); f.t = now;
+    } else if (floes.length) floes[floes.length - 1].old = true;
+    if (!floes.length || (chill += ms) < 90) return;
+    floes.forEach(function (f) { if (now - f.t > 7000) f.r -= chill * 0.0016; });
+    chill = 0; floes = floes.filter(function (f) { return f.r > 1.6; });
+    ice = blank();
+    floes.forEach(function (f) { for (var i = 0; i < 3; i++) { var c = f.r * Math.cos(f.a + i * 1.0472), s = f.r * Math.sin(f.a + i * 1.0472); brush(ice, f.x - c, f.y - s, f.x + c, f.y + s, Math.max(1.2, f.r * 0.13), 1); }
+      for (i = 0; i < 6; i++) [0.6].forEach(function (q) { var a = f.a + i * 1.0472, x = f.x + q * f.r * Math.cos(a), y = f.y + q * f.r * Math.sin(a), l = f.r * 0.36; [1, -1].forEach(function (z) { brush(ice, x, y, x + l * Math.cos(a + z * 1.0472), y + l * Math.sin(a + z * 1.0472), Math.max(1, f.r * 0.09), 1); }); });
+      disc(ice, f.x, f.y, f.r * 0.3); });
+    push();
+  }
+  // Rain, bubbles and slow methane count too, when they land on a bud.
+  air.onDrops = function (d) {
+    var k = air.sky;
+    if (!k || !k.wet || !flowers.length || !started || level.home) return;
+    flowers.forEach(function (f) {
+      if (f.fed >= 1) return;
+      var hit = 0;
+      for (var i = 0; i < d.length; i += 4) if (d[i + 2] >= 0) { var a = d[i] + d[i + 1] - f.x, b = d[i + 2] + d[i + 3] - f.y; if (a * a + b * b < 260) hit++; }
+      if (hit) { f.glow = Math.min(1, f.glow + 0.02 * hit); feed(f, Math.min(hit, 14) * k.wet * beat); }
+    });
+  };
   function stars() {
-    all("[data-trip]").forEach(function (b) { b.dataset.awake = String((saved.trip || {})[b.dataset.trip] || 0); });
+    all("[data-trip]").forEach(function (b) { b.dataset.awake = String((saved.trip || {})[b.dataset.trip] || 0); b.dataset.seen = String((saved.seen || {})[b.dataset.trip] || 0); });
     LEVELS.forEach(function (l) {
       var n = (saved[l.id] || {}).stars || 0, b = $('[data-go="' + l.id + '"]');
       b.dataset.stars = String(n);
@@ -213,6 +299,10 @@
     }
   };
   function bloomed() { air.open = []; flowers.forEach(function (f) { if (f.fed >= 1) air.open.push(f.x, f.y); }); }
+  function feed(f, much) {
+    f.fed = Math.min(1, f.fed + much / 2600);
+    if (f.fed >= 1) { pluck(f, 0.3); f.sung = true; tune(); bloomed(); if (flowers.every(function (q) { return q.fed >= 1; })) awaken(); }
+  }
   var tended = 0;
   function tend(d, at) { // which petals are touching which buds, and how the air there leans
     var n = d.length / 8, part = Math.max(0, Math.min(3, (at - tended) / 16)); tended = at; // the same on a slow machine
@@ -224,9 +314,8 @@
       }
       if (hit) { f.lean += (lean / hit * 0.05 - f.lean) * 0.1; f.glow = Math.min(1, f.glow + 0.03 * hit); }
       if (f.fed < 1 && hit && !level.home) {
-        f.fed = Math.min(1, f.fed + Math.min(hit, 14) * part / 2600);
         if (Math.random() < 0.012 * hit) pluck(f, 0.03 + 0.03 * f.fed);
-        if (f.fed >= 1) { pluck(f, 0.3); f.sung = true; tune(); bloomed(); if (flowers.every(function (q) { return q.fed >= 1; })) awaken(); }
+        feed(f, Math.min(hit, 14) * part);
       }
     });
     for (var i = 0; i < n; i++) where[i] = d[i * 4] + d[i * 4 + 1];
@@ -309,8 +398,22 @@
     n.buffer = b; n.loop = true; band.type = "bandpass"; breath.gain.value = 0; n.connect(band); band.connect(breath); breath.connect(soft); n.start();
     ear = { c: c, out: out, wet: wet, soft: soft, hum: hum, dull: dull, voices: voices, band: band, breath: breath, tap: limit, room: null, choir: [] };
     for (var q = 0; q < 7; q++) { var o1 = c.createOscillator(), g1 = c.createGain(), l1 = c.createOscillator(), a1 = c.createGain(), t1 = c.createGain(); g1.gain.value = 0; t1.gain.value = 0.75; l1.frequency.value = 0.05 + 0.017 * q; a1.gain.value = 0.25; l1.connect(a1); a1.connect(t1.gain); o1.connect(t1); t1.connect(g1); g1.connect(dull); o1.start(); l1.start(); ear.choir.push({ o: o1, g: g1 }); }
+    var w = c.createBuffer(1, c.sampleRate * 3, c.sampleRate), e = w.getChannelData(0); // drops and grains: many tiny ticks, not a hiss
+    for (i = 0; i < e.length; i++) e[i] = Math.random() < 0.012 ? (Math.random() * 2 - 1) * 0.9 : (i ? e[i - 1] * 0.72 : 0) + (Math.random() * 2 - 1) * 0.025;
+    var m = c.createBufferSource(), tone = c.createBiquadFilter(), fall = c.createGain();
+    m.buffer = w; m.loop = true; tone.type = "bandpass"; tone.Q.value = 0.5; fall.gain.value = 0; m.connect(tone); tone.connect(fall); fall.connect(soft); m.start();
+    ear.tone = tone; ear.fall = fall;
     settle();
   }
+  // A bubble rings as it leaves: 3.26 metres a second over its radius, so one a couple of millimetres across sings here.
+  function blip() {
+    if (!ear || !loud) return;
+    var c = ear.c, t = c.currentTime + Math.random() * 0.1, f = 3.26 / (0.0022 + 0.0034 * Math.random()), o = c.createOscillator(), g = c.createGain();
+    o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f * 1.35, t + 0.09);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.05, t + 0.008); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.12);
+    o.connect(g); g.connect(ear.soft); o.start(t); o.stop(t + 0.14);
+  }
+  var FALLS = { rain: [2300, 0.16], heat: [1500, 0.05], bubbles: [500, 0], ice: [3000, 0.02], devil: [420, 0.13], cold: [700, 0.16] };
   function settle() { // the room and the colour of a place
     if (!ear) return;
     var p = PLACES[air.world], c = ear.c, n = Math.floor(c.sampleRate * p.room), b = c.createBuffer(2, n, c.sampleRate), t = c.currentTime;
@@ -353,6 +456,9 @@
     var f = hum(), s = span(2200), t = ear.c.currentTime, p = PLACES[air.world];
     ear.hum.gain.setTargetAtTime(f > 24 && f < 1600 && s ? Math.min(0.3, s.swing / SIZE * 0.5) * (level.goal === "note" ? 1.5 : 1) : 0, t, 0.9);
     if (f) ear.voices.forEach(function (v) { v.o.frequency.setTargetAtTime(f * v.k, t, 0.25); });
+    var sky = air.sky && FALLS[air.sky.does], much = sky ? Math.max(0.6 * storm, air.pour.k) : 0;
+    if (sky) ear.tone.frequency.setTargetAtTime(sky[0], t, 0.3);
+    ear.fall.gain.setTargetAtTime(sky ? sky[1] * much : 0, t, 0.6);
     var gust = s ? Math.min(1, s.swing / SIZE) : 0.2; // the breath rises and falls with the push on the shape
     ear.band.frequency.setTargetAtTime(p.noise[0] * (1 + 0.9 * breeze), t, 0.25);
     ear.breath.gain.setTargetAtTime(p.noise[2] * (1 + 2.6 * breeze) * (0.5 + 0.5 * air.wind / p.wind) * (0.75 + 0.6 * gust + 0.25 * Math.sin(t * 0.35)), t, breeze > 0.2 ? 0.18 : 0.8);
@@ -529,7 +635,7 @@
   over.addEventListener("pointerdown", function (e) {
     if (e.button || !started) return;
     over.setPointerCapture(e.pointerId); e.preventDefault();
-    var p = spot(e); hand = { id: e.pointerId, p: p, t: e.timeStamp }; hover = p;
+    var p = spot(e); hand = { id: e.pointerId, p: p, t: e.timeStamp, from: p, since: performance.now(), on: false }; hover = p;
     if (tool !== "stir" && tool !== "wind") { remember(); mark(p, p); }
     closeWin();
   });
@@ -543,6 +649,7 @@
     if (hand) { hand.p = p; hand.t = e.timeStamp; }
   });
   ["pointerup", "pointercancel"].forEach(function (n) { over.addEventListener(n, function () { hand = null; }); });
+  over.addEventListener("contextmenu", function (e) { if (started) e.preventDefault(); }); // a long press is a move here
   over.addEventListener("pointerleave", function () { hover = null; });
   function mark(a, b) {
     if (tool === "draw" && (!allowed(b) || used >= level.ink)) return;
@@ -570,12 +677,13 @@
   function go(w) {
     stage.dataset.world = w;
     all("[data-world-to]").forEach(function (x) { x.setAttribute("aria-pressed", String(x.dataset.worldTo === w)); });
-    air.set(w, PLACES[w].wind); air.restart(); fresh(); settle(); showWind();
+    air.set(w, PLACES[w].wind); air.restart(); floes = []; ice = blank(); push(); if (open_sky) climate(true); fresh(); settle(); showWind();
   }
   all("[data-world-to]").forEach(function (b) { b.addEventListener("click", function () { travel(function () { go(b.dataset.worldTo); }); event("place_" + b.dataset.worldTo); }); });
   $("[data-wind]").addEventListener("input", function () { air.set(air.world, +this.value); showWind(); fresh(); });
   function spinning(on) { air.free = on; air.angle = 0; air.omega = 0; $("[data-spin]").setAttribute("aria-pressed", String(on)); fresh(); }
   $("[data-spin]").addEventListener("click", function () { spinning(!air.free); });
+  $("[data-weather]").addEventListener("click", function () { climate(!open_sky); born = 16000; if (!open_sky) { floes = []; ice = blank(); push(); } this.setAttribute("aria-pressed", String(open_sky)); if (open_sky) { pick("stir"); say(air.sky.hold); } fresh(); event("weather_" + air.world); });
   $("[data-undo]").addEventListener("click", undo);
   $("[data-clear]").addEventListener("click", clear);
   $("[data-pause]").addEventListener("click", function () { toggle(!playing); });
@@ -625,7 +733,7 @@
   window.addEventListener("blur", function () { held = {}; });
   function keys(ms) { // it gathers speed and glides, as a hand does
     var x = 0, y = 0, any = false;
-    Object.keys(held).forEach(function (k) { x += ARROWS[k][0]; y += ARROWS[k][1]; any = true; });
+    Object.keys(held).forEach(function (k) { if (!ARROWS[k]) return; x += ARROWS[k][0]; y += ARROWS[k][1]; any = true; });
     if (air.turned) { var q = x; x = y; y = -q; }
     ghost.u += (x * 0.2 - ghost.u) * 0.09 * beat; ghost.v += (y * 0.2 - ghost.v) * 0.09 * beat; ghost.a += ((any ? 1 : 0) - ghost.a) * 0.05 * beat;
     if (ghost.a < 0.02) return;
@@ -642,6 +750,7 @@
     var k = e.key.toLowerCase();
     if ((e.ctrlKey || e.metaKey) && k === "z") { e.preventDefault(); undo(); return; }
     if (e.ctrlKey || e.metaKey) return;
+    if (k === " " && air.sky && (level.kind === "journey" || tool === "stir") && (e.target === document.body || e.target === stage)) { e.preventDefault(); held[" "] = true; return; }
     if (ARROWS[e.key] && (level.kind === "journey" || tool === "stir")) { e.preventDefault(); held[e.key] = true; return; }
     if (k === "f") { wide(); return; }
     if (k === "d") pick("draw"); else if (k === "e") pick("rub"); else if (k === "z") undo(); else if (k === "c") clear(); else if (k === "m") listen(!loud);
@@ -749,7 +858,7 @@
     last = t;
     if (dirty) { dirty = false; push(); }
     if (melt > 0 && air.taken % 3 < 2) { melt -= 0.012 * beat; dissolve(); }
-    keys(gap || 16); breathe(gap || 16);
+    keys(gap || 16); breathe(gap || 16); weather(gap || 16, t / 1000);
     var look_ = hover || (blown && t - blown.t < 4000 ? blown.p : null); air.eye += ((look_ ? (look_[0] - NX / 2) / NX : 0) - air.eye) * 0.02 * beat;
     beat = Math.max(0.3, Math.min(3, (gap || 16.7) / 16.7)); air.beat = beat;
     owed = Math.min(owed + pace * beat, 40); var n = Math.floor(owed); owed -= n;
@@ -774,7 +883,7 @@
   ["pointermove", "pointerdown", "keydown", "focusin"].forEach(function (n) { stage.addEventListener(n, stay); }); document.addEventListener("keydown", stay); stay();
   window.addEventListener("resize", function () { if (!playing) once(); });
   // For the checks: what the game has measured, without drawing on it.
-  window.slipstream = { state: function () { return { level: level.id, score: result, taken: air.taken, awake: air.awake, fed: flowers.map(function (f) { return Math.round(f.fed * 100); }), used: used, omega: air.omega, turns: air.angle / 6.2832, hum: hum(), span: span(3000), pace: pace, precise: air.precise }; }, open: function (id) { open(byId(id)); }, set: function (f) { ink = blank(); f(ink, { line: line, disc: disc, curve: curve, HX: HX, HY: HY }); push(); }, steps: function (n) { pace = n; }, blow: blow, air: air, buds: function () { return flowers.map(function (f) { return [f.x, f.y]; }); }, ripe: function (i) { flowers[i].fed = Math.max(flowers[i].fed, 0.97); }, bloom: function (n, fed) { flowers.slice(0, n).forEach(function (f) { f.fed = fed || 1; f.sung = !fed; f.open = fed ? 0 : 1; }); if (!fed) woke = n / flowers.length; } };
+  window.slipstream = { state: function () { return { level: level.id, score: result, taken: air.taken, awake: air.awake, fed: flowers.map(function (f) { return Math.round(f.fed * 100); }), used: used, omega: air.omega, turns: air.angle / 6.2832, hum: hum(), span: span(3000), pace: pace, precise: air.precise }; }, open: function (id) { open(byId(id)); }, set: function (f) { ink = blank(); f(ink, { line: line, disc: disc, curve: curve, HX: HX, HY: HY }); push(); }, steps: function (n) { pace = n; }, blow: blow, air: air, buds: function () { return flowers.map(function (f) { return [f.x, f.y]; }); }, weather: function (o) { if (o.born !== undefined) born = o.born; if (o.used) used_ = o.used; if (o.hold) { hand = { p: o.hold, from: o.hold, since: 0, on: true, t: 0 }; } else if (o.hold === null) hand = null; if (o.wonder) marvel_ = true; return { storm: storm, pour: air.pour.k, used: used_, ice: floes.length, seen: saved.seen, wonder: air.wonder, line: $("[data-line]").textContent }; }, ripe: function (i) { flowers[i].fed = Math.max(flowers[i].fed, 0.97); }, bloom: function (n, fed) { flowers.slice(0, n).forEach(function (f) { f.fed = fed || 1; f.sung = !fed; f.open = fed ? 0 : 1; }); if (!fed) woke = n / flowers.length; } };
 
   stars();
   if (read()) { sent = true; $("[data-sent]").textContent = "Someone drew this for you."; $("[data-begin=trip]").textContent = "Look closer"; }

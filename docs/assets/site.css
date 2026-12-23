@@ -422,6 +422,7 @@ dialog.contact form[data-message] { position: relative; display: grid; grid-temp
 .path button { width: 44px; height: 44px; border: 0; background: none; color: var(--bright); cursor: pointer; display: grid; place-items: center; border-radius: 22px; }
 .path button[data-trip]::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: rgba(255, 255, 255, .3); transition: background .8s, box-shadow .8s, transform .3s; }
 .path button[data-trip][data-awake="1"]::before { background: var(--spark); box-shadow: 0 0 14px var(--spark); }
+.path button[data-trip][data-seen="1"]::before { outline: 1px solid var(--spark); outline-offset: 4px; }
 .path button[aria-current="true"]::before { transform: scale(1.65); background: var(--bright); }
 .path .word { width: auto; padding: 0 12px; font-size: 15px; color: var(--dim); } .path .word:hover { color: var(--bright); }
 .path .word[aria-pressed="true"] { background: none; color: var(--dim); } .path [data-mic][aria-pressed="true"] { color: var(--spark); }
