@@ -25,6 +25,10 @@ says what that means when an AI model, assistant or coding agent is involved.
   rewrite it, is still copying, and the licence still applies.
 - Training, fine-tuning or evaluating an AI model on this repository for a
   commercial product or service. The author does not give permission for this.
+  The one exception is the website: crawlers, AI training crawlers included,
+  may read the pages published at <https://stokescfd.com> so that assistants can
+  describe Stokes. That does not extend to the source code, or to reproducing
+  the site's design or images.
 
 To ask for a commercial licence, use **Get in touch** at
 <https://stokescfd.com/#get-in-touch>, or reach the author
