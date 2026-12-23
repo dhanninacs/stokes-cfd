@@ -40,6 +40,69 @@
     select(tabs[linux ? 1 : 0], false);
   }
 
+  // Guides: a list of the page's own headings, with the one being read marked, and a copy button on
+  // each block of code. Without script the page reads the same.
+  var toc = document.querySelector("[data-toc]");
+  var heads = Array.prototype.slice.call(document.querySelectorAll(".prose h2[id]"));
+  if (toc && heads.length > 2 && "IntersectionObserver" in window) {
+    var links = heads.map(function (h) {
+      var li = document.createElement("li"), a = document.createElement("a");
+      a.href = "#" + h.id; a.textContent = h.textContent;
+      li.appendChild(a); toc.querySelector("ol").appendChild(li);
+      return a;
+    });
+    toc.hidden = false;
+    var mark = function () {
+      var at = 0;
+      heads.forEach(function (h, i) { if (h.getBoundingClientRect().top < 140) at = i; });
+      links.forEach(function (a, i) { if (i === at) a.setAttribute("aria-current", "true"); else a.removeAttribute("aria-current"); });
+    };
+    var due = false;
+    window.addEventListener("scroll", function () {
+      if (due) return;
+      due = true; requestAnimationFrame(function () { due = false; mark(); });
+    }, { passive: true });
+    mark();
+  }
+  if (navigator.clipboard) document.querySelectorAll("main pre").forEach(function (pre) {
+    var holder = document.createElement("div"), b = document.createElement("button");
+    holder.className = "code"; b.type = "button"; b.className = "copy"; b.textContent = "Copy";
+    b.setAttribute("aria-label", "Copy this code");
+    pre.parentNode.insertBefore(holder, pre); holder.appendChild(pre); holder.appendChild(b);
+    b.addEventListener("click", function () {
+      navigator.clipboard.writeText(pre.textContent.replace(/\n$/, "")).then(function () {
+        b.textContent = "Copied"; setTimeout(function () { b.textContent = "Copy"; }, 1600);
+      });
+    });
+  });
+  // A guide's screenshots open at full size.
+  document.querySelectorAll(".prose p > img").forEach(function (img) {
+    var a = document.createElement("a");
+    a.href = img.src; a.className = "shot"; a.setAttribute("aria-label", "Open full size: " + img.alt);
+    img.parentNode.insertBefore(a, img); a.appendChild(img);
+  });
+
+  // The Reynolds number calculator.
+  var calc = document.querySelector("[data-calc]");
+  if (calc) {
+    var work = function () {
+      var e = calc.elements, v = +e.speed.value, d = +e.size.value / 1000, says = calc.querySelector("[data-calc-says]"), at = calc.querySelector("[data-calc-re]");
+      var re = v * d / +e.fluid.value;
+      if (!(re > 0) || !isFinite(re)) { at.textContent = "Re"; says.textContent = "Enter a speed and a diameter above zero."; return; }
+      at.textContent = "Re " + (re < 100 ? +re.toPrecision(2) : +re.toPrecision(3)).toLocaleString("en-AU");
+      says.textContent = e.shape.value === "pipe"
+        ? re < 2300 ? "Laminar. In Stokes, set Flow to Laminar."
+          : re < 4000 ? "In between: it can be laminar, turbulent or switch. Treat any single model with care."
+            : "Turbulent, in most pipes. In Stokes, set Flow to Turbulent k-ω SST or k-ε."
+        : re < 47 ? "A steady wake. A steady, laminar run suits it."
+          : re < 190 ? "Regular shedding. Run it laminar and transient."
+            : "Shedding, with a wake that is three-dimensional. Run it transient and in 3D, or accept an average from a turbulence model.";
+    };
+    calc.addEventListener("input", work);
+    calc.addEventListener("submit", function (e) { e.preventDefault(); });
+    work();
+  }
+
   // Analytics: GoatCounter, which counts visits without cookies, so there is no consent banner. The
   // site code comes from a meta tag the layout writes when one is configured; with none, no request
   // leaves the page. count.js sends the page view itself; named clicks and the demo video are events

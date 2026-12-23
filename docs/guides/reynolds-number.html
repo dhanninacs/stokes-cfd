@@ -1,0 +1,101 @@
+---
+layout: default
+wide: true
+title: The Reynolds number, explained with a live flow
+description: What the Reynolds number means, shown on a cylinder solved live in your browser. Drag from 4 to 180, see steady eddies turn into vortex shedding, then work out the number for your own pipe or part.
+image: /images/site/wake-street.webp
+script: wake
+---
+<section class="guide-head">
+  <p class="crumbs"><a href="{{ '/' | relative_url }}">Stokes</a><span aria-hidden="true">›</span><a href="{{ '/guides/' | relative_url }}">Guides</a></p>
+  <h1>The Reynolds number,&nbsp;live.</h1>
+  <p class="lede">The Reynolds number compares a flow’s momentum with its stickiness. Low, and the fluid closes up
+  neatly behind whatever it passes. High, and it breaks into eddies. Drag the slider and watch it&nbsp;happen.</p>
+</section>
+
+<section class="wake" data-wake>
+  <div class="wake-view">
+    <img src="{{ '/images/site/wake-street.webp' | relative_url }}" width="1800" height="600" alt="Dye behind a cylinder at a Reynolds number of 100, rolled into a street of alternating pink and green eddies">
+    <canvas role="img" aria-label="Live flow from left to right past a round cylinder, with dye bleeding from its upper and lower sides"></canvas>
+  </div>
+  <div class="wake-desk">
+    <label for="re"><span>Reynolds number</span> <output for="re" data-re-out>100</output></label>
+    <input id="re" type="range" min="0" max="1000" value="845" data-re>
+    <div class="wake-row">
+      <p class="reading"><b data-says>Eddies leave in turn from each side.</b> <span data-reading aria-live="polite">Settling…</span></p>
+      <div class="pick" role="group" aria-label="What to draw">
+        <button type="button" data-view="dye" aria-pressed="true">Dye</button>
+        <button type="button" data-view="spin" aria-pressed="false">Spin</button>
+      </div>
+      <button type="button" class="quiet" data-play>Pause</button>
+    </div>
+  </div>
+  <p class="wake-none small">This picture is a still, because your browser has no WebGL&nbsp;2 to run the live one.</p>
+</section>
+
+<section class="regimes" aria-label="What to look for">
+  <div><button type="button" class="quiet" data-set-re="5">Set to 5</button><h2>It closes up</h2>
+    <p>The fluid is sticky enough to follow the cylinder all the way round. Front and back look almost&nbsp;alike.</p></div>
+  <div><button type="button" class="quiet" data-set-re="40">Set to 40</button><h2>Two eddies stay put</h2>
+    <p>The flow lets go of the surface and a matched pair of eddies sits behind it. They grow longer as the number rises, but nothing moves off. Switch to Spin to see them&nbsp;better.</p></div>
+  <div><button type="button" class="quiet" data-set-re="100">Set to 100</button><h2>The street begins</h2>
+    <p>Past about 47 the pair cannot hold still. Eddies leave from one side, then the other, at a steady beat. It is why wires hum in the&nbsp;wind.</p></div>
+  <div><button type="button" class="quiet" data-set-re="180">Set to 180</button><h2>Where this picture ends</h2>
+    <p>From about 190 a real wake also breaks up along the cylinder’s length. A flat, two-dimensional picture cannot show that, so the slider stops&nbsp;here.</p></div>
+</section>
+
+<section class="plain" id="formula">
+  <h2>What goes into&nbsp;it.</h2>
+  <p class="formula" aria-label="Re equals U times L divided by nu">Re = U L / ν</p>
+  <p>U is the speed, L is a size you choose, and ν is the fluid’s kinematic viscosity: how sticky it is for its
+  weight. The units cancel, so a small part in water and a large one in air behave alike when their numbers match and
+  their shapes do. That is what makes a wind-tunnel model&nbsp;work.</p>
+  <p>The size matters as much as the number. For a pipe it is the inside diameter, for a cylinder in a stream the
+  outside one. A limit quoted for one shape says nothing about&nbsp;another.</p>
+</section>
+
+<section class="plain" id="calculator">
+  <h2>Work out&nbsp;yours.</h2>
+  <form class="calc" data-calc>
+    <label>Flow <select name="shape"><option value="pipe">Inside a round pipe</option><option value="cylinder">Across a cylinder</option></select></label>
+    <label>Fluid at 20&nbsp;°C <select name="fluid"><option value="1.004e-6">Water</option><option value="1.516e-5">Air</option></select></label>
+    <label>Speed, m/s <input name="speed" type="number" inputmode="decimal" min="0" step="any" value="0.4"></label>
+    <label>Diameter, mm <input name="size" type="number" inputmode="decimal" min="0" step="any" value="20"></label>
+    <p class="calc-out" aria-live="polite"><b data-calc-re>Re 7,970</b> <span data-calc-says>Turbulent, in most pipes. In Stokes, set Flow to Turbulent&nbsp;k-ω&nbsp;SST or&nbsp;k-ε.</span></p>
+  </form>
+  <p class="small">Viscosity at 20&nbsp;°C and one atmosphere: water 1.004&nbsp;×&nbsp;10⁻⁶&nbsp;m²/s, air
+  1.516&nbsp;×&nbsp;10⁻⁵&nbsp;m²/s. The pipe limits, 2,300 and 4,000, are for long, smooth, straight pipes;
+  a bend, a rough wall or a disturbed inlet moves&nbsp;them.</p>
+</section>
+
+<section class="plain" id="trust">
+  <h2>How far to trust the&nbsp;picture.</h2>
+  <p>The cylinder above is solved, not animated: a two-dimensional lattice Boltzmann solver on
+  168,960&nbsp;cells, 24 of them across the cylinder, with no turbulence model. The readings under it are
+  measured from the flow as it runs. We ran the same scheme offline to check them against published&nbsp;values.</p>
+  <div class="sheet" tabindex="0" role="region" aria-label="This page against published values"><table>
+    <thead><tr><th>What</th><th class="n">This page</th><th class="n">Published</th></tr></thead>
+    <tbody>
+      <tr><th>Eddy length at 20, in diameters</th><td class="n">0.87</td><td class="n">0.93 to 0.95</td></tr>
+      <tr><th>Eddy length at 40, in diameters</th><td class="n">2.09</td><td class="n">2.35</td></tr>
+      <tr><th>Shedding at 100, Strouhal number</th><td class="n">0.176</td><td class="n">0.165 to 0.168</td></tr>
+    </tbody>
+  </table></div>
+  <p class="small">So the page is within about 5 to 11&nbsp;% on these. Doubling the channel’s width offline brought
+  the eddy at 40 to 2.21 but moved the shedding only to 0.174, so the side walls are not the whole reason. The inlet is
+  close, and the cylinder is built from square cells. Use it to see the change, not to quote a&nbsp;number.
+  Sources: eddy length from <a href="https://arxiv.org/pdf/1901.08766">a comparison of lattice Boltzmann results at 20</a> and
+  <a href="https://arxiv.org/html/1310.6641v1">a reference solution at 40</a>, which lists Dennis and Chang (1970);
+  shedding at 100 from <a href="https://eng.monash.edu/lbe/Publications/2017/AlZhHo-JFS-2017.pdf">a study of cylinder
+  wakes</a> and <a href="https://home.iitk.ac.in/~smittal/publi_&amp;_present/sm_journals/control_of_votex_shedding_behind.pdf">one
+  on controlling&nbsp;them</a>.</p>
+</section>
+
+<section class="plain" id="next">
+  <h2>Then do it with your&nbsp;part.</h2>
+  <p>Stokes solves the same kind of question on real geometry, in three dimensions, with OpenFOAM. Its Fast mode is the
+  big sibling of the solver on this page. For a wake at a Reynolds number of about 530, read
+  <a href="{{ '/blog/vortex-shedding-ball.html' | relative_url }}">vortex shedding behind a&nbsp;ball</a>.</p>
+  <p class="cta"><a class="button" href="{{ '/USAGE.html' | relative_url }}">Do your first case</a>
+  <a class="more" href="{{ '/#install' | relative_url }}">Install Stokes</a></p>
+</section>

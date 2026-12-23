@@ -93,6 +93,18 @@ description: Stokes is a desktop CFD workbench and OpenFOAM 14 GUI for Windows (
   </figure>
 </section>
 
+<section class="learn" id="learn">
+  <div class="split">
+    <h2>New to flow? Play with&nbsp;it.</h2>
+    <div>
+      <p>Drag one slider and watch the wake of a cylinder go from two still eddies to a street of them, solved
+      in your browser and checked against published&nbsp;values.</p>
+      <p><a class="more" href="{{ '/guides/reynolds-number.html' | relative_url }}" data-track="home_reynolds" data-track-label="Reynolds guide (home)">Try the live cylinder</a></p>
+    </div>
+  </div>
+  <a href="{{ '/guides/reynolds-number.html' | relative_url }}" tabindex="-1" aria-hidden="true"><img src="{{ '/images/site/wake-street.webp' | relative_url }}" width="1800" height="600" alt="" loading="lazy"></a>
+</section>
+
 <section class="gpu" id="gpu">
   <h2>The same answer, sooner.</h2>
   <p class="lede">gpuSimpleFoam runs OpenFOAM’s steady solver entirely on one NVIDIA GPU, discretised term
@@ -160,11 +172,8 @@ source /opt/openfoam14/etc/bashrc &amp;&amp; .venv/bin/python -m stokes.app</cod
   <div id="guides">
     <h2>Guides</h2>
     <ul>
-      <li><a href="{{ '/guides/openfoam-with-an-ai-agent-mcp.html' | relative_url }}">Run OpenFOAM with an AI agent over MCP</a></li>
-      <li><a href="{{ '/guides/openfoam-14-on-windows-without-wsl.html' | relative_url }}">Run OpenFOAM 14 on Windows without WSL</a></li>
-      <li><a href="{{ '/guides/mesh-a-step-file.html' | relative_url }}">Mesh a STEP file with snappyHexMesh or cfMesh</a></li>
-      <li><a href="{{ '/guides/residual-targets-and-convergence.html' | relative_url }}">Residual targets and convergence</a></li>
-      <li><a href="{{ '/USAGE.html' | relative_url }}" data-track="out_usage" data-track-label="Mixing elbow tour (USAGE.md)">The mixing elbow, step by step</a></li>
+      {% for g in site.data.guides %}{% unless g.group == 'Set up' %}{% for i in g.items %}<li><a href="{{ i.url | relative_url }}">{{ i.title }}</a></li>
+      {% endfor %}{% endunless %}{% endfor %}<li><a href="{{ '/guides/' | relative_url }}">All guides</a></li>
     </ul>
     <h2 style="margin-top:56px">Case runs</h2>
     <ul>
@@ -176,6 +185,7 @@ source /opt/openfoam14/etc/bashrc &amp;&amp; .venv/bin/python -m stokes.app</cod
     <h2>Questions</h2>
     <details><summary>Is it free?</summary><p>For noncommercial use, yes, under the PolyForm Noncommercial licence. The source is available, but it is not open source. For commercial use, get in touch.</p></details>
     <details><summary>Does it need WSL on Windows?</summary><p>No. It drives <a href="{{ '/foamwin/' | relative_url }}">FoamWin</a>, a native Windows build of OpenFOAM&nbsp;14, with no virtual machine or Docker layer.</p></details>
+    <details><summary>How does it compare with other OpenFOAM GUIs?</summary><p>It is the one built for AI agents and for OpenFOAM&nbsp;14, on Windows without WSL. It is also pre-alpha, and free only for noncommercial use. <a href="{{ '/guides/openfoam-gui-comparison.html' | relative_url }}">OpenFOAM GUIs compared</a> says when to pick another.</p></details>
     <details><summary>Does it replace OpenFOAM?</summary><p>No. You install OpenFOAM separately. Stokes writes the case, runs your OpenFOAM tools as separate processes and reads the results back.</p></details>
     <details><summary>Do I need an NVIDIA GPU?</summary><p>Only for the GPU solvers. Every case also runs on CPU cores with OpenFOAM’s own. Fast mode works on a graphics card of any make, and falls back to the CPU slowly.</p></details>
     <details><summary>Can I open my own OpenFOAM cases?</summary><p>Yes. Import a case or one of the tutorials, edit its files as text inside the app, and run it.</p></details>

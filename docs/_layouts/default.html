@@ -25,9 +25,9 @@
     </a>
     <nav class="nav" aria-label="Site">
       <a class="wide" href="{{ '/#agents' | relative_url }}">Agents</a>
-      <a href="{{ '/foamwin/' | relative_url }}">FoamWin</a>
+      <a class="wide" href="{{ '/foamwin/' | relative_url }}">FoamWin</a>
       <a href="{{ '/blog/' | relative_url }}">Blog</a>
-      <a class="wide" href="{{ '/#guides' | relative_url }}">Guides</a>
+      <a href="{{ '/guides/' | relative_url }}">Guides</a>
       <a class="mid" href="{{ '/#install' | relative_url }}">Install</a>
       <a class="wide" href="https://github.com/dhanninacs/stokes-cfd" data-track="out_github_nav" data-track-label="GitHub (header)">GitHub</a>
       <button class="link-btn wide" type="button" data-contact data-track="contact_open_nav" data-track-label="Contact (header)">Contact</button>
@@ -40,11 +40,20 @@
 {% if page.url == '/' or page.wide %}
 {{ content }}
 {% else %}
+{% assign guide = false %}{% assign before = nil %}{% assign after = nil %}
+{% for g in site.data.guides %}{% for i in g.items %}{% if guide and after == nil %}{% assign after = i %}{% endif %}{% if i.url == page.url %}{% assign guide = true %}{% endif %}{% unless guide %}{% assign before = i %}{% endunless %}{% endfor %}{% endfor %}
+<div class="doc-in">
+<nav class="toc" aria-label="On this page" data-toc hidden><p>On this page</p><ol></ol></nav>
 <article class="prose">
-  <p class="crumbs"><a href="{{ '/' | relative_url }}">Stokes</a>{% if page.url contains '/guides/' %}<span aria-hidden="true">›</span><a href="{{ '/#guides' | relative_url }}">Guides</a>{% elsif page.url contains '/blog/' %}<span aria-hidden="true">›</span><a href="{{ '/blog/' | relative_url }}">Blog</a>{% endif %}</p>
+  <p class="crumbs"><a href="{{ '/' | relative_url }}">Stokes</a>{% if guide %}<span aria-hidden="true">›</span><a href="{{ '/guides/' | relative_url }}">Guides</a>{% elsif page.url contains '/blog/' %}<span aria-hidden="true">›</span><a href="{{ '/blog/' | relative_url }}">Blog</a>{% endif %}</p>
   {% if page.url contains '/guides/' %}<h1>{{ page.title }}</h1>{% endif %}
   {{ content }}
+  {% if guide %}<nav class="next-runs" aria-label="More guides">
+    {% if before %}<a href="{{ before.url | relative_url }}">Before: {{ before.title }}</a>{% endif %}
+    {% if after %}<a href="{{ after.url | relative_url }}">Next: {{ after.title }}</a>{% endif %}
+  </nav>{% endif %}
 </article>
+</div>
 {% endif %}
 </main>
 
@@ -93,5 +102,6 @@
 
 <script src="{{ '/assets/site.js' | relative_url }}" defer></script>
 {% if page.url == '/' %}<script src="{{ '/assets/flow.js' | relative_url }}" defer></script>{% endif %}
+{% if page.script %}<script src="{{ page.script | prepend: '/assets/' | append: '.js' | relative_url }}" defer></script>{% endif %}
 </body>
 </html>

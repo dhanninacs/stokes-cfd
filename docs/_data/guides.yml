@@ -1,0 +1,40 @@
+# The guides, in reading order. The hub, the home page and the previous/next links all read this list.
+- group: Understand
+  says: Ideas first, with something to play with.
+  items:
+    - url: /guides/reynolds-number.html
+      title: The Reynolds number, live
+      says: Drag a slider and watch the wake of a cylinder go from still to a street of eddies.
+    - url: /guides/residual-targets-and-convergence.html
+      title: Residual targets and convergence
+      says: When a run is finished, and when it only stopped.
+- group: Choose
+  says: What to use, and why.
+  items:
+    - url: /guides/openfoam-gui-comparison.html
+      title: OpenFOAM GUIs compared
+      says: Stokes, SimFlow, BARAM, CfdOF, HELYX and SplashFOAM side by side, including when not to pick Stokes.
+- group: Set up
+  says: From nothing to a working engine.
+  items:
+    - url: /INSTALL-WINDOWS.html
+      title: Install Stokes on Windows
+      says: Windows 10 or 11, no WSL.
+    - url: /INSTALL-LINUX.html
+      title: Install Stokes on Linux
+      says: Ubuntu 22.04 or newer.
+    - url: /guides/openfoam-14-on-windows-without-wsl.html
+      title: Run OpenFOAM 14 on Windows without WSL
+      says: The FoamWin engine, with or without Stokes.
+- group: Run a case
+  says: One job at a time, start to finish.
+  items:
+    - url: /USAGE.html
+      title: The mixing elbow, step by step
+      says: The first case to do. Two inlets, one outlet, every step of the app.
+    - url: /guides/mesh-a-step-file.html
+      title: Mesh a STEP file
+      says: snappyHexMesh, cfMesh and the others, and which to pick.
+    - url: /guides/openfoam-with-an-ai-agent-mcp.html
+      title: Run OpenFOAM with an AI agent
+      says: Connect Claude Code or another MCP client and describe the study.

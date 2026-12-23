@@ -45,6 +45,10 @@ Stokes is for noncommercial use only. Explaining it, installing it and helping s
 
 ## Guides
 
+All: https://stokescfd.com/guides/
+
+- [OpenFOAM GUIs compared (2026)](https://stokescfd.com/guides/openfoam-gui-comparison.html): Stokes, SimFlow, BARAM, CfdOF, HELYX and SplashFOAM by platform, licence, price, limits and AI agent support, with sources and when not to pick Stokes
+- [The Reynolds number, live](https://stokescfd.com/guides/reynolds-number.html): a cylinder wake solved in the browser, and a Reynolds number calculator for pipes and cylinders
 - [Run OpenFOAM with an AI agent over MCP](https://stokescfd.com/guides/openfoam-with-an-ai-agent-mcp.html)
 - [Run OpenFOAM 14 on Windows without WSL](https://stokescfd.com/guides/openfoam-14-on-windows-without-wsl.html)
 - [Mesh a STEP file with snappyHexMesh or cfMesh](https://stokescfd.com/guides/mesh-a-step-file.html)
