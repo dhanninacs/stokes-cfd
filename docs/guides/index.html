@@ -1,0 +1,26 @@
+---
+layout: default
+wide: true
+title: CFD and OpenFOAM guides
+description: Guides to CFD with OpenFOAM and Stokes. A live Reynolds number demonstration, OpenFOAM GUIs compared, installing on Windows and Linux, meshing STEP files and running cases with an AI agent.
+permalink: /guides/
+---
+<section class="page-head">
+  <h1>Guides.</h1>
+  <p class="lede">New to CFD? Start with the live cylinder. Installed already? Do the mixing elbow, then bring your own&nbsp;part.</p>
+</section>
+<a class="feature" href="{{ '/guides/reynolds-number.html' | relative_url }}">
+  <img src="{{ '/images/site/wake-street.webp' | relative_url }}" width="1800" height="600" alt="Pink and green dye behind a cylinder, rolled into a street of alternating eddies">
+  <span><b>The Reynolds number, live</b> One slider, one cylinder, solved in your browser while you&nbsp;watch.</span>
+</a>
+<div class="shelf">
+  {% for g in site.data.guides %}
+  <section>
+    <div><h2>{{ g.group }}</h2><p>{{ g.says }}</p></div>
+    <ul>
+      {% for i in g.items %}<li><a href="{{ i.url | relative_url }}"><b>{{ i.title }}</b><span>{{ i.says }}</span></a></li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endfor %}
+</div>
