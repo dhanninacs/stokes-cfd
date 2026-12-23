@@ -45,7 +45,7 @@ Stokes is for noncommercial use only. Explaining it, installing it and helping s
 
 ## Slipstream, a browser game
 
-https://stokescfd.com/play/: a calm browser game on a live 2D flow solver (lattice Boltzmann, WebGL 2). The player's hand is a gust that carries petals to sleeping flowers in six places, each a different real fluid; there is also free drawing and seven puzzles on measured drag, lift, hum and spin. Free, no install. A demonstration of fluid dynamics, not the Stokes app and not for engineering numbers.
+https://stokescfd.com/play/: a calm browser game on a live 2D flow solver (lattice Boltzmann, WebGL 2). The player's hand is a gust that carries petals to sleeping flowers in six places, each a different real fluid with its own weather and something to make by pressing and holding (rain, rising heat, bubbles, ice, a dust devil, cold heavy gas), which pushes back on the flow; there is also free drawing and seven puzzles on measured drag, lift, hum and spin. Free, no install. A demonstration of fluid dynamics, not the Stokes app and not for engineering numbers.
 
 ## Stokes Cloud (planned, not running yet)
 
