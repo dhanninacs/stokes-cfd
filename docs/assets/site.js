@@ -150,39 +150,55 @@
     document.querySelectorAll("[data-contact]").forEach(function (b) {
       b.addEventListener("click", function () {
         var topic = b.getAttribute("data-contact");
-        if (form && topic) { form.elements.topic.value = topic; about(); }
+        if (form) { again(); if (topic) form.elements.topic.value = topic; about(); }
         if (typeof dialog.showModal === "function") dialog.showModal();
         else dialog.setAttribute("open", "");
       });
     });
     dialog.addEventListener("click", function (e) { if (e.target === dialog) dialog.close(); });
   }
-  function about() { form.querySelector("[data-cloud-hint]").hidden = form.elements.topic.value !== "cloud"; }
+  // The side of the box says what is useful to know for the subject chosen.
+  var LEADS = {
+    question: ["What are you working on?", "Ask anything about Stokes, OpenFOAM or a case of your own. A person answers."],
+    cloud: ["Tell us about your runs.", "What flows, and round what? Roughly how many cells, how often, and is it for work? Please leave out anything confidential."],
+    licence: ["Using Stokes at work?", "Say who would use it, how many of you there are, and for what kind of work."],
+    consulting: ["Got a flow problem?", "Describe the part, the fluid and the question you need answered. Please leave out anything confidential."]
+  };
+  function about() {
+    var lead = LEADS[form.elements.topic.value];
+    form.querySelector("[data-title]").textContent = lead[0];
+    form.querySelector("[data-lead]").textContent = lead[1];
+  }
+  function again() { form.querySelector("[data-done]").hidden = true; form.querySelector("[data-write]").hidden = false; }
   if (form) {
     var said = form.querySelector("[data-said]"), send = form.querySelector("[data-send]");
-    form.elements.topic.addEventListener("change", about);
+    form.addEventListener("change", function (e) { if (e.target.name === "topic") about(); });
+    form.querySelector("[data-again]").addEventListener("click", function () { again(); form.elements.message.focus(); });
     form.querySelector("[data-shut]").addEventListener("click", function () { dialog.close(); });
     form.addEventListener("submit", function (e) {
       e.preventDefault();
       var data = {};
       new FormData(form).forEach(function (v, k) { data[k] = v; });
-      var topic = form.elements.topic;
-      data.topic = topic.options[topic.selectedIndex].text;
+      var topic = form.elements.topic.value;
+      data.topic = form.querySelector("[name=topic]:checked").parentNode.textContent.trim();
       data.subject = "Stokes: " + data.topic;
       data.page = location.pathname;
-      send.disabled = true; said.className = "said"; said.textContent = "Sending…";
+      send.disabled = true; send.textContent = "Sending…"; said.textContent = "";
       var stop = new AbortController(), timer = setTimeout(function () { stop.abort(); }, 20000);
       fetch(form.action, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(data), signal: stop.signal })
         .then(function (r) { return r.json().then(function (j) { if (!r.ok || !j.success) throw new Error("refused"); }); })
         .then(function () {
-          said.className = "said good"; said.textContent = "Sent. Thank you, a reply will come to " + data.email + ".";
           form.elements.message.value = "";
-          track("contact_sent_" + topic.value, "Message sent: " + data.topic);
+          form.querySelector("[data-to]").textContent = data.email;
+          form.querySelector("[data-write]").hidden = true;
+          var done = form.querySelector("[data-done]");
+          done.hidden = false; done.focus();
+          track("contact_sent_" + topic, "Message sent: " + data.topic);
         })
         .catch(function () { // the message stays in the box, so nothing typed is lost
-          said.className = "said bad"; said.textContent = "That did not send. Your message is still here: please try again in a minute.";
+          said.textContent = "That did not send. Your message is still here: please try again in a minute.";
         })
-        .then(function () { clearTimeout(timer); send.disabled = false; });
+        .then(function () { clearTimeout(timer); send.disabled = false; send.textContent = "Send"; });
     });
   }
 })();

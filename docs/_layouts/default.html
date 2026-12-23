@@ -91,23 +91,36 @@
 
 <dialog class="contact" id="contact" aria-labelledby="contact-title">
   {% if site.web3forms and site.web3forms != "" %}<form data-message action="https://api.web3forms.com/submit" method="post">
-    <h2 id="contact-title">Get in touch.</h2>
-    <input type="hidden" name="access_key" value="{{ site.web3forms }}">
-    <input type="hidden" name="from_name" value="stokescfd.com">
-    <label>About <select name="topic">
-      <option value="question">A question</option>
-      <option value="cloud">Early access to Stokes Cloud</option>
-      <option value="licence">A commercial licence</option>
-      <option value="consulting">Help with a CFD project</option>
-    </select></label>
-    <label>Your name (optional) <input name="name" autocomplete="name" maxlength="100"></label>
-    <label>Your email, for the reply <input name="email" type="email" autocomplete="email" maxlength="200" required></label>
-    <label>Message <textarea name="message" rows="5" maxlength="4000" required></textarea></label>
-    <p class="hint" data-cloud-hint hidden>Useful to know: what flows and round what, roughly how many cells, how often you would run it, and whether it is for work. Please leave out anything&nbsp;confidential.</p>
-    <label class="trap" aria-hidden="true">Leave this empty <input type="checkbox" name="botcheck" tabindex="-1" autocomplete="off"></label>
-    <p class="hint">Sent through Web3Forms and used only to answer you. <a href="{{ '/privacy/' | relative_url }}">Privacy</a></p>
-    <p class="said" data-said role="status"></p>
-    <div class="actions"><button type="button" class="quiet" data-shut>Close</button><button class="button" data-send>Send</button></div>
+    <button type="button" class="shut" data-shut aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    <div class="side">
+      <h2 id="contact-title" data-title>What are you working&nbsp;on?</h2>
+      <p data-lead>Ask anything about Stokes, OpenFOAM or a case of your own. A person&nbsp;answers.</p>
+      <img src="{{ '/images/site/ring-vorticity.webp' | relative_url }}" width="2400" height="1000" alt="" loading="lazy">
+    </div>
+    <div class="fields-in" data-write>
+      <input type="hidden" name="access_key" value="{{ site.web3forms }}">
+      <input type="hidden" name="from_name" value="stokescfd.com">
+      <fieldset class="topics"><legend>About</legend>
+        <label><input type="radio" name="topic" value="question" checked><span>A question</span></label>
+        <label><input type="radio" name="topic" value="cloud"><span>Stokes Cloud</span></label>
+        <label><input type="radio" name="topic" value="licence"><span>Commercial licence</span></label>
+        <label><input type="radio" name="topic" value="consulting"><span>Help with a project</span></label>
+      </fieldset>
+      <div class="pair">
+        <label>Name <i>optional</i><input name="name" autocomplete="name" maxlength="100"></label>
+        <label>Email<input name="email" type="email" autocomplete="email" maxlength="200" required></label>
+      </div>
+      <label>Message<textarea name="message" rows="5" maxlength="4000" required></textarea></label>
+      <label class="trap" aria-hidden="true">Leave this empty <input type="checkbox" name="botcheck" tabindex="-1" autocomplete="off"></label>
+      <p class="said" data-said role="alert"></p>
+      <div class="actions"><p class="hint">Sent through Web3Forms, used only to answer you. <a href="{{ '/privacy/' | relative_url }}">Privacy</a></p>
+      <button class="button" data-send>Send</button></div>
+    </div>
+    <div class="fields-in done" data-done tabindex="-1" hidden>
+      <p class="big">Sent.</p>
+      <p>Thank you. A reply will come to <b data-to></b>.</p>
+      <p><button type="button" class="quiet" data-again>Write another</button></p>
+    </div>
   </form>{% else %}<form method="dialog">
     <h2 id="contact-title">Get in touch.</h2>
     <p>Open an issue <a href="https://github.com/dhanninacs/stokes-cfd/issues">on GitHub</a>, or write on <a href="https://www.linkedin.com/company/stokes-cfd/">LinkedIn</a>.</p>
