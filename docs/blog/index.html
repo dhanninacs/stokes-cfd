@@ -1,0 +1,22 @@
+---
+layout: default
+wide: true
+title: "Blog: CFD case runs in Stokes"
+description: Every case run shown with Stokes, written up. The film or pictures, the mesh, the solver, the numbers, and what the run does not prove.
+permalink: /blog/
+---
+<section class="page-head">
+  <h1>Case&nbsp;runs.</h1>
+  <p class="lede">Every case shown with Stokes, written up: the film or the pictures, the mesh, the solver, the
+  numbers, and what the run does not&nbsp;prove.</p>
+</section>
+<ul class="runs">
+  {% for post in site.posts %}
+  <li><a href="{{ post.url | relative_url }}">
+    <img src="{{ post.image | relative_url }}" alt="" width="640" height="360" loading="lazy">
+    <h2>{{ post.title }}</h2>
+    <p>{{ post.description }}</p>
+    <p class="when">{{ post.shown | date: "%-d %B %Y" }}{% if post.video %} · film, {{ post.video.length }}{% else %} · pictures{% endif %}</p>
+  </a></li>
+  {% endfor %}
+</ul>

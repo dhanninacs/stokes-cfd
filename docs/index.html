@@ -87,7 +87,9 @@ description: Stokes is a desktop CFD workbench and OpenFOAM 14 GUI for Windows (
     <figcaption>From an empty project to a wind study of a city block: 1.06&nbsp;million cells, solved on one
     GPU. 1&nbsp;min 37&nbsp;s, no sound, waits fast-forwarded. There is also a longer one,
     <a href="{{ '/video/stokes-agent-data-hall.mp4' | relative_url }}" data-track="video_hall" data-track-label="Data hall video">a cooling failure in a data hall</a>
-    (3&nbsp;min 25&nbsp;s, with music).</figcaption>
+    (3&nbsp;min 25&nbsp;s, with music). Both are written up, with their numbers and their limits:
+    <a href="{{ '/blog/city-block-ai-agent.html' | relative_url }}">the city block</a> and
+    <a href="{{ '/blog/data-hall-fan-failure.html' | relative_url }}">the data&nbsp;hall</a>.</figcaption>
   </figure>
 </section>
 
@@ -102,7 +104,9 @@ description: Stokes is a desktop CFD workbench and OpenFOAM 14 GUI for Windows (
   </dl>
   <p class="small">Time until the field at street level stops changing. It pays from about a million cells;
   on small meshes the CPU is as fast or faster, and the Run card says so.
-  <a href="{{ '/video/city-block-gpu-race.mp4' | relative_url }}" data-track="video_race" data-track-label="GPU race video">Watch the race</a> (33&nbsp;s).</p>
+  <a href="{{ '/video/city-block-gpu-race.mp4' | relative_url }}" data-track="video_race" data-track-label="GPU race video">Watch the race</a> (33&nbsp;s),
+  <a href="{{ '/blog/city-block-gpu-race.html' | relative_url }}">read how it was run</a>, or see
+  <a href="{{ '/foamwin/#numbers' | relative_url }}">timings at other sizes</a>.</p>
 </section>
 
 <section class="kit" id="specs">
@@ -134,7 +138,7 @@ description: Stokes is a desktop CFD workbench and OpenFOAM 14 GUI for Windows (
 cd stokes-cfd
 powershell -ExecutionPolicy Bypass -File .\scripts\setup-windows.ps1 -Shortcut</code></pre>
         <p>The script builds Stokes, leaves a shortcut on your desktop, and offers to download
-        <a href="https://dhanninacs.github.io/foamWin/" data-track="out_foamwin_install" data-track-label="FoamWin (install)">FoamWin</a>,
+        <a href="{{ '/foamwin/' | relative_url }}">FoamWin</a>,
         the native Windows build of OpenFOAM, if you have none. Add MS-MPI to use more than one&nbsp;core.</p>
         <p><a class="more" href="{{ '/INSTALL-WINDOWS.html' | relative_url }}" data-track="out_guide_windows" data-track-label="Full Windows guide">Full Windows guide</a></p>
       </div>
@@ -161,13 +165,17 @@ source /opt/openfoam14/etc/bashrc &amp;&amp; .venv/bin/python -m stokes.app</cod
       <li><a href="{{ '/guides/mesh-a-step-file.html' | relative_url }}">Mesh a STEP file with snappyHexMesh or cfMesh</a></li>
       <li><a href="{{ '/guides/residual-targets-and-convergence.html' | relative_url }}">Residual targets and convergence</a></li>
       <li><a href="{{ '/USAGE.html' | relative_url }}" data-track="out_usage" data-track-label="Mixing elbow tour (USAGE.md)">The mixing elbow, step by step</a></li>
-      <li><a href="{{ '/video/ball-walkthrough.mp4' | relative_url }}" data-track="video_ball" data-track-label="Ball walkthrough video">Film: a ball in a duct, from model to OpenFOAM</a></li>
+    </ul>
+    <h2 style="margin-top:56px">Case runs</h2>
+    <ul>
+      {% for post in site.posts limit: 5 %}<li><a href="{{ post.url | relative_url }}">{{ post.title }}</a></li>
+      {% endfor %}<li><a href="{{ '/blog/' | relative_url }}">All case runs</a></li>
     </ul>
   </div>
   <div id="questions">
     <h2>Questions</h2>
     <details><summary>Is it free?</summary><p>For noncommercial use, yes, under the PolyForm Noncommercial licence. The source is available, but it is not open source. For commercial use, get in touch.</p></details>
-    <details><summary>Does it need WSL on Windows?</summary><p>No. It drives <a href="https://dhanninacs.github.io/foamWin/" data-track="out_foamwin_faq" data-track-label="FoamWin (FAQ)">FoamWin</a>, a native Windows build of OpenFOAM&nbsp;14, with no virtual machine or Docker layer.</p></details>
+    <details><summary>Does it need WSL on Windows?</summary><p>No. It drives <a href="{{ '/foamwin/' | relative_url }}">FoamWin</a>, a native Windows build of OpenFOAM&nbsp;14, with no virtual machine or Docker layer.</p></details>
     <details><summary>Does it replace OpenFOAM?</summary><p>No. You install OpenFOAM separately. Stokes writes the case, runs your OpenFOAM tools as separate processes and reads the results back.</p></details>
     <details><summary>Do I need an NVIDIA GPU?</summary><p>Only for the GPU solvers. Every case also runs on CPU cores with OpenFOAM’s own. Fast mode works on a graphics card of any make, and falls back to the CPU slowly.</p></details>
     <details><summary>Can I open my own OpenFOAM cases?</summary><p>Yes. Import a case or one of the tutorials, edit its files as text inside the app, and run it.</p></details>

@@ -1,0 +1,23 @@
+---
+layout: default
+---
+<h1>{{ page.title }}</h1>
+<p class="when">First shown <time datetime="{{ page.shown | date: '%Y-%m-%d' }}">{{ page.shown | date: "%-d %B %Y" }}</time></p>
+{% if page.video %}
+<figure class="film">
+  <video controls playsinline{% if page.video.silent %} muted{% endif %} preload="none" width="{{ page.video.width }}" height="{{ page.video.height }}" poster="{{ page.image | relative_url }}" data-film="{{ page.video.file }}">
+    <source src="{{ page.video.file | prepend: '/video/' | append: '.mp4' | relative_url }}" type="video/mp4">
+    Your browser can’t play this video. <a href="{{ page.video.file | prepend: '/video/' | append: '.mp4' | relative_url }}">Download it</a>.
+  </video>
+  <figcaption>{{ page.video.caption }}</figcaption>
+</figure>
+{% endif %}
+<dl class="facts">
+  {% for f in page.facts %}<div><dt>{{ f.k }}</dt><dd>{{ f.v }}</dd></div>
+  {% endfor %}
+</dl>
+{{ content }}
+<nav class="next-runs" aria-label="More case runs">
+  {% if page.previous %}<a href="{{ page.previous.url | relative_url }}">Earlier: {{ page.previous.title }}</a>{% endif %}
+  {% if page.next %}<a href="{{ page.next.url | relative_url }}">Later: {{ page.next.title }}</a>{% endif %}
+</nav>

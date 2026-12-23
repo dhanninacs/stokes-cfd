@@ -13,9 +13,15 @@ social:
 # https://www.goatcounter.com/signup. Empty turns analytics off entirely: no script, no requests, no
 # footer note. GoatCounter sets no cookies and stores no personal data, so there is no consent banner.
 goatcounter: "dhanninacs"
+# Every "Buy me a coffee" link on the site.
+coffee: https://buymeacoffee.com/csdhan
+# The blog: one post per case run (docs/_posts), listed at /blog/ and in /feed.xml.
+feed:
+  posts_limit: 30
 plugins:
   - jekyll-sitemap
   - jekyll-seo-tag
+  - jekyll-feed
 defaults:
   # Descriptions for the documents GitHub renders without front matter.
   - scope: { path: "INSTALL-WINDOWS.md" }
@@ -28,6 +34,8 @@ defaults:
     values:
       layout: default
       image: /images/site/social.jpg
+  - scope: { path: "", type: posts }
+    values: { layout: post, permalink: "/blog/:title.html" }
 exclude:
   - adr
   - engineering
