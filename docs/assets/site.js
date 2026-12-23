@@ -142,37 +142,47 @@
     });
   }
 
-  // The address is assembled only when someone asks for it, so it never sits in the page source.
-  var parts = ["dhanninacs", "gmail.com"];
+  // The message box. Every "contact" button opens it, with its subject already chosen (data-contact).
+  // The message goes to the form service, which emails it on: no address is on the page or in here.
   var dialog = document.getElementById("contact");
-  var mail = dialog && dialog.querySelector("[data-mail]");
-  var copy = dialog && dialog.querySelector("[data-copy]");
-  var copied = dialog && dialog.querySelector("[data-copied]");
-  function address() { return parts[0] + "@" + parts[1]; }
-  function reveal() {
-    var a = address();
-    mail.textContent = a;
-    mail.href = "mailto:" + a + "?subject=" + encodeURIComponent("Stokes");
-    mail.removeAttribute("data-mail");
-    copy.hidden = false;
-  }
+  var form = dialog && dialog.querySelector("[data-message]");
   if (dialog) {
     document.querySelectorAll("[data-contact]").forEach(function (b) {
       b.addEventListener("click", function () {
+        var topic = b.getAttribute("data-contact");
+        if (form && topic) { form.elements.topic.value = topic; about(); }
         if (typeof dialog.showModal === "function") dialog.showModal();
         else dialog.setAttribute("open", "");
       });
     });
-    mail.addEventListener("click", function (e) {
-      if (mail.hasAttribute("data-mail")) { e.preventDefault(); reveal(); }
-    });
-    copy.addEventListener("click", function () {
-      if (!navigator.clipboard) return;
-      navigator.clipboard.writeText(address()).then(function () {
-        copied.hidden = false;
-        setTimeout(function () { copied.hidden = true; }, 1600);
-      });
-    });
     dialog.addEventListener("click", function (e) { if (e.target === dialog) dialog.close(); });
+  }
+  function about() { form.querySelector("[data-cloud-hint]").hidden = form.elements.topic.value !== "cloud"; }
+  if (form) {
+    var said = form.querySelector("[data-said]"), send = form.querySelector("[data-send]");
+    form.elements.topic.addEventListener("change", about);
+    form.querySelector("[data-shut]").addEventListener("click", function () { dialog.close(); });
+    form.addEventListener("submit", function (e) {
+      e.preventDefault();
+      var data = {};
+      new FormData(form).forEach(function (v, k) { data[k] = v; });
+      var topic = form.elements.topic;
+      data.topic = topic.options[topic.selectedIndex].text;
+      data.subject = "Stokes: " + data.topic;
+      data.page = location.pathname;
+      send.disabled = true; said.className = "said"; said.textContent = "Sending…";
+      var stop = new AbortController(), timer = setTimeout(function () { stop.abort(); }, 20000);
+      fetch(form.action, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(data), signal: stop.signal })
+        .then(function (r) { return r.json().then(function (j) { if (!r.ok || !j.success) throw new Error("refused"); }); })
+        .then(function () {
+          said.className = "said good"; said.textContent = "Sent. Thank you, a reply will come to " + data.email + ".";
+          form.elements.message.value = "";
+          track("contact_sent_" + topic.value, "Message sent: " + data.topic);
+        })
+        .catch(function () { // the message stays in the box, so nothing typed is lost
+          said.className = "said bad"; said.textContent = "That did not send. Your message is still here: please try again in a minute.";
+        })
+        .then(function () { clearTimeout(timer); send.disabled = false; });
+    });
   }
 })();
