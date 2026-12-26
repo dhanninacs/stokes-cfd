@@ -18,10 +18,10 @@ permalink: /foamwin/
 </section>
 
 <dl class="figures">
-  <div><dt>current release, 19&nbsp;December&nbsp;2026</dt><dd>win.21</dd></div>
-  <div><dt>installer; the portable ZIP is 199&nbsp;MB</dt><dd>118&nbsp;MB</dd></div>
+  <div><dt>current release, 23&nbsp;December&nbsp;2026</dt><dd>win.22</dd></div>
+  <div><dt>installer; the portable ZIP is 202&nbsp;MB</dt><dd>119&nbsp;MB</dd></div>
   <div><dt>GPU checks against CPU OpenFOAM pass on this release</dt><dd>12 of 12</dd></div>
-  <div><dt>downloads of the installer and ZIP since 20&nbsp;October, by GitHub’s count on 23&nbsp;December&nbsp;2026</dt><dd>1,600</dd></div>
+  <div><dt>downloads of the installer and ZIP since 20&nbsp;October, by GitHub’s count on 26&nbsp;December&nbsp;2026</dt><dd>1,700</dd></div>
 </dl>
 
 <section class="plain" id="solvers">
@@ -33,8 +33,8 @@ permalink: /foamwin/
     <tbody>
       <tr><th><code>foamRun</code>, <code>foamMultiRun</code></th><td>OpenFOAM’s own solvers: steady or transient, compressible, buoyant, conjugate heat transfer</td><td>CPU, one core or several over Microsoft MPI</td></tr>
       <tr><th><code>coupledSimpleFoam</code></th><td>Incompressible flow with velocity and pressure as one system, with heat transfer and several fluid and solid regions</td><td>CPU, one core or several</td></tr>
-      <tr><th><code>gpuSimpleFoam</code></th><td>OpenFOAM’s steady incompressible solver with the whole iteration on the GPU; coupledSimpleFoam cases too</td><td>One NVIDIA GPU</td></tr>
-      <tr><th><code>gpuPimpleFoam</code></th><td>Transient incompressible flow with every time step on the GPU (PISO). New in win.21</td><td>One NVIDIA GPU</td></tr>
+      <tr><th><code>gpuSimpleFoam</code></th><td>OpenFOAM’s steady incompressible solver with the whole iteration on the GPU; coupledSimpleFoam cases too. win.22 adds total-pressure inlets and is faster</td><td>One NVIDIA GPU</td></tr>
+      <tr><th><code>gpuPimpleFoam</code></th><td>Transient incompressible flow with every time step on the GPU (PISO)</td><td>One NVIDIA GPU</td></tr>
       <tr><th><code>coupledSimpleFoamAmgX</code></th><td>The coupled solver through NVIDIA AmgX, with conjugate heat transfer</td><td>One NVIDIA GPU</td></tr>
       <tr><th><code>solver gpuAMG;</code> <code>solver AmgX;</code></th><td>Only the pressure of any OpenFOAM solver</td><td>CPU cores and one NVIDIA GPU</td></tr>
     </tbody>
