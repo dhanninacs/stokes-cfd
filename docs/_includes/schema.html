@@ -63,9 +63,4 @@
 {"@context":"https://schema.org","@type":"VideoObject","name":{{ page.title | jsonify }},"description":{{ page.description | jsonify }},
  "thumbnailUrl":"{{ root }}{{ page.image }}","contentUrl":"{{ root }}/video/{{ page.video.file }}.mp4","uploadDate":"{{ page.shown | date: '%Y-%m-%d' }}","duration":"{{ page.video.iso }}"}
 </script>
-{%- elsif page.shown -%}
-<script type="application/ld+json">
-{"@context":"https://schema.org","@type":"BlogPosting","headline":{{ page.title | jsonify }},"description":{{ page.description | jsonify }},"url":"{{ root }}{{ page.url }}","image":"{{ root }}{{ page.image }}",
- "datePublished":"{{ page.date | date_to_xmlschema }}","inLanguage":"en-AU","author":{"@type":"Organization","@id":"{{ root }}/#org","name":"Stokes CFD","url":"{{ root }}/"},"publisher":{"@type":"Organization","@id":"{{ root }}/#org","name":"Stokes CFD"}}
-</script>
 {%- endif -%}

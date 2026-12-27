@@ -51,7 +51,7 @@
   async function start() {
     try {
       data = await (await fetch(box.dataset.meshview)).json();
-    } catch { box.querySelector('[data-failed]').hidden = false; return; }
+    } catch { box.querySelector('[data-failed]').hidden = false; notes.forEach((n) => { n.textContent = ''; }); return; }
     picks.forEach((p) => {
       p.innerHTML = '';
       data.meshes.forEach((m) => p.add(new Option(m.name, m.id)));
