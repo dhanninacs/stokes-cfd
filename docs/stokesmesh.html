@@ -92,8 +92,9 @@ script: mesh-view
       <tr><th>cfMesh <code>cartesianMesh</code></th><td class="slow">17 faces inside out</td><td class="n">3.95 M</td><td class="n">277 to 306 s</td><td class="n">98.3 %</td><td class="n">99.0 %</td></tr>
     </tbody>
   </table></div>
-  <p class="small">Up to 8 cores of an Intel i9-13900, 27&nbsp;December 2026. One made-up part and one set of sizes, measured by us and checked by nobody
-  else yet. cfMesh is the cfMesh-OpenFOAM13 fork, and its layers came out 0.22&nbsp;mm thick instead of 0.30. Someone who knows
+  <p class="small">Up to 8 cores of an Intel i9-13900, 27&nbsp;December 2026. <b>The first four times are probably for the fill alone.</b> They need a surface
+  mesh first; at this size that took 280&nbsp;s on a slow, busy four-core PC and has not been timed on the i9. One made-up part and one set of sizes,
+  measured by us and checked by nobody else yet. cfMesh is the cfMesh-OpenFOAM13 fork, and its layers came out 0.22&nbsp;mm thick instead of 0.30. Someone who knows
   snappyHexMesh or cfMesh well may get more from them.
   <a href="{{ '/blog/cpu-cooler-boundary-layers.html' | relative_url }}">The whole story</a>, with two more meshes and an air&nbsp;flow.</p>
 </section>
