@@ -2,10 +2,10 @@
 
 **Why**: an agent starting on a project, or recovering after a failed call, read the state with
 eight to ten calls (project.info, geometry.list, tag.list, boundary.list, region.list,
-material.list, mesh.status, run.status, setup.check, boundary.uncovered) - each a full model call
-on a local GPU. This runs the same read-only commands and returns their replies, trimmed: long
-lists keep their first items and say how many there were, long text is cut. A part that fails
-reports its error code in place, so one broken area does not hide the rest.
+material.list, mesh.status, solve.check, run.status, setup.check, boundary.uncovered) - each a full
+model call on a local GPU. This runs the same read-only commands and returns their replies,
+trimmed: long lists keep their first items and say how many there were, long text is cut. A part
+that fails reports its error code in place, so one broken area does not hide the rest.
 
 Read-only and not journaled; it adds nothing the listed commands do not already say.
 """
@@ -27,6 +27,9 @@ SECTIONS = (
     ("uncovered", "boundary.uncovered"),
     ("checks", "setup.check"),
     ("mesh", "mesh.status"),
+    # Before the run: whether the case can run, and the comparison that marks a finished run out
+    # of date, so `run.stale` is true here when the set-up moved since (false before any check).
+    ("solve", "solve.check"),
     ("run", "run.status"),
 )
 MAX_ITEMS = 25
@@ -59,6 +62,7 @@ def compact(value: Any, items: int = MAX_ITEMS, depth: int = 0) -> Any:  # Any: 
 
 @command(
     "project.digest",
+    primary=True,  # a step a case is built from
     params=(
         ParamDef(
             "items",
@@ -71,8 +75,9 @@ def compact(value: Any, items: int = MAX_ITEMS, depth: int = 0) -> Any:  # Any: 
     mutates=False,
 )
 def project_digest(ctx: CommandContext, items: int = MAX_ITEMS) -> dict[str, Any]:  # Any: JSON
-    """Project, parts, regions, materials, boundaries, uncovered faces, set-up checks, mesh and run
-    state in one reply (each the trimmed reply of the command it names in `sources`)."""
+    """Project, parts, regions, materials, boundaries, uncovered faces, set-up checks, mesh, whether
+    it can run, and run state in one reply (each the trimmed reply of the command it names in
+    `sources`)."""
     limit = max(1, min(int(items), 200))
     out: dict[str, Any] = {"sources": dict(SECTIONS)}  # Any: JSON
     for key, name in SECTIONS:

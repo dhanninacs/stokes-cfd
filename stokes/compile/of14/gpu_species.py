@@ -1,9 +1,9 @@
 """The `gpu.species` engine: inert ideal-gas mixing run by gpuSpeciesFoam on one GPU (ADR-0062 M4b).
 
 gpuSpeciesFoam (github.com/dhanninacs/gpuSimpleFoam, `src/gpuSpeciesFoam`) is `foamRun -solver
-multicomponentFluid` for **inert** species with each time step on the GPU. **It is experimental
-and is not on that repository's default branch yet**: this module mirrors the support matrix of
-the README on its species branch (2026-12), and **one case written here has been run with it**
+multicomponentFluid` for **inert** species with each time step on the GPU. **It is experimental**:
+on that repository's `main` since 2026-12-20, in no FoamWin release yet; this module mirrors the
+support matrix of the README there, and **one case written here has been run with it**
 against `foamRun` (ADR-0062, the M4b addendum). The species engine's writer (`fluid` with
 `species`) writes the case; what differs for this engine is below.
 

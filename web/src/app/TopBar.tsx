@@ -6,6 +6,7 @@ import { useWorkspace, useWorkspaceReady } from "../workspace/store";
 import type { StageStyle, TopbarItemSpec } from "../workspace/types";
 import { host } from "./host";
 import { FastToggle } from "../fast/FastToggle";
+import { ParametersToggle } from "./ParametersToggle";
 import { AssistantToggle } from "../assistant/AssistantToggle";
 import { TreeToggle } from "../guided/GuidedControls";
 import { TopBarStrip } from "../guided/GuidedLayer";
@@ -236,6 +237,7 @@ export default function TopBar({ hosted }: { hosted: boolean }) {
 
       <div className="topbar-right">
         {/* Guided mode's Tree button (and Ctrl+B): the tree and Details are put away until asked for. */}
+        {ready && <ParametersToggle />}
         {ready && <FastToggle />}
         {ready && <AssistantToggle />}
         {ready && <TreeToggle />}

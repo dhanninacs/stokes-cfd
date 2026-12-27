@@ -11,12 +11,13 @@ from __future__ import annotations
 from typing import Any
 
 from stokes.physics.zones.model import (
+    HEAT_EXCHANGER,
     HEAT_SOURCE,
     POROUS_ZONE,
     ROTATING_ZONE,
 )
 from stokes.physics.zones.placement import INSIDE, Placed, placed_zones
-from stokes.physics.zones.support import WORDS, refusal
+from stokes.physics.zones.support import WORDS, refusal, sliding_refusal
 
 
 def problem_of(project: Any, zone: Placed) -> str:  # Any: Project
@@ -33,26 +34,37 @@ def problem_of(project: Any, zone: Placed) -> str:  # Any: Project
         return why
     from stokes.mesh.conjugate import is_multi_region
 
-    settings = _settings(project)
-    return (
-        refusal(
-            zone.node.type,
-            settings["engine"],
-            energy=settings["energy"],
-            several=is_multi_region(project),
-            solid=solid,
-        )
-        or ""
+    settings, several = _settings(project), is_multi_region(project)
+    refused = refusal(
+        zone.node.type,
+        settings["engine"],
+        energy=settings["energy"],
+        several=several,
+        solid=solid,
     )
+    if refused is None and zone.node.params.get("motion") == "sliding":
+        slides = sliding_refusal(
+            settings["engine"], transient=settings["transient"], several=several
+        )
+        refused = f"it {slides}" if slides else None
+    return refused or ""
 
 
-def _values(node: Any) -> str:  # Any: Node
+def _values(node: Any) -> str:  # noqa: PLR0911 - one return per kind; Any: Node
     """What is missing from the zone's own numbers."""
     if node.type == HEAT_SOURCE:
         given = str(node.params.get("given"))
         return "" if _si(node, given) else f"give it a {given.replace('_', ' ')}"
     if node.type == ROTATING_ZONE:
         return "" if _si(node, "speed") else "give it a speed"
+    if node.type == HEAT_EXCHANGER:
+        given = str(node.params.get("given"))
+        needed = "conductance" if given == "conductance" else "rated_flow"
+        if not _si(node, needed):
+            return f"give it a {needed.replace('_', ' ')}"
+        if _si(node, "other_flow") and not _si(node, "rated_flow"):
+            return "give it a rated flow: this flow's, to go with the other side's"
+        return ""
     if node.type == POROUS_ZONE:
         given = str(node.params.get("given"))
         if given == "curve" and not node.params.get("curve"):
@@ -97,6 +109,7 @@ def _settings(project: Any) -> dict[str, Any]:  # Any: Project
     return {
         "engine": engine,
         "energy": bool(params.get("energy")) or solves_species(engine),
+        "transient": bool(params.get("transient")),
     }
 
 

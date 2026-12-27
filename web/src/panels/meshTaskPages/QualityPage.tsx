@@ -26,15 +26,22 @@ import {
   cellTypeRows,
   distributionState,
   isLogAxis,
+  problemPlace,
+  problemsOf,
   verdictLine,
   worstCentre,
   worstFaces,
   worstValue,
   type Distributions,
+  type MeshProblem,
   type MetricHistogram,
   type WorstFace,
 } from "../qualityModel";
 import { Note } from "../../components/Note";
+import { Button } from "../../components/ui";
+import { activeResultOf } from "../../state/meshPatches";
+import MeshEdits from "../MeshEdits";
+import MeshRecipes from "../MeshRecipes";
 
 interface CheckmeshNumbers {
   mesh_ok?: boolean;
@@ -47,14 +54,15 @@ interface CheckmeshNumbers {
   internal_faces?: number | null;
   boundary_patches?: number | null;
   thresholds?: { max_non_ortho: number; max_skewness: number };
+  /** The program that checked the mesh: "stokesmesh" or "checkMesh". */
+  checked_by?: string;
 }
 
 export default function QualityPage() {
   const tree = useStore((s) => s.tree);
-  const resultNode = useMemo(() => {
-    const results = tree?.children?.find((c) => c.path === "/mesh/results");
-    return results?.children?.[0] ?? null;
-  }, [tree]);
+  const connected = useStore((s) => s.connected);
+  const resultNode = useMemo(() => activeResultOf(tree), [tree]);
+  const problems = useMemo(() => problemsOf(resultNode?.meta), [resultNode]);
   // **The overlay's state is the page's** (brief M-507 §UI 3): a click lights a bin,
   // shift+click adds, Esc clears, and a new result disposes. The face FETCH and the viewport
   // drawing are the viewer half, which lands with the faces route — until then the selection
@@ -160,6 +168,7 @@ export default function QualityPage() {
           )}
         />
       )}
+      {problems.length > 0 && <Problems problems={problems} disabled={!connected} />}
       <div className="section-title">Statistics</div>
       <table className="task-table">
         <tbody>
@@ -173,8 +182,64 @@ export default function QualityPage() {
           <StatRow label="Max aspect ratio" value={quality.max_aspect_ratio} />
         </tbody>
       </table>
+      {quality.checked_by && (
+        <p className="muted task-note">
+          Checked with {quality.checked_by === "stokesmesh" ? "StokesMesh, which makes checkMesh's checks on many cores" : "OpenFOAM's checkMesh"}.
+        </p>
+      )}
       <div className="section-title">Cell types</div>
       <CellTypes cellTypes={cellTypesFromDistributions(distributions, quality)} />
+      <div className="section-title">Changes to the mesh</div>
+      <MeshEdits disabled={!connected} />
+      <MeshRecipes disabled={!connected} />
+    </div>
+  );
+}
+
+/** What is wrong and where. A problem in one place can be mended there: a change to the mesh, made at the next Generate. */
+function Problems({ problems, disabled }: { problems: MeshProblem[]; disabled: boolean }) {
+  const execute = useStore((s) => s.execute);
+  const refresh = useStore((s) => s.refresh);
+  const [error, setError] = useState("");
+  const [added, setAdded] = useState<string[]>([]);
+  const mend = async (problem: MeshProblem) => {
+    if (problem.do === undefined) return;
+    setError("");
+    try {
+      await execute(problem.do.command, problem.do.params, { silent: true });
+      setAdded((list) => [...list, problem.what]);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+  return (
+    <div data-ws="quality-problems">
+      <div className="section-title">Problems</div>
+      <table className="task-table">
+        <tbody>
+          {problems.map((problem) => (
+            <tr key={problem.what}>
+              <td title={problem.fails_check ? "Fails the mesh check" : "Costs accuracy or time, but passes the check"}>
+                {problem.count.toLocaleString()} {problem.what}
+              </td>
+              <td className="muted">{problemPlace(problem)}</td>
+              <td>
+                {problem.do !== undefined && (
+                  <Button disabled={disabled || added.includes(problem.what)} title="Make the cells here again at the next Generate" onClick={() => void mend(problem)}>
+                    {added.includes(problem.what) ? "Added" : "Mend"}
+                  </Button>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {error !== "" && (
+        <p role="alert" className="task-warning-text">
+          {error}
+        </p>
+      )}
     </div>
   );
 }

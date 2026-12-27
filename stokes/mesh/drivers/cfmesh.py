@@ -67,14 +67,30 @@ Like every driver this runs nothing and touches no disk: a snapshot in, case fil
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from typing import Any
 
-from stokes.compile.foam import Dict, Entry, Quoted, Raw, Word, render_file
+from stokes.compile.foam import Dict, Entry, Quoted, Raw, Tuple_, Word, render_file
 from stokes.compile.parallel import checked_cores
-from stokes.mesh.catalogue import grows_layers as _grows_layers
-from stokes.mesh.drivers.refine_entries import cfmesh_near, cfmesh_objects
+from stokes.mesh.controls import (
+    ALIGNED_FILE,
+    STOPS,
+    TOOL,
+    finish_steps,
+    number_text,
+    surface_steps,
+)
+from stokes.mesh.drivers.refine_entries import (
+    CFMESH_NUDGE,
+    cfmesh_bodies,
+    cfmesh_near,
+    cfmesh_objects,
+    cfmesh_slabs,
+)
+from stokes.mesh.edge_sizes import SIZES_FILE
 from stokes.mesh.errors import MeshInvalid
+from stokes.mesh.two_d import FRONT_AND_BACK
 
 #: Bumped when any emitted text changes; it enters the mesh basis.
 DRIVER_VERSION = "cfmesh/4"
@@ -96,7 +112,16 @@ BOUNDARY_FILE = "constant/polyMesh/boundary"
 SYMMETRY = "symmetry"
 
 #: The one surface cfMesh reads: the per-tag STLs joined, a `solid` per tag.
-SURFACE_FILE = "constant/geometry/domain.stl"
+GEOMETRY_FOLDER = "constant/geometry"
+SURFACE_FILE = f"{GEOMETRY_FOLDER}/domain.stl"
+#: The same surface with its sharp edges marked (`surfaceFeatureEdges`, ADR-0070).
+MARKED_FILE = "constant/geometry/domain.fms"
+#: The outline of a swept body, which `cartesian2DMesh` meshes (ADR-0070).
+RIBBON_FILE = "constant/geometry/ribbon.stl"
+#: The same with its corners marked: the 2D mesher cuts off any that lies inside one boundary.
+MARKED_RIBBON_FILE = "constant/geometry/ribbon.fms"
+#: The solid the wrapping step gives the openings it covered.
+COVER = "cover"
 
 #: Mesher id -> the utilities that build the volume, in order.
 VOLUME_STEPS: dict[str, tuple[str, ...]] = {
@@ -104,13 +129,9 @@ VOLUME_STEPS: dict[str, tuple[str, ...]] = {
     "cfmesh_tet": ("tetMesh",),
     "cfmesh_poly": ("pMesh",),
     "polyhex": ("cartesianMesh", "polyDualMesh"),
+    "swept": ("cartesian2DMesh",),
+    "structured": (),  # the tool makes it by itself (`_structured`)
 }
-
-#: The meshers that refuse boundary layers. **Measured, 2026-11-07**: `tetMesh` with a wall layer
-#: request on the pipe made 159 k prisms and left 132,239 points used by no face, so checkMesh
-#: failed; `improveMeshQuality` and `renumberMesh` kept them, and `generateBoundaryLayers` after a
-#: plain `tetMesh` failed two checks. A refusal says so; a failing mesh would not.
-NO_LAYERS: frozenset[str] = frozenset(m for m in VOLUME_STEPS if not _grows_layers(m))
 
 #: The meshers this driver serves.
 MESHERS: tuple[str, ...] = tuple(VOLUME_STEPS)
@@ -142,15 +163,61 @@ SNAP_TIMEOUT_S = 1800
 
 def write(snap: Any) -> dict[str, str]:
     """`system/meshDict`, `system/controlDict` and the joined surface."""
+    if snap.shared_faces:
+        return _write_shared(snap)
+    if snap.apart:
+        return _write_bodies(snap)
     _validate(snap)
     from stokes.mesh.drivers.blockmesh import _control_dict
 
-    files = {
-        "system/meshDict": _mesh_dict(snap),
-        "system/controlDict": _control_dict(),
-    }
+    files = {"system/controlDict": _control_dict()}
+    if snap.mesher != "structured":
+        files["system/meshDict"] = _mesh_dict(snap)
     files.update(snap.stl_files)
+    if getattr(snap, "placed", ()):
+        files.update(_write_placed(snap, files))
     return files
+
+
+def _write_placed(snap: Any, files: dict[str, str]) -> dict[str, str]:
+    """The dictionary and surface of each body that is placed, and the main mesh's own under a name:
+    they are meshed one after the other in the same place."""
+    from stokes.mesh.apart import surface_file
+    from stokes.mesh.placed import MAIN
+
+    out: dict[str, str] = {}
+    for name, own in [(b.name, write(b.snap)) for b in snap.placed] + [(MAIN, files)]:
+        out[f"system/{name}/meshDict"] = own["system/meshDict"]
+        out[surface_file(name)] = own[SURFACE_FILE]
+        kept = ("system/controlDict", "system/meshDict", SURFACE_FILE)
+        out.update({k: v for k, v in own.items() if k not in kept})
+    return out
+
+
+def _placed_first(snap: Any) -> list[dict[str, Any]]:
+    """The mesh of each body that is placed, made or taken from a finished job, then the main
+    mesh's files put back. Not for a preview, which shows the main mesh alone."""
+    from stokes.mesh.placed import MAIN
+
+    if not getattr(snap, "placed", ()) or "stop_after" in snap.controls:
+        return []
+    run: list[dict[str, Any]] = []
+    for number, body in enumerate(snap.placed, start=2):
+        name = body.name
+        if job := snap.reuse.get(name):
+            action = {"op": "reuse_mesh", "job": job, "region": name}
+            made = [{"name": "reuse", "argv": [], "timeout_s": 900, "action": action}]
+        else:
+            start = [TOOL, "region-start", ".", "--name", name]
+            store = [TOOL, "region-store", ".", "--name", name]
+            made = [
+                {"name": "start", "argv": start, "timeout_s": 300},
+                *body_steps(body.snap),
+                {"name": "store", "argv": store, "timeout_s": 300},
+            ]
+        run += [{**step, "name": f"{step['name']}{number}"} for step in made]
+    back = [TOOL, "region-start", ".", "--name", MAIN]
+    return [*run, {"name": "start", "argv": back, "timeout_s": 300}]
 
 
 def steps(snap: Any) -> list[dict[str, Any]]:
@@ -160,8 +227,14 @@ def steps(snap: Any) -> list[dict[str, Any]]:
     settings' `cores` becomes the step's thread count (the agent sets `OMP_NUM_THREADS`); MPI
     cfMesh needs a decomposed surface and is left for later (ADR-0032).
     """
+    if snap.shared_faces:
+        return _steps_of_shared(snap)
+    if snap.apart:
+        return _steps_of_bodies(snap)
     cores = checked_cores(snap.cores)
-    run: list[dict[str, Any]] = []
+    run: list[dict[str, Any]] = _placed_first(snap)
+    if snap.mesher != "swept":  # whose outline is marked instead
+        run += surface_steps(snap.controls, snap, SURFACE_FILE, MARKED_FILE)
     for utility in VOLUME_STEPS[str(snap.mesher)]:
         if utility == "polyDualMesh":
             run.append(
@@ -179,7 +252,16 @@ def steps(snap: Any) -> list[dict[str, Any]]:
         }
         if cores > 1:
             step["threads"] = cores
+        if (snap.controls.get("layer_smoothing") or {}).get("way") == "limits":
+            step["parse"] = "cfMesh"
         run.append(step)
+    if snap.mesher == "swept":
+        run = _swept(snap, run)
+    if snap.mesher == "structured":
+        run = [_structured(snap)]
+    if "align_with" in snap.controls:
+        argv = [TOOL, "align-back", ".", "--surface", ALIGNED_FILE]
+        run.append({"name": "alignBack", "argv": argv, "timeout_s": 900})
     planes = flattened_planes(snap)
     if planes:
         run.append({"name": FLATTEN_STEP, "argv": [FLATTEN_STEP], "timeout_s": VOLUME_TIMEOUT_S})
@@ -209,6 +291,300 @@ def steps(snap: Any) -> list[dict[str, Any]]:
         )
     run.append({"name": "checkMesh", "argv": ["checkMesh"], "timeout_s": 600, "parse": "checkMesh"})
     return run
+
+
+#: The program that grows layers in a finished mesh.
+LAYERS = "generateBoundaryLayers"
+#: Every wall the bodies share, as one surface: the mesh is made finer round it.
+SHARED_WALLS = f"{GEOMETRY_FOLDER}/shared_walls.stl"
+
+
+def _as_one_body(snap: Any) -> Any:
+    """The record of the one mesh all the bodies are cut from: their outer surfaces together."""
+    solids = _solids(snap)
+    outer = "".join(text for name, text in solids if "_to_" not in name)
+    return dataclasses.replace(
+        snap,
+        shared_faces=False,
+        apart=(),
+        zones=(),
+        layer_counts={},  # grown in each flow by itself, once its walls are there
+        stl_files={SURFACE_FILE: outer},
+    )
+
+
+def _solids(snap: Any) -> list[tuple[str, str]]:
+    """Every solid of every body's surface: its name and its text, shared walls among them."""
+    out = []
+    for body in snap.apart:
+        for text in str(body.stl_files[SURFACE_FILE]).split("endsolid"):
+            at = text.find("solid ")
+            if at >= 0:
+                name = text[at:].split(None, 2)[1]
+                out.append((name, f"{text[at:]}endsolid {name}\n"))
+    return out
+
+
+def _write_shared(snap: Any) -> dict[str, str]:
+    """One dictionary for all the bodies, and each body's own closed surface to cut along."""
+    from stokes.mesh.apart import surface_file
+
+    shared = {str(s.name) for body in snap.apart for s in body.surfaces if "_to_" in str(s.name)}
+    size = min(float(s.requested) for b in snap.apart for s in b.surfaces if s.name in shared)
+    one = _as_one_body(snap)
+    one = dataclasses.replace(one, controls={**one.controls, "shared_walls": size})
+    files = write(one)
+    walls = [text for name, text in _solids(snap) if name in shared]
+    files[SHARED_WALLS] = "".join(walls)
+    for zone, body in zip(snap.zones, snap.apart, strict=True):
+        files[surface_file(zone.name)] = body.stl_files[SURFACE_FILE]
+    for name, body in _layered(snap):
+        files[f"system/{name}/meshDict"] = write(body)["system/meshDict"]
+    return files
+
+
+def _layered(snap: Any) -> list[tuple[str, Any]]:
+    """The regions that get layers, each with its own record.
+
+    Only the shared walls get them: layers on a wall beside one would split its faces, and the body
+    on its other side has those faces too."""
+    held = []
+    for zone, body in zip(snap.zones, snap.apart, strict=True):
+        counts = {k: n for k, n in body.layer_counts.items() if k.startswith(f"{zone.name}_to_")}
+        if any(int(n) > 0 for n in counts.values()):
+            held.append((zone.name, dataclasses.replace(body, layer_counts=counts)))
+    return held
+
+
+def _layer_steps(snap: Any) -> list[dict[str, Any]]:
+    """Layers inside each flow that asks for them, then the walls coupled again."""
+    run: list[dict[str, Any]] = []
+    cores = checked_cores(snap.cores)
+    for number, (name, _body) in enumerate(_layered(snap), start=1):
+        tail = "" if number == 1 else str(number)
+        start = [TOOL, "layers-start", ".", "--name", name]
+        finish = [TOOL, "layers-finish", ".", "--name", name]
+        grow: dict[str, Any] = {
+            "name": f"{LAYERS}{tail}",
+            "argv": [LAYERS],
+            "timeout_s": VOLUME_TIMEOUT_S,
+        }
+        if cores > 1:
+            grow["threads"] = cores
+        run += [
+            {"name": f"layersStart{tail}", "argv": start, "timeout_s": 600},
+            grow,
+            {"name": f"layersFinish{tail}", "argv": finish, "timeout_s": 600},
+        ]
+    if run:
+        regions = ",".join(zone.name for zone in snap.zones)
+        argv = [TOOL, "couple", ".", "--regions", regions]
+        run.append({"name": "couple", "argv": argv, "timeout_s": 1800})
+    return run
+
+
+def _steps_of_shared(snap: Any) -> list[dict[str, Any]]:
+    """All the bodies meshed as one, then cut apart. The tool improves each region by itself and
+    holds its boundary, so the shared faces stay the same on both sides."""
+    one = _as_one_body(snap)
+    made = [step for step in steps(one) if step["name"] != "checkMesh"]
+    argv = [TOOL, "share", ".", "--regions", ",".join(z.name for z in snap.zones)]
+    argv += ["--angle", number_text(float(snap.feature_angle or 30.0))]
+    argv += ["--non-orthogonality", number_text(0.95 * float(snap.max_non_ortho))]
+    argv += ["--skewness", number_text(0.9 * float(snap.max_skewness))]
+    return [
+        {"name": "checkTools", "argv": [TOOL, "--version"], "timeout_s": 60},
+        *made,
+        {
+            "name": "splitMeshRegions",  # the name the regions' order is read under
+            "argv": argv,
+            "timeout_s": 3600,
+            "parse": "splitMeshRegions",
+        },
+        *_layer_steps(snap),
+        {"name": "checkMesh", "argv": ["checkMesh"], "timeout_s": 600, "parse": "checkMesh"},
+    ]
+
+
+def _write_bodies(snap: Any) -> dict[str, str]:
+    """Each body's own dictionary and surface (`stokes.mesh.apart`): `stokesmesh region-start`
+    puts one body's in the place the meshers read before it is meshed."""
+    from stokes.mesh.apart import surface_file
+
+    files: dict[str, str] = {}
+    for zone, body in zip(snap.zones, snap.apart, strict=True):
+        own = write(body)
+        files[f"system/{zone.name}/meshDict"] = own.pop("system/meshDict")
+        files[surface_file(zone.name)] = own.pop(SURFACE_FILE)
+        files.update(own)
+    files.update({k: v for k, v in snap.stl_files.items() if k not in files})
+    return files
+
+
+#: The meshers `stokesmesh bodies` runs by itself.
+TOGETHER = frozenset({"cartesianMesh", "tetMesh", "pMesh"})
+
+
+def body_steps(body: Any) -> list[dict[str, Any]]:
+    """What makes one body's mesh, from its surface to its last improvement."""
+    made = [step for step in steps(body) if step["name"] != "checkMesh"]
+    return [*made, *finish_steps(body.controls, body)]
+
+
+def _side_by_side(snap: Any) -> dict[str, Any] | None:
+    """The one step that meshes the bodies at the same time, or None to take them in turn.
+
+    cfMesh gains little from more threads, and bodies have nothing to do with each other until
+    their walls are coupled. `stokesmesh bodies` marks edges, meshes and improves; a body that
+    needs any other step, or steps unlike another's, is meshed in turn with the rest."""
+    cores = checked_cores(snap.cores)
+    fresh = [
+        (zone.name, body_steps(body))
+        for zone, body in zip(snap.zones, snap.apart, strict=True)
+        if not snap.reuse.get(zone.name)
+    ]
+    if cores < 2 or len(fresh) < 2:
+        return None
+    argv = [TOOL, "bodies", "."]
+    extra: set[tuple[str, ...]] = set()
+    for name, made in fresh:
+        mesher = [step for step in made if step["name"] in TOGETHER and "parse" not in step]
+        others = [step["argv"] for step in made if step not in mesher]
+        if len(mesher) != 1:
+            return None
+        words: list[str] = []
+        for other in others:
+            if other[:3] == ["surfaceFeatureEdges", SURFACE_FILE, MARKED_FILE] and len(other) == 5:
+                words += ["--mark", other[4]]
+            elif other[:3] == [TOOL, "improve", "."]:
+                words += ["--improve", other[4], other[6]]
+            else:
+                return None
+        extra.add(tuple(words))
+        argv += ["--body", name, str(mesher[0]["name"])]
+    if len(extra) != 1:
+        return None
+    argv += ["--cores", str(cores), *extra.pop()]
+    return {"name": "meshBodies", "argv": argv, "timeout_s": VOLUME_TIMEOUT_S * len(fresh)}
+
+
+def _steps_of_bodies(snap: Any) -> list[dict[str, Any]]:
+    """Every body's mesh, at the same time where `_side_by_side` can, then their walls coupled and
+    the whole mesh checked."""
+    run: list[dict[str, Any]] = [
+        {"name": "checkTools", "argv": [TOOL, "--version"], "timeout_s": 60}
+    ]
+    together = _side_by_side(snap)
+    for zone, body in zip(snap.zones, snap.apart, strict=True):
+        name = zone.name
+        if job := snap.reuse.get(name):
+            action = {"op": "reuse_mesh", "job": job, "region": name}
+            run.append({"name": "reuse", "argv": [], "timeout_s": 900, "action": action})
+            continue
+        if together is not None:
+            continue
+        start = [TOOL, "region-start", ".", "--name", name]
+        store = [TOOL, "region-store", ".", "--name", name]
+        run += [
+            {"name": "start", "argv": start, "timeout_s": 300},
+            *body_steps(body),
+            {"name": "store", "argv": store, "timeout_s": 300},
+        ]
+    if together is not None:
+        run.append(together)
+    regions = ",".join(zone.name for zone in snap.zones)
+    run.append(
+        {
+            "name": "splitMeshRegions",  # the name the regions' order is read under
+            "argv": [TOOL, "couple", ".", "--regions", regions],
+            "timeout_s": 1800,
+            "parse": "splitMeshRegions",
+        }
+    )
+    run.append({"name": "checkMesh", "argv": ["checkMesh"], "timeout_s": 600, "parse": "checkMesh"})
+    taken: dict[str, int] = {}
+    for step in run:
+        name = str(step["name"])
+        taken[name] = taken.get(name, 0) + 1
+        if taken[name] > 1:
+            step["name"] = f"{name}{taken[name]}"
+    return run
+
+
+def _swept(snap: Any, run: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The 2D mesher's steps with the outline drawn before and carried through after (ADR-0070)."""
+    sweep = snap.controls.get("sweep") or {"layers": 0, "ratio": 1.0, "thin": False}
+    prepare = [TOOL, "sweep-prepare", SURFACE_FILE, "-o", RIBBON_FILE]
+    prepare += ["--size", number_text(float(snap.base_size))]
+    if sweep["thin"]:
+        prepare.append("--thin")
+    if flat := sweep.get("flat"):
+        prepare += ["--direction", ",".join("1" if axis == flat else "0" for axis in "xyz")]
+    finish = [TOOL, "sweep-finish", ".", "--surface", SURFACE_FILE]
+    if sweep["layers"] > 0:
+        finish += ["--layers", str(sweep["layers"])]
+    else:
+        finish += ["--size", number_text(float(snap.base_size))]
+    finish += ["--ratio", number_text(sweep["ratio"]), "--both-ends"]
+    walls = [str(s.region or s.name) for s in snap.surfaces if str(s.patch_type) == "wall"]
+    if walls:
+        finish += ["--walls", ",".join(walls)]
+    if flat:
+        finish += ["--flat", FRONT_AND_BACK]
+    marking = {**snap.controls, "mark_edges": True}
+    return [
+        {"name": "sweepPrepare", "argv": prepare, "timeout_s": 900},
+        *surface_steps(marking, snap, RIBBON_FILE, MARKED_RIBBON_FILE),
+        *run,
+        {"name": "sweepFinish", "argv": finish, "timeout_s": 3600},
+    ]
+
+
+def _structured(snap: Any) -> dict[str, Any]:
+    """The one step of a structured mesh: its cells straight from the surface (ADR-0070)."""
+    argv = [TOOL, "blocks", ".", "--surface", SURFACE_FILE]
+    argv += ["--size", number_text(float(snap.base_size))]
+    ratio = float((snap.layer_settings or {}).get("expansion_ratio", 1.2))
+    if (first := _first_cell(snap, ratio)) > 0.0:
+        argv += ["--first", number_text(first), "--ratio", number_text(ratio)]
+    if along := float((snap.controls.get("structured") or {}).get("along", 0.0)):
+        argv += ["--along", number_text(along)]
+    for option, kind in (("--walls", "wall"), ("--symmetry", SYMMETRY)):
+        named = [str(s.region or s.name) for s in snap.surfaces if str(s.patch_type) == kind]
+        if named:
+            argv += [option, ",".join(named)]
+    if zones := snap.inner_zones:
+        argv += ["--zones", ",".join(f"{z.name}={GEOMETRY_FOLDER}/{z.file}" for z in zones)]
+    argv += ["--most", str(int(snap.max_cells))]
+    return {"name": "structuredMesh", "argv": argv, "timeout_s": VOLUME_TIMEOUT_S}
+
+
+def _first_cell(snap: Any, ratio: float) -> float:
+    """The first cell's height at the walls; 0 when none has layers. One grid runs through the whole
+    body, so every wall gets the same, and it goes on growing until it has the base size."""
+    count = max((int(n) for n in snap.layer_counts.values()), default=0)
+    if count <= 0:
+        return 0.0
+    settings, base = dict(snap.layer_settings or {}), float(snap.base_size)
+    mode = str(snap.controls.get("layer_mode") or settings.get("mode") or "final_ratio")
+    first = float(settings.get("first_layer_height", 0.0) or 0.0)
+    total = float(snap.controls.get("total_layer_thickness", 0.0) or 0.0)
+    if mode in ("first_height", "first_and_total") and first > 0.0:
+        return first
+    if mode == "total" and total > 0.0:
+        return total / sum(ratio**k for k in range(count))
+    if mode == "aspect_ratio" and (aspect := snap.controls.get("layer_aspect_ratio")):
+        return base / float(aspect)
+    return base / ratio**count
+
+
+def _surface_file(snap: Any) -> str:
+    """The surface the mesher reads: as staged, with its edges marked, or a swept body's outline."""
+    if snap.mesher == "swept":
+        return MARKED_RIBBON_FILE
+    if snap.controls.get("mark_edges"):
+        return MARKED_FILE
+    return ALIGNED_FILE if "align_with" in snap.controls else SURFACE_FILE
 
 
 def flattened_planes(snap: Any) -> tuple[str, ...]:
@@ -301,7 +677,11 @@ def cell_count(snap: Any) -> int:
 
 def patch_types(snap: Any) -> dict[str, str]:
     """Patch name -> boundary type: the tag names, as `renameBoundary` writes them."""
-    return {str(s.region or s.name): str(s.patch_type) for s in snap.surfaces}
+    types = {str(s.region or s.name): str(s.patch_type) for s in snap.surfaces}
+    for body in getattr(snap, "placed", ()):
+        own = patch_types(body.snap)
+        types = {name: kind for name, kind in own.items() if name != body.outer} | types
+    return types
 
 
 # ---------------------------------------------------------------------------------- the dictionary
@@ -310,8 +690,17 @@ def patch_types(snap: Any) -> dict[str, str]:
 def _mesh_dict(snap: Any) -> str:
     """`system/meshDict`: the surface, the sizes, the patch names and types, and the layers."""
     base = float(snap.base_size)
-    entries: list[Entry] = [
-        Entry("surfaceFile", Quoted(SURFACE_FILE)),
+    entries: list[Entry] = []
+    flow = [Entry("restartFromLatestStep", Word("yes"))] if getattr(snap, "go_on", False) else []
+    if stop := snap.controls.get("stop_after"):
+        flow.append(Entry("stopAfter", Word(STOPS[stop])))
+    if flow:
+        entries.append(Entry("workflowControls", Dict(tuple(flow))))
+    entries += [
+        Entry(
+            "surfaceFile",
+            Quoted(_surface_file(snap)),
+        ),
         Entry("maxCellSize", Raw(_num(base))),
     ]
     near = cfmesh_near(snap)
@@ -331,9 +720,34 @@ def _mesh_dict(snap: Any) -> str:
         # body size > surface size > the wall rule), so switching mesher keeps the sizes asked
         # for. cfMesh takes a length directly; no level arithmetic is involved.
         entries.append(Entry("localRefinement", Dict(tuple(refined))))
+    if fitting := snap.controls.get("fitting"):
+        rows = tuple(Entry(name, Raw(_num(float(value)))) for name, value in fitting.items())
+        entries.append(Entry("surfaceFitting", Dict(rows)))
+    sizing = _automatic_sizing(snap.controls)
+    if sizing is not None:
+        entries.append(Entry("automaticSizing", sizing))
+    entries.extend(_thin_places(snap.controls))
     objects = cfmesh_objects(snap.refinement_regions, base)
     if objects is not None:
         entries.append(Entry("objectRefinements", objects))
+    bodies = cfmesh_bodies(snap.refinement_regions, base, GEOMETRY_FOLDER)
+    if (size := float(snap.controls.get("shared_walls", base))) < base:
+        walls = Entry(
+            "sharedWalls",
+            Dict(
+                (
+                    Entry("surfaceFile", Quoted(SHARED_WALLS)),
+                    Entry("cellSize", Raw(_num(size * CFMESH_NUDGE))),
+                    Entry("refinementThickness", Raw(_num(2.0 * size))),
+                )
+            ),
+        )
+        bodies = Dict((walls, *(bodies.items if bodies is not None else ())))
+    if bodies is not None:
+        entries.append(Entry("surfaceMeshRefinement", bodies))
+    slabs = cfmesh_slabs(snap.refinement_regions, base)
+    if slabs is not None:
+        entries.append(Entry("anisotropicSources", slabs))
     # **A plane to be flattened is meshed as `symmetryPlane`**: `improveSymmetryPlanes` acts on no
     # other type, and a later step sets it back to `symmetry` (the module docstring).
     flatten = set(flattened_planes(snap))
@@ -362,6 +776,7 @@ def _mesh_dict(snap: Any) -> str:
                                 )
                                 for s in snap.surfaces
                             )
+                            + _cover(snap)
                         ),
                     ),
                 )
@@ -372,6 +787,68 @@ def _mesh_dict(snap: Any) -> str:
     if layers is not None:
         entries.append(Entry("boundaryLayers", layers))
     return render_file("meshDict", Dict(tuple(entries)), location="system")
+
+
+def _thin_places(controls: dict[str, Any]) -> list[Entry]:
+    """Whether places narrower than a cell get cells, for the whole part and wall by wall.
+
+    cfMesh leaves them out of its own accord. A wall's `keep` is for that case; its `remove` for a
+    part whose thin places are kept, which opening the touching places also needs.
+    """
+    walls = controls.get("thin_walls") or {}
+
+    def names(wish: str) -> Tuple_:
+        return Tuple_(tuple(Word(name) for name in walls[wish]))
+
+    if not controls.get("keep_thin_passages") and not controls.get("open_touching"):
+        return [Entry("keepCellsIntersectingPatches", names("keep"))] if "keep" in walls else []
+    out = [Entry("keepCellsIntersectingBoundary", 1)]
+    if controls.get("open_touching"):
+        out.append(Entry("checkForGluedMesh", 1))
+    if "remove" in walls:
+        out.append(Entry("removeCellsIntersectingPatches", names("remove")))
+    return out
+
+
+def _cover(snap: Any) -> tuple[Entry, ...]:
+    """The openings a wrap covered become `unassigned` walls, as faces in no boundary do."""
+    if snap.controls.get("surface_step") != "wrap":
+        return ()
+    if any(str(s.region or s.name) == "unassigned" for s in snap.surfaces):
+        return ()
+    body = Dict((Entry("newName", Word("unassigned")), Entry("type", Word("wall"))))
+    return (Entry(COVER, body),)
+
+
+def _automatic_sizing(controls: dict[str, Any]) -> Dict | None:
+    """`automaticSizing`, StokesMesh's cell sizes from the shape, or None when no rule is on."""
+    if "smallest_size" not in controls and "sizes_from" not in controls:
+        return None
+    # The sizes in the file are the user's own, so no rule's limit stands above them
+    smallest = [controls[k] for k in ("smallest_size", "smallest_from") if k in controls]
+    entries = [Entry("minCellSize", Raw(_num(float(min(smallest)))))]
+    if "sizes_from" in controls:
+        entries.append(Entry("sizesFrom", Quoted(SIZES_FILE)))
+    words = {
+        "curvature_angle": "curvatureAngle",
+        "gap_cells": "cellsAcrossGaps",
+        "part_gap_cells": "cellsBetweenParts",
+        "triangle_cells": "cellsPerTriangleEdge",
+        "largest_gap": "largestGap",
+        "sticky_gap": "stickyDistance",
+        "size_rows": "cellsBetweenLevels",
+    }
+    entries += [
+        Entry(word, Raw(_num(float(controls[name]))))
+        for name, word in words.items()
+        if name in controls
+        # From the exact shape the sizes are in the file, worked out already
+        and not (name == "curvature_angle" and "curvature_source" in controls)
+    ]
+    if fixed := controls.get("fixed_sizes"):
+        kept = Dict((Entry("fixedSize", Word("yes")),))
+        entries.append(Entry("patches", Dict(tuple(Entry(str(name), kept) for name in fixed))))
+    return Dict(tuple(entries))
 
 
 def _layers(snap: Any) -> Dict | None:
@@ -389,18 +866,93 @@ def _layers(snap: Any) -> Dict | None:
     settings = dict(snap.layer_settings or {})
     ratio = float(settings.get("expansion_ratio", 1.2))
     first = float(settings.get("first_layer_height", 0.0) or 0.0)
-    first_height = settings.get("mode") == "first_height" and first > 0.0
+    first_height = settings.get("mode") in ("first_height", "first_and_total") and first > 0.0
     per_patch: list[Entry] = []
+    walls = snap.controls.get("wall_layers") or {}
+    # Where two walls meet without a corner, cfMesh gives both the larger number of layers unless
+    # each is told to keep its own.
+    own_counts = int(len(set(counts.values())) > 1)
     for name in sorted(counts):
+        own = walls.get(name, {})
         body: list[Entry] = [
             Entry("nLayers", counts[name]),
-            Entry("thicknessRatio", Raw(_num(ratio))),
+            Entry("thicknessRatio", Raw(_num(own.get("ratio", ratio)))),
         ]
-        if first_height:
+        finer = _finer_layers(snap.controls, first if first_height else 0.0, own)
+        if finer:
+            body.extend(finer)
+        elif first_height:
             body.append(Entry("maxFirstLayerThickness", Raw(_num(first))))
-        body.append(Entry("allowDiscontinuity", 0))
+        body.append(Entry("allowDiscontinuity", own_counts))
         per_patch.append(Entry(name, Dict(tuple(body))))
-    return Dict((Entry("patchBoundaryLayers", Dict(tuple(per_patch))), Entry("optimiseLayer", 1)))
+    return Dict(
+        (
+            Entry("patchBoundaryLayers", Dict(tuple(per_patch))),
+            *_smoothing(snap.controls.get("layer_smoothing") or {}),
+        )
+    )
+
+
+def _smoothing(asked: dict[str, Any]) -> tuple[Entry, ...]:
+    """Whether the layers' thickness is evened out, and how much that may cost the mesh."""
+    if asked.get("way") == "off":
+        return (Entry("optimiseLayer", 0),)
+    words = {
+        "skewness": "allowedSkewness",
+        "angle": "allowedNonOrthogonality",
+        "evenness": "relThicknessTol",
+        "gap_share": "featureSizeFactor",
+    }
+    limits = tuple(Entry(w, Raw(_num(float(asked[k])))) for k, w in words.items() if k in asked)
+    own = (Entry("optimisationParameters", Dict(limits)),) if limits else ()
+    return (Entry("optimiseLayer", 1), *own)
+
+
+def _finer_layers(controls: dict[str, Any], first: float, own: dict[str, float]) -> list[Entry]:
+    """The layer settings StokesMesh adds (ADR-0070). Empty when none is on.
+
+    **With them the first height is exact** (`firstLayerThickness`); without them it stays the cap
+    cfMesh has (`maxFirstLayerThickness`), so an older mesh is written as it was.
+    """
+    mode = controls.get("layer_mode")
+    names = ("layer_mode", "outer_layers", "layer_fit", "max_layer_step", "layer_exit_angle")
+    if not own and not any(name in controls for name in names):
+        return []
+    out: list[Entry] = []
+    if "first" in own or "total" in own:
+        # A wall's own heights stand instead of the mesh's: a mixture could contradict itself.
+        for key, word in (("first", "firstLayerThickness"), ("total", "totalThickness")):
+            if key in own:
+                out.append(Entry(word, Raw(_num(own[key]))))
+        mode, first = None, 0.0
+    if first > 0.0 or mode == "first_and_total":
+        out.append(Entry("firstLayerThickness", Raw(_num(first))))
+    if mode in ("total", "first_and_total"):
+        out.append(Entry("totalThickness", Raw(_num(float(controls["total_layer_thickness"])))))
+    if mode == "aspect_ratio":
+        out.append(Entry("firstLayerAspectRatio", Raw(_num(float(controls["layer_aspect_ratio"])))))
+    if "outer_layers" in controls:
+        out.append(Entry("nOuterLayers", int(controls["outer_layers"])))
+        ratio = float(controls.get("outer_ratio", 0.0))
+        out.append(
+            Entry("outerThicknessRatio", Raw(_num(ratio)) if ratio > 0.0 else Word("automatic"))
+        )
+    if controls.get("layer_fit") == "drop":
+        out.append(Entry("keepFirstLayerThickness", Word("yes")))
+    if controls.get("layer_fit") == "exact":
+        if {e.key for e in out} & {"firstLayerThickness", "firstLayerAspectRatio"}:
+            out.append(Entry("exactFirstLayerThickness", Word("yes")))
+        elif not own:
+            raise MeshInvalid(
+                "an exact first layer needs a first height: set the layers by first height, first "
+                "height and total, or aspect ratio",
+                details={"code": "mesh.invalid", "parameter": "layer_fit"},
+            )
+    if "max_layer_step" in controls:
+        out.append(Entry("maxLayerStep", int(controls["max_layer_step"])))
+    if "layer_exit_angle" in controls:
+        out.append(Entry("layerExitAngle", Raw(_num(float(controls["layer_exit_angle"])))))
+    return out
 
 
 # ------------------------------------------------------------------------------------- validation
@@ -432,13 +984,6 @@ def _validate(snap: Any) -> None:
         raise MeshInvalid(
             f"the base size must be a positive length; got {base!r}",
             details={"code": "mesh.invalid"},
-        )
-    if str(snap.mesher) in NO_LAYERS and any(int(n) > 0 for n in snap.layer_counts.values()):
-        raise MeshInvalid(
-            "the tetrahedral type cannot grow boundary layers on this build: cfMesh leaves "
-            "unused points behind and checkMesh fails. Set layers to 0, or choose the "
-            "poly-hexcore, polyhedral or hex-dominant type for a layered mesh",
-            details={"code": "mesh.layers_unsupported", "mesher": str(snap.mesher)},
         )
     cfmesh_near(snap)  # refuses the near-face regions one patch entry cannot hold
     from stokes.mesh.drivers.snappy import _validate_layers

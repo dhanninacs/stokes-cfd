@@ -11,6 +11,8 @@ import {
   distributionState,
   isLogAxis,
   verdictLine,
+  problemPlace,
+  problemsOf,
   worstCentre,
   worstFaces,
   worstValue,
@@ -128,5 +130,23 @@ describe("worstFaces", () => {
     expect(worstValue(56.3099, "deg")).toBe("56.31°");
     expect(worstValue(3.0, "")).toBe("3");
     expect(worstCentre([0.12345, 1, 2])).toBe("0.1235, 1, 2");
+  });
+});
+
+describe("problems", () => {
+  const bent = { what: "skewed faces", fails_check: true, count: 3, at: [0.012, -0.004, 0.25], near: "wall" };
+
+  it("puts those that fail the check first and leaves out what is malformed", () => {
+    const mild = { ...bent, what: "very flat cells", fails_check: false };
+    const list = problemsOf({ problems: [mild, bent, { what: "x" }, null, { ...bent, at: [1, 2] }] });
+    expect(list.map((p) => p.what)).toEqual(["skewed faces", "very flat cells"]);
+    expect(problemsOf(undefined)).toEqual([]);
+    expect(problemsOf({ problems: "no" })).toEqual([]);
+  });
+
+  it("says where in millimetres and near which boundary", () => {
+    const [problem] = problemsOf({ problems: [bent] });
+    expect(problemPlace(problem)).toBe("(12, -4, 250) mm, near wall");
+    expect(problemPlace({ ...problem, near: "" })).toBe("(12, -4, 250) mm");
   });
 });

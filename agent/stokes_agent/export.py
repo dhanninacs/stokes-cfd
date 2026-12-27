@@ -8,7 +8,9 @@ out through ``artifact.get`` like every other artifact. What can be packed (``CO
 - ``case``: ``0``, ``0.orig``, ``constant`` and ``system`` - a case someone can run - and, when
   ``times`` asks for them, the written time folders and ``postProcessing``;
 - ``vtk``: the whole mesh with the case's fields as VTK XML files (``.vtu`` for the volume, one
-  ``.vtp`` per boundary patch, and ``results.pvd`` that lists them by time), written by VTK itself.
+  ``.vtp`` per boundary patch, and ``results.pvd`` that lists them by time), written by VTK itself;
+- ``fluent``, ``cgns``, ``su2``, ``fire``: the mesh as other programs read it
+  (`stokes_agent.mesh_files`).
 
 **Only those names are walked**, so the agent's own files (logs, artifacts, the job record) and the
 ``processor*`` folders never leave the host. A symbolic link is never followed or packed. The zip is
@@ -26,7 +28,7 @@ import os
 import re
 import shutil
 import zipfile
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 from xml.sax.saxutils import quoteattr
@@ -42,8 +44,9 @@ from stokes_agent.extract import (
     open_case,
 )
 from stokes_agent.jobs import _time_dirs
+from stokes_agent.mesh_files import FORMATS, write_formats
 
-CONTENT = ("mesh", "case", "vtk")
+CONTENT = ("mesh", "case", "vtk", *FORMATS)
 TIMES = ("none", "latest", "all")
 
 #: The id a client gives an export, so it can cancel one whose reply it is still waiting for.
@@ -131,8 +134,12 @@ def pack(
     times: str,
     progress: Progress,
     stop: Stop,
+    fluent: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Write ``artifacts/export-<token>.zip`` and return its name, size, sha256 and contents."""
+    """Write ``artifacts/export-<token>.zip`` and return its name, size, sha256 and contents.
+
+    ``fluent`` is what the client knows of a Fluent mesh's zones; the reply's ``formats`` says what
+    was made of it."""
     unknown = [item for item in include if item not in CONTENT]
     if unknown or not include:
         raise ValueError(f"include must name some of {', '.join(CONTENT)}")
@@ -155,7 +162,11 @@ def pack(
     scratch = _contained(job_dir, f"export-{token}.tmp")
     temp = _contained(job_dir, f"export-{token}.part")
     written: list[str] = []
+    said: dict[str, Any] = {}
     vtk = "vtk" in include
+    formats = [item for item in FORMATS if item in include]
+    if formats and not (job_dir / "constant" / "polyMesh").is_dir():
+        raise ValueError("this job has no mesh (constant/polyMesh) to export")
     share = 0.5 if vtk and files else 1.0  # of the progress, the case files' part
     try:
         with zipfile.ZipFile(temp, "x", zipfile.ZIP_DEFLATED, compresslevel=1) as archive:
@@ -185,6 +196,12 @@ def pack(
                         0,
                     )
                     made.unlink()
+            if formats:
+                scratch.mkdir(exist_ok=True)
+                for made in write_formats(job_dir, scratch, formats, stop, fluent, said):
+                    progress("formats", 0.9)
+                    _add(archive, made, made.name, written, stop, temp, 0)
+                    made.unlink()
         if stop():
             raise ExportCancelled("the export was cancelled")
         temp.replace(target)
@@ -203,6 +220,7 @@ def pack(
         "files": len(written),
         "bytes": raw,
         "times": chosen_times(job_dir, times),
+        "formats": said,
     }
 
 

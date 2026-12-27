@@ -45,6 +45,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import threading
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -239,7 +240,7 @@ class WslRunner:
             "stdout": asyncio.subprocess.PIPE,
             "stderr": asyncio.subprocess.PIPE,
         }
-        if os.name == "nt":
+        if sys.platform == "win32":  # sys.platform: mypy knows the flag only there
             kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
         proc = await asyncio.create_subprocess_exec(*command, **kwargs)
         if os.name == "nt":

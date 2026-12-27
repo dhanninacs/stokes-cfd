@@ -1,4 +1,4 @@
-"""The zone node types (ADR-0057): `heat_source`, `porous_zone` and `rotating_zone`.
+"""The zone node types (ADR-0057): heat sources, porous and rotating zones, heat exchangers.
 
 They live at `/regions/<region>/zones/<name>`, in a group the first `zone.create` of a region makes
 in its own undo step. Each names one body (``body``, a part). Where that body is decides what the
@@ -24,10 +24,17 @@ ZONES_GROUP = "zones"
 HEAT_SOURCE = "heat_source"
 POROUS_ZONE = "porous_zone"
 ROTATING_ZONE = "rotating_zone"
-ZONE_TYPES: tuple[str, ...] = (HEAT_SOURCE, POROUS_ZONE, ROTATING_ZONE)
+HEAT_EXCHANGER = "heat_exchanger"
+ZONE_TYPES: tuple[str, ...] = (HEAT_SOURCE, POROUS_ZONE, ROTATING_ZONE, HEAT_EXCHANGER)
 
+MOTIONS: tuple[str, ...] = ("frozen", "sliding")
+"""How a rotating zone turns: its flow alone (a frozen rotor), or its cells as well."""
 HEAT_GIVEN: tuple[str, ...] = ("power", "power_density")
 """How a heat source's strength is given: in total, or per volume."""
+EXCHANGE_PATHS: tuple[str, ...] = ("crossflow", "counterflow")
+"""How a heat exchanger's other side runs to this one."""
+EXCHANGE_GIVEN: tuple[str, ...] = ("conductance", "effectiveness")
+"""How a heat exchanger's strength is given."""
 RESISTANCE_GIVEN: tuple[str, ...] = ("coefficients", "curve", "perforated_plate")
 """How a porous zone's resistance is given."""
 
@@ -86,7 +93,7 @@ def _direction(what: str) -> Any:  # Any: a ParamSpec validate hook
 
 
 def zone_specs() -> tuple[NodeSpec, ...]:
-    """The three node types, built on call like the other built-in types."""
+    """The four node types, built on call like the other built-in types."""
     from stokes.model.schema import NodeSpec, ParamSpec
 
     def body(doc: str) -> ParamSpec:
@@ -270,6 +277,17 @@ def zone_specs() -> tuple[NodeSpec, ...]:
                 doc="Its speed, '1500 [rpm]' or '157 [rad/s]'; negative turns the other way.",
             ),
             ParamSpec(
+                "motion",
+                "enum",
+                label="Motion",
+                choices=MOTIONS,
+                default=MOTIONS[0],
+                doc="frozen: the mesh stands still and the flow is solved in a turning frame, "
+                "steady or not. sliding: the zone's mesh turns and slides on the rest, so blades "
+                "pass what stands beside them; a transient run of the OpenFOAM 14 incompressible "
+                "engine.",
+            ),
+            ParamSpec(
                 "stationary",
                 "json",
                 label="Walls that stand still",
@@ -279,10 +297,106 @@ def zone_specs() -> tuple[NodeSpec, ...]:
                 "round casing. Every other no-slip wall in the zone turns.",
             ),
         ),
-        doc="A multiple reference frame (MRF, frozen rotor): the flow in the body is solved in a "
-        "frame that turns, with the walls inside turning too. The mesh does not move.",
+        doc="A rotor's surroundings: a multiple reference frame (MRF, frozen rotor), where the "
+        "flow in the body is solved in a frame that turns, or a sliding mesh. The walls inside "
+        "turn.",
     )
-    return (heat, porous, rotating)
+    exchanger = NodeSpec(
+        HEAT_EXCHANGER,
+        "Heat exchanger",
+        params=(
+            body("The core the flow passes through: a radiator, a condenser, a heater battery."),
+            ParamSpec(
+                "given",
+                "enum",
+                label="Given as",
+                choices=EXCHANGE_GIVEN,
+                default=EXCHANGE_GIVEN[0],
+                doc="conductance: UA, its heat for each kelvin between the two sides; "
+                "effectiveness: the share of the greatest possible heat it passes on at a rated "
+                "flow, from which UA is worked out (NTU = -ln(1 - e)).",
+            ),
+            ParamSpec(
+                "conductance",
+                "quantity",
+                label="Conductance UA",
+                dimension="thermal_conductance",
+                default=0.0,
+                validate=_bounded("the conductance"),
+                doc="Given as conductance: the whole core's, such as '250 [W/K]'.",
+            ),
+            ParamSpec(
+                "effectiveness",
+                "number",
+                label="Effectiveness",
+                default=0.6,
+                validate=_share("the effectiveness"),
+                doc="Given as effectiveness: above 0 and below 1, at the rated flow.",
+            ),
+            ParamSpec(
+                "rated_flow",
+                "quantity",
+                label="Rated flow",
+                dimension="mass_flow",
+                default=0.0,
+                validate=_bounded("the rated flow"),
+                doc="This flow's mass flow through the core: when it was rated, for an "
+                "effectiveness; in this case, for an other side that changes temperature.",
+            ),
+            ParamSpec(
+                "other_temperature",
+                "quantity",
+                label="Other side's temperature",
+                dimension="temperature",
+                default=350.0,
+                validate=_finite_positive("the other side's temperature"),
+                doc="The coolant's or refrigerant's, where it comes in. Without a flow of its own "
+                "it stays at it: right for one that boils or condenses, or whose flow is large.",
+            ),
+            ParamSpec(
+                "other_flow",
+                "quantity",
+                label="Other side's flow",
+                dimension="mass_flow",
+                default=0.0,
+                validate=_bounded("the other side's flow"),
+                doc="The coolant's mass flow, for one that warms up or cools down on its way "
+                "through. Needs this flow's rated flow too. 0: one temperature.",
+            ),
+            ParamSpec(
+                "other_specific_heat",
+                "quantity",
+                label="Other side's specific heat",
+                dimension="specific_heat",
+                default=4180.0,
+                validate=_finite_positive("the other side's specific heat"),
+                doc="With a flow of its own: the coolant's; water's when left.",
+            ),
+            ParamSpec(
+                "arrangement",
+                "enum",
+                label="Arrangement",
+                choices=EXCHANGE_PATHS,
+                default=EXCHANGE_PATHS[0],
+                doc="With a flow of its own: the two sides run across each other, neither mixed, "
+                "as in a radiator; or against each other.",
+            ),
+        ),
+        doc="A core that heats or cools the flow by its conductance, wherever the flow in it is "
+        "warmer or colder than the other side. For its pressure drop, put a porous zone on the "
+        "same body. Needs the energy equation.",
+    )
+    return (heat, porous, rotating, exchanger)
+
+
+def _share(what: str) -> Any:  # Any: a ParamSpec validate hook
+    def check(_node: object, value: Any) -> Any:  # Any: JSON number
+        good = isinstance(value, (int, float)) and not isinstance(value, bool)
+        if not good or not 0.0 < value < 1.0:
+            raise ValidationError(f"{what} is above 0 and below 1; got {value!r}")
+        return value
+
+    return check
 
 
 def _open_area(_node: object, value: Any) -> Any:  # Any: JSON

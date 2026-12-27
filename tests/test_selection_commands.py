@@ -278,6 +278,7 @@ def test_the_demo_has_real_tags_not_plain_groups(tmp_path: Path) -> None:
     `test_boundary_commands.test_a_plain_group_boundary_becomes_typed_in_place`, which builds that
     shape explicitly rather than borrowing it from the demo.
     """
+    pytest.importorskip("OCP")  # the demo's parts need the cad extra
     from stokes.app.demo import build_demo
 
     session = Session()

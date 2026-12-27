@@ -238,7 +238,8 @@ export interface ParsedView {
   units: string;
   rangeMode: RangeMode;
   fullRange: boolean;
-  map: ColormapId;
+  /** The map, or null for the one that follows the field. */
+  map: ColormapId | null;
   reverse: boolean;
   bands: number;
   format: TickFormat;
@@ -301,7 +302,7 @@ export function readRecord(raw: unknown): ParsedView | null {
     units: isRecord(s.field) && typeof s.field.units === "string" ? s.field.units : "",
     rangeMode: settings.rangeMode,
     fullRange: settings.fullRange,
-    map: settings.map,
+    map: s.map === "auto" ? null : settings.map,
     reverse: settings.reverse,
     bands: settings.bands,
     format: settings.format,
@@ -403,7 +404,7 @@ function viewOf(input: ApplyInput, parsed: ParsedView, skipped: string[]): Resul
     lock: fixed && parsed.range !== null ? { field, min: parsed.range.min, max: parsed.range.max } : null,
     rangeMode,
     fullRange: parsed.fullRange,
-    map: parsed.map,
+    map: parsed.map ?? undefined,
     reverse: parsed.reverse,
     bands: parsed.bands,
     format: parsed.format,

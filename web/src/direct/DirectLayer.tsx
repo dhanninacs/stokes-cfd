@@ -24,10 +24,11 @@ import { buildGhost, clearGhost, currentGhost, dragGhost, subscribeGhost, takePu
 import { buildStatusText } from "./buildStatus";
 import { operationText } from "../state/operations";
 import { LoaderCircle, X } from "lucide-react";
-import { boxLoop, pullOf, type PullInfo } from "./opPull";
+import { boxLoop, pullOf, signedDepth, type PullInfo } from "./opPull";
 import { planeAxes, sketchToWorld, type Vec3 } from "./plane";
 import { loopsBox, type Loop } from "./profile";
 import { depthFromDrag, depthLabel, depthText, typedDepth } from "./pull";
+import SizeHandle from "./SizeHandle";
 import "./direct.css";
 
 /** Screen length of the arrow, pixels. */
@@ -39,7 +40,7 @@ const NO_RUN_MS = 2_500;
 
 function accent(): string {
   const value = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim();
-  return value !== "" ? value : "#19c0a8";
+  return value !== "" ? value : "#2cb5dc";
 }
 
 export default function DirectLayer() {
@@ -50,6 +51,7 @@ export default function DirectLayer() {
     <>
       <GhostLayer />
       {modelling && <PullHandle />}
+      {modelling && <SizeHandle />}
       <BuildStatus />
     </>
   );
@@ -144,7 +146,7 @@ function BuildStatus() {
     return () => window.clearInterval(timer);
   }, [building, ghost?.started]);
   if (!building || ghost === null) return null;
-  const text = buildStatusText({ progress: progress === null ? "" : operationText(progress), seconds: (now - ghost.started) / 1000, depth: ghost.spec.depth, known: opId !== null });
+  const text = buildStatusText({ progress: progress === null ? "" : operationText(progress), seconds: (now - ghost.started) / 1000, depth: Math.abs(ghost.spec.depth), known: opId !== null });
   const cancel = () => {
     if (opId === null) return;
     setCancelling(true);
@@ -186,13 +188,13 @@ function anchorOf(info: PullInfo, loops: Loop[] | null, depth: number): Vec3 {
   const box = loops ? loopsBox(loops) : null;
   const cu = box ? (box[0] + box[2]) / 2 : 0;
   const cv = box ? (box[1] + box[3]) / 2 : 0;
-  return sketchToWorld(info.plane, info.origin, cu, cv, info.symmetric ? depth / 2 : depth);
+  return sketchToWorld(info.plane, info.origin, cu, cv, info.sign * (info.symmetric ? depth / 2 : depth));
 }
 
 function geometryAt(info: PullInfo, anchor: Vec3, host: DOMRect): HandleGeometry | null {
   const scene = currentScene();
   if (scene === null) return null;
-  const w = planeAxes(info.plane).w;
+  const w = planeAxes(info.plane).w.map((k) => k * info.sign);
   const a = scene.worldToClient(anchor);
   const b = scene.worldToClient([anchor[0] + w[0] / 1000, anchor[1] + w[1] / 1000, anchor[2] + w[2] / 1000]);
   if (a === null || b === null) return null;
@@ -270,9 +272,9 @@ function PullHandle() {
     async (value: string, ghostDepth: number | null) => {
       if (info === null) return;
       const loops = part === null ? null : ghostLoops(info, part);
-      if (ghostDepth !== null && loops !== null) buildGhost({ plane: info.plane, origin: info.origin, loops, depth: ghostDepth, symmetric: info.symmetric }, info.opId);
+      if (ghostDepth !== null && loops !== null) buildGhost({ plane: info.plane, origin: info.origin, loops, depth: info.sign * ghostDepth, symmetric: info.symmetric }, info.opId);
       try {
-        await execute("parameter.update", { node: info.opId, values: { depth: value } });
+        await execute("parameter.update", { node: info.opId, values: { depth: info.expression === null ? signedDepth(value, info.sign) : value } });
       } catch {
         // `execute` raised the toast; the body did not change, so neither does the ghost.
         clearGhost();
@@ -304,7 +306,7 @@ function PullHandle() {
     const next = depthFromDrag(d.start, d.axis, [e.clientX - d.x, e.clientY - d.y], info.symmetric ? 2 : 1);
     d.depth = next;
     setDragDepth(next);
-    if (d.loops !== null) dragGhost({ plane: info.plane, origin: info.origin, loops: d.loops, depth: next, symmetric: info.symmetric });
+    if (d.loops !== null) dragGhost({ plane: info.plane, origin: info.origin, loops: d.loops, depth: info.sign * next, symmetric: info.symmetric });
   };
   const onPointerUp = () => {
     const d = drag.current;

@@ -224,7 +224,7 @@ export function isoKey(surface: { run: string; field: string; value: number }): 
 
 /** The viewport's line for a drawn surface: `iso T = 300 K, 12,345 triangles`. */
 export function isoViewportText(summary: IsoSummary, triangles: number): string {
-  return `iso ${isoAt(summary)}, ${count(triangles)} triangles`;
+  return `iso ${isoAt(summary).replace(/^U_mag\b/, "|U|")}, ${count(triangles)} triangles`;
 }
 
 /** What the viewport has made of the surface: the layer writes it, the line and the control read it. */

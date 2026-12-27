@@ -24,6 +24,7 @@ Modules, each importable on its own:
 * ``pareto``       non-dominated sorting, crowding distance, hypervolume, front extraction
 * ``optimise``     the ``Evaluator`` protocol, differential evolution, Nelder-Mead and COBYLA,
                    NSGA-II and NSGA-III, the surrogate-assisted loop, ``OptimiseResult``
+* ``least_squares``  bounded fits of a law to measured points (the material fits)
 * ``functions``    analytic test problems with known answers (Branin, Rosenbrock, ZDT, DTLZ2, ...)
 
 The study layer (Explore v1) sits beside them and imports no numpy except ``study_numerics``:

@@ -37,6 +37,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from stokes.api.design_notes import PLACE, PointNote, notes_of, write_notes
+from stokes.api.rebuild import Remembered, rebuild_all, remember_tags, restore_tags
 from stokes.api.session import Session
 from stokes.errors import StokesError
 from stokes.explore.definition import StudyDefinitionError
@@ -167,7 +168,7 @@ class RunEngine:
         self._notes = notes_of(folder)
         self._place = ""
         self._rebuilt = True
-        self._rules: dict[str, Any] = {}  # Any: retag.Rule lists by part id
+        self._rules: Remembered = {}
         self._study = ""
         self._index = -1
         self._token: CancelToken | None = None
@@ -285,7 +286,7 @@ class RunEngine:
                 )
         # The copy has the live project's shape, which this mesh's points may not.
         self._rebuilt = not any(moves_geometry(project, v) for v in study.variables)
-        self._rules = {} if self._rebuilt else _tag_rules(session)
+        self._rules = {} if self._rebuilt else remember_tags(session)
         return session
 
     def _close(self) -> None:
@@ -364,7 +365,8 @@ class RunEngine:
 
         if not self._rebuilt:
             self._step("shape")
-            _rebuild(session, self._rules, self._check)
+            rebuild_all(session, self._check)
+            restore_tags(session, self._rules, self._check)
             self._rebuilt = True
         _refuse_unready(session)
         note = PointNote(key, self._place)
@@ -462,38 +464,3 @@ def _refuse_unready(session: Session) -> None:
     wrong = next((f for f in found if f["severity"] == "error"), None)
     if wrong is not None:
         raise StokesError(f"the case cannot be solved: {wrong['message']}", code="study.not_ready")
-
-
-def _tag_rules(session: Session) -> dict[str, Any]:  # Any: retag.Rule lists
-    """How each part made with Create finds its boundary tags again, from the case as tagged."""
-    from stokes.api.commands.shape_apply import _rules
-
-    rules = {}
-    for node in session.require_project().nodes():
-        if node.type == "part" and node.params.get("family") == "implicit":
-            found = _rules(session, node.id)
-            if found:
-                rules[node.id] = found
-    return rules
-
-
-def _rebuild(session: Session, rules: Mapping[str, Any], check: Callable[[], None]) -> None:
-    """Run every operation that makes a part again, in tree order, then find each tag's faces on
-    the new surface."""
-    from stokes.api.commands.shape_apply import _rebuild as run_operations
-    from stokes.geometry.model import OPERATIONS_PATH, is_implicit_operation
-    from stokes.geometry.retag import apply_rules
-    from stokes.geometry.store import GeometryStore
-
-    group = session.require_project().find(OPERATIONS_PATH)
-    ops = [n.id for n in group.walk() if is_implicit_operation(n.type)] if group else []
-    for op in ops:
-        check()
-        run_operations(session, [op])
-    for part, found in rules.items():
-        check()
-        mesh = GeometryStore.of(session).mesh(part)
-        if mesh is None:
-            raise StokesError("the rebuilt part has no mesh", code="study.not_ready")
-        for tag, faces in apply_rules(mesh, found, moved=True).items():
-            session.execute("tag.rematch", tag=tag, result=[{"part": part, "faces": faces}])

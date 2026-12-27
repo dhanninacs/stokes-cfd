@@ -47,6 +47,7 @@ import {
   type SliceSpec,
 } from "./sliceModel";
 import { Note } from "../components/Note";
+import { sliderFill } from "../util/slider";
 
 const AXES: { value: SectionAxis; label: string }[] = [
   { value: "x", label: "X" },
@@ -121,6 +122,7 @@ function Position({ spec, axis, position }: { spec: SliceSpec; axis: SectionAxis
       <span className="sp-label">{axis.toUpperCase()}</span>
       <input
         type="range"
+            style={sliderFill(mm, lo, hi)}
         className="slider"
         min={lo}
         max={hi}
@@ -202,6 +204,7 @@ function SliceRow({ spec, state, fields }: { spec: SliceSpec; state: SliceList["
           <span className="sp-label">Levels</span>
           <input
             type="range"
+            style={sliderFill(spec.levels, MIN_LEVELS, MAX_LEVELS)}
             className="slider"
             min={MIN_LEVELS}
             max={MAX_LEVELS}

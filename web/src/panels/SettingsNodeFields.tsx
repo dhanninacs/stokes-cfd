@@ -10,6 +10,7 @@ import FlowRegime from "./FlowRegime";
 import SchemaFields from "./SchemaFields.tsx";
 import SettingsFields from "./SettingsFields";
 import { Note } from "../components/Note";
+import { meshOptionLabel, offeredChoices } from "./meshControls";
 import { MESH_SETTINGS_SECTIONS, SOLVER_SETTINGS_SECTIONS, solverOptionLabel } from "./settingsPresentation";
 import { coresDescription } from "./mesherKinds";
 import { useStore } from "../state/store";
@@ -246,7 +247,7 @@ export default function SettingsNodeFields({
   const renderField = (name: string) => {
     if (name === "engine" && hasEngineCatalog) {
       const items = engines.map((item) => ({ ...item }));
-      if (engineId && !items.some((item) => item.id === engineId)) items.push({ id: engineId, label: "Current engine unavailable", why: "", built: false, turbulence: [] });
+      if (engineId && !items.some((item) => item.id === engineId)) items.push({ id: engineId, label: "Current engine unavailable", why: "", built: false, turbulence: [], needs: [] });
       const choice = <CatalogChoice key="engine-choice" label="Solver engine" items={items} value={engineId} disabled={disabled} onChoose={(id) => void Promise.resolve(onCommit("engine", id)).catch(() => undefined)} />;
       const fluidRegion = isFreeSurfaceEngine(engineId) ? onlyFluidRegion(tree ?? null) : null;
       return fluidRegion === null ? choice : (
@@ -309,7 +310,7 @@ export default function SettingsNodeFields({
   };
   const fields = (
     <SettingsFields
-      properties={properties}
+      properties={mode === "mesh" ? offeredChoices(properties, String(params.mesher ?? ""), params) : properties}
       values={params}
       displays={node.displays}
       status={node.status}
@@ -323,7 +324,7 @@ export default function SettingsNodeFields({
       initialSection={initialSection}
       renderField={renderField}
       tools={basicLayout ? "search" : "full"}
-      optionLabel={mode === "solver" ? solverOptionLabel : undefined}
+      optionLabel={mode === "solver" ? solverOptionLabel : meshOptionLabel}
     />
   );
   if (!basicLayout) return fields;

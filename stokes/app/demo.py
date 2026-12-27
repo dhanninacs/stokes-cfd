@@ -34,6 +34,7 @@ is simply there.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from stokes.api import Session
@@ -241,7 +242,10 @@ def build_demo(session: Session) -> None:
     # **The tagging half runs either after a wait, or when the import reports done.** See
     # `_tag_the_pipe`: the two paths exist because the session thread may not wait.
     if store.blocks_session():
-        if not store.when_done(str(imported["id"]), lambda: _tag_the_pipe(session, run, store)):
+        folder = session.project_path
+        if not store.when_done(
+            str(imported["id"]), lambda: _tag_and_save(session, run, store, folder)
+        ):
             log.error(
                 "the demo geometry import could not be watched; building the tree without it",
                 extra=fields(source=str(source)),
@@ -268,6 +272,25 @@ def build_demo(session: Session) -> None:
     run("study.generate", study=sweep)
     run("study.update", study=sweep)
     session.undo.clear()
+
+
+def _tag_and_save(
+    session: Session,
+    run: Any,  # Any: Session.execute
+    store: Any,  # Any: GeometryStore
+    folder: Path | None,
+) -> None:
+    """The tagging half when it runs after `project.sample_open` has answered (and saved).
+
+    The copy on disk then has neither the bodies nor the boundaries yet, so it is saved again, or
+    closing it untouched would reopen half an example. Only the copy this builder was filling: the
+    user may have opened another project while the import ran.
+    """
+    if session.project_path != folder:
+        return
+    _tag_the_pipe(session, run, store)
+    if folder is not None:
+        run("project.save")
 
 
 def _tag_the_pipe(session: Session, run: Any, store: Any) -> None:  # Any: Session.execute

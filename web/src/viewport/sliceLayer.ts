@@ -38,7 +38,7 @@ import { fetchCut, sliceEdgesRoute, sliceFieldRoute, sliceRoute, type RunFields 
 import { NO_FIELD, componentRangeOrNull, derivedComponentOf, patchTint, rangeForField, type Range, type ResultsView } from "../panels/fieldsModel";
 import { arrowLength, arrowSeeds, volumeArrowsShown } from "../panels/arrowModel";
 import { SLICE_TARGET } from "../panels/resultsApi";
-import { arrowMesh } from "./arrowLayer";
+import { arrowMesh, arrowRange } from "./arrowLayer";
 import { reducedForTint, requestedFieldOf } from "./sliceValues";
 import { cutSpan } from "../panels/arrowModel";
 import { CAP_SOURCE, CAP_STATUS_KEY, FADED_WALL_OPACITY, SLICE_DEBOUNCE_MS, clearSliceStatus, contourLevels, createDebounce, setSliceStatus, sliceFieldOf, sliceName, sliceSourceOf, visibleSlices, type SliceSpec, type SliceState, wallsFaded } from "../panels/sliceModel";
@@ -298,7 +298,7 @@ export class SliceLayer {
           : componentRangeOrNull(field, { component: sampledAxis, values: reducedValues.values }))
       : baseRange;
     // **The map and its direction are part of the stamp**, or a change of either would draw nothing.
-    const look = legendOf(context.view);
+    const look = legendOf(context.view, field);
     const stamp = [
       field,
       range === null ? "" : `${range.min}|${range.max}`,
@@ -340,7 +340,7 @@ export class SliceLayer {
       draw, because the reduced field is never three-component.
     */
     this.drawArrows(spec, cut, arrowsOn && values !== null && values.components === 3 ? values : null);
-    this.drawLines(spec, source, cut, usable, range);
+    this.drawLines(spec, source, cut, usable, range, field);
   }
 
   /** The fill: the cut in smooth colours, in flat bands, or its own colour. */
@@ -348,7 +348,7 @@ export class SliceLayer {
     const banded = spec.fill && spec.bands && usable !== null && range !== null && cut.groups.length === 1;
     if (banded) {
       const group = cut.groups[0];
-      const look = legendOf(useStore.getState().results.view);
+      const look = legendOf(useStore.getState().results.view, field);
       // The bands are equal in VALUE and coloured on the map, centred for a diverging one over this range.
       const colourOf = (band: number, bands: number) => bandColor(band, bands, look.map, look.reverse, range);
       const surface = bandSurface(group.positions, group.normals, group.indices, usable.values, range, spec.levels, colourOf);
@@ -414,7 +414,8 @@ export class SliceLayer {
       return;
     }
     const speeds = seeds.map((s) => s.speed);
-    const look = legendOf(useStore.getState().results.view);
+    const { results } = useStore.getState();
+    const look = legendOf(results.view, "U_mag"); // an arrow is coloured by its speed
     /*
       **The span is the CUT's, not the model's.** Measured on the audit's duct: its slice is **20 mm**
       across while the duct is **0.5 m** long, so a model-relative arrow was **50 mm** - two and a half
@@ -424,18 +425,18 @@ export class SliceLayer {
     const span = cutSpan(points);
     this.scene.setSliceArrows(
       spec.id,
-      arrowMesh(seeds, arrowLength(span, arrows.scale), { min: Math.min(...speeds), max: Math.max(...speeds) }, look.map, look.reverse),
+      arrowMesh(seeds, arrowLength(span, arrows.scale), arrowRange(rangeForField(results.view, results.data, "U_mag"), speeds), look.map, look.reverse),
     );
   }
 
   /** The contour lines: the cut's own triangles and values, the plane's normal for the lift. */
-  private drawLines(spec: SliceSpec, source: string, cut: Cut, usable: FieldValues | null, range: Range | null): void {
+  private drawLines(spec: SliceSpec, source: string, cut: Cut, usable: FieldValues | null, range: Range | null, field: string): void {
     if (!spec.lines || usable === null || range === null) {
       this.scene.setSourceContours(source, null, null);
       return;
     }
     const levels = contourLevels(range.min, range.max, spec.levels);
-    const look = legendOf(useStore.getState().results.view);
+    const look = legendOf(useStore.getState().results.view, field);
     const box = this.scene.modelBounds();
     const widest = box === null ? 0 : Math.max(box.max[0] - box.min[0], box.max[1] - box.min[1], box.max[2] - box.min[2]);
     const parts: { positions: Float32Array; colours: Uint8Array | null }[] = [];
@@ -459,7 +460,7 @@ export class SliceLayer {
 
   private tintOf(values: FieldValues | null, range: Range | null, vertices: number, spec: SliceSpec, field: string): Uint8Array | null {
     if (values === null || range === null) return null;
-    const look = legendOf(useStore.getState().results.view);
+    const look = legendOf(useStore.getState().results.view, field);
     const tint = patchTint(values, range, vertices, 0, look.map, look.reverse, look.clip);
     if (tint === null) useStore.getState().log("error", `results: ${field} on ${sliceName(spec)} has ${values.count} values for ${vertices} vertices; it keeps its own colour`);
     return tint;

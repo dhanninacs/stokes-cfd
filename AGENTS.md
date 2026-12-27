@@ -55,4 +55,4 @@ Coordination: if a `.mailbox/` folder exists (local and gitignored), read
 
 Gates to run before finishing: `ruff check .`, `ruff format --check .`,
 `mypy`, `pytest -q`, `python tools/check_forbidden_imports.py`,
-`python tools/check_ip.py`, `python tools/audit_licenses.py`, `pip-audit`.
+`python tools/check_ip.py`, `python tools/audit_licenses.py`, `python tools/audit_vulnerabilities.py`.

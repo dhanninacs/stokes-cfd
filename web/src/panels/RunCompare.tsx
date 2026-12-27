@@ -6,8 +6,10 @@
  * Read-only: choosing a run here changes neither what is on screen nor the model.
  */
 import { useEffect, useMemo, useState } from "react";
-import { ChevronsUpDown } from "lucide-react";
+import { ChevronsUpDown, Columns2 } from "lucide-react";
+import { openSideBySide } from "../compare/SideBySide";
 import { Note } from "../components/Note";
+import { Button } from "../components/ui";
 import { monitorLabel, monitorSeries, xyChart } from "../guided/analyseModel";
 import { historyAxis } from "../guided/timeModel";
 import { useStore } from "../state/store";
@@ -182,6 +184,11 @@ export default function RunCompare({ compact = false }: { compact?: boolean }) {
       <Pick label="Run A" value={a ?? ""} options={options} onChange={(id) => setChosen({ a: id, b })} ws="compare-a" />
       <Pick label="Run B" value={b ?? ""} options={options} onChange={(id) => setChosen({ a, b: id })} ws="compare-b" />
       {same && <Note tip="Both menus name the same run.">Choose two different runs</Note>}
+      {!same && a !== null && b !== null && (
+        <Button title="Both flows cut at one place, moved together" onClick={() => openSideBySide([a, b])} data-ws="compare-side-by-side">
+          <Columns2 size={13} aria-hidden="true" /> See side by side
+        </Button>
+      )}
       {error !== "" && (
         <p role="alert" className="mesh-error">
           {error}

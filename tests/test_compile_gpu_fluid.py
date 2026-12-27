@@ -64,15 +64,32 @@ def test_it_runs_gpu_fluid_foam_on_the_fluid_solvers_case() -> None:
 
 def test_the_schemes_are_the_ones_the_program_reads() -> None:
     schemes = case_for(cavity())[0]["system/fvSchemes"]
-    assert "div(phi,U)      Gauss upwind;" in schemes
+    assert "div(phi,U)      Gauss linearUpwind grad(U);" in schemes
     assert "div(phi,e)      Gauss upwind;" in schemes
     assert "div(phi,K)      Gauss linear;" in schemes
     assert "div(phi,(p|rho)) Gauss linear;" in schemes
-    assert "linearUpwind" not in schemes and "bounded" not in schemes
+    assert "linearUpwind grad(e)" not in schemes and "bounded" not in schemes
     assert "cellLimited" not in schemes and "Euler" in schemes
     # the CPU engine's own case keeps its second-order schemes
     own = case_for(cavity(engine="of14.fluid"))[0]["system/fvSchemes"]
     assert "linearUpwind grad(U)" in own and "div(phi,(p|rho)) Gauss upwind;" in own
+
+
+def test_an_adaptive_step_and_a_slip_wall_are_written_as_foamrun_reads_them() -> None:
+    """gpuFluidFoam reads foamRun's adjustTimeStep and maxCo, and a slip wall (its README)."""
+    snap = cavity(max_courant=0.8)
+    snap = dataclasses.replace(
+        snap,
+        patches=(
+            *snap.patches,
+            PatchCondition("lid", "wall", "slip_wall", thermal="zeroGradient"),
+        ),
+    )
+    files = case_for(snap)[0]
+    control = files["system/controlDict"]
+    assert "adjustTimeStep  yes;" in control and "maxCo           0.8;" in control
+    assert "slip" in files["0/U"]
+    assert "fixedFluxPressure" in files["0/p_rgh"]
 
 
 def test_one_outer_corrector_and_no_relaxation() -> None:
@@ -124,7 +141,6 @@ def test_the_walls_are_the_conditions_it_reads() -> None:
         ({"density_model": "constant"}, "rhoConst"),
         ({"density_model": "ideal_gas", "gravity": (0.0, 0.0, 0.0)}, "hePsiThermo"),
         ({"turbulence": "kEpsilon"}, "laminar flow only"),
-        ({"max_courant": 0.5}, "fixed time step"),
         ({"average": True}, "time average"),
         ({"non_orthogonal": True}, "non-orthogonality"),
         ({"initial": InitialFields(potential=True)}, "potential flow"),
@@ -163,7 +179,6 @@ def test_what_it_does_not_implement_is_refused(change: dict[str, Any], words: st
             ),
             "closed volume",
         ),
-        (PatchCondition("slip", "wall", "slip_wall", thermal="zeroGradient"), "closed volume"),
         (PatchCondition("mid", "symmetry", "symmetry"), "closed volume"),
         (PatchCondition("lid", "wall", "wall", thermal="heatFlux", heat_flux=50.0), "heatFlux"),
         (

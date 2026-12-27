@@ -373,7 +373,8 @@ export default function BottomDrawer({ panels, mode, height: stored, min, max, o
           />
         </div>
       )}
-      <div role="tablist" aria-label="Output" className="flex h-9 items-center px-2">
+      {/* The tabs keep their width and the readouts give way (they ellipsise): at 1024 px the strip was 1152 px wide and scrolled the whole window sideways. */}
+      <div role="tablist" aria-label="Output" className="flex h-9 min-w-0 items-center overflow-hidden px-2 [&>button.tab]:shrink-0">
         {panels.map((p) =>
           p.id === "output" ? (
             outputTabsShown.map((t) => <TabButton key={`output-${t}`} tab={t} selected={open && outputActive && tab === t} onPick={pickOutput} />)
@@ -391,7 +392,7 @@ export default function BottomDrawer({ panels, mode, height: stored, min, max, o
             </button>
           ),
         )}
-        <div className="ml-auto flex items-center gap-1">
+        <div className="ml-auto flex min-w-0 items-center gap-1">
           <MeshStatusReadout />
           <RunStatusReadout />
           <SetupStatusReadout />

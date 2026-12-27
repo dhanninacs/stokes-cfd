@@ -232,6 +232,7 @@ def confirm_python(ctx: CommandContext) -> str:
 
 @command(
     "compute.set_confirm_python",
+    human_only=True,  # only the user sets up and trusts hosts
     params=(
         ParamDef(
             "path",
@@ -319,6 +320,7 @@ def _set_default(
 
 @command(
     "compute.add_install",
+    human_only=True,  # only the user sets up and trusts hosts
     params=(
         ParamDef("host", "string", description="The trusted host the install is on."),
         ParamDef("path", "string", description="The environment script to use, absolute."),

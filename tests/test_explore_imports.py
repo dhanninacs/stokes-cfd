@@ -30,6 +30,7 @@ MODULES = (
     "stokes.explore.pareto",
     "stokes.explore.optimise",
     "stokes.explore.functions",
+    "stokes.explore.least_squares",
 )
 
 

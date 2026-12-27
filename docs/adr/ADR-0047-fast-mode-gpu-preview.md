@@ -905,6 +905,26 @@ window scaled to the flow-through time (a fill-up can take several; the trend sa
 and keeping imbalance alone with a higher threshold (the fill-up started at 60 % out).
 `tests/test_fast_safety_gpu.py` has the laminar orifice, which must reach steady.
 
+**Corrected again (2026-12-24): a start's ringing is told by its peaks, over periods counted in
+steps.** A 40 x 5 x 5 mm two-stream duct at fidelity 3 passed alone and failed as `fast.unstable`
+each time another program used the GPU. The inlets' ramp sends a pressure wave down the duct and the
+outflow rings about the inflow while it dies away (+27 % at step 2,463, -11 % near 4,400, +5 % near
+5,870). Alone (920 steps a second) the first peak passes in the three seconds of settling; at 450 the
+last 20 frames were the climb to it, which `settling` reads as an imbalance that grows. The pipe 40
+diameters long at Re 5,000 that plan FAST-TURB-1 recorded as failed by this rule rings the same way:
+73 %, 34 %, 16 %, 8 % in successive periods, the guard idle. **The rule:** with the guard idle an
+imbalance is no sign while the start may still be ringing (`stokes.fast.health.ringing`): for two
+periods after the ramp or a change, and then as long as the largest of the last period is at most 0.8
+of the largest of the one before. A period is four times the lattice's longest side at its speed of
+sound (`acoustic_period`). An imbalance with the guard on, a NaN, the density and the guard's share
+are judged as early as before. A run is not steady while it rings past 25 %. **Tried and dropped:**
+only waiting one period longer. The pipe then finished, but with its wall function dropped by a false
+runaway, at twice the friction (0.12 against 0.059); with the rule above it reads 0.0585. The forced
+runaway still fails after two restarts and the laminar orifice still reaches steady. **Limits:** an
+oscillation that lasts with the guard idle is now flagged two periods after the ramp, not at once; a
+passage more than about twice as long as its box can still be misread; the decay was measured on two
+shapes.
+
 ## Addendum 6 (2026-11-25): a wall function for the turbulent preview
 
 Ranked plan item 8 of addendum 4, built at the owner's request. The plan, its decisions and its
@@ -1596,3 +1616,9 @@ inlets; it is not built, as no case here tests it.
     The SLICE flame had been held a little too (its lattice speed by the hot gas's diffusivity,
     tau 0.5085): with the scalar's own steps it runs at tau 0.512 and reads 35.0 mm long and
     6.10 mm wide (34.4 and 5.89 before; measured 57.7 and 6.86), steady to 0.004 mm over 3.5 s of flow.
+
+## Addendum 12 (2026-12-25): a stopped run gives its memory back
+
+41. **A stopped run collects its device.** `destroy()` left wgpu's device in a reference cycle with
+    about 340 MB; twelve runs in one process held 4 GB, and the next could not open the device
+    (measured 2026-12-23 on an Intel UHD, Vulkan).

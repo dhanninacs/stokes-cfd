@@ -6,13 +6,16 @@ iteration on the GPU. It reads the case `foamRun` reads, so the incompressible w
 with three differences measured on Stokes' own duct (2026-12-11, kEpsilon and realizableKE, 40k
 cells: the converged fields matched `foamRun`'s to 0.07 % in U and 0.4 % in p, in 3 s against 15 s):
 
-1. **SIMPLE, not SIMPLEC.** gpuSimpleFoam refuses `consistent yes`, so the case relaxes the
-   pressure (0.3) and the equations (0.7), the steady tutorial's SIMPLE factors; the user's
-   `relax_*` replace them (ADR-0045).
+1. **SIMPLE, not SIMPLEC.** Every FoamWin release up to win.21 has a gpuSimpleFoam that refuses
+   `consistent yes`, so the case relaxes the pressure (0.3) and the equations (0.7), the steady
+   tutorial's SIMPLE factors; the user's `relax_*` replace them (ADR-0045). gpuSimpleFoam's `main`
+   reads SIMPLEC since 2026-12-20 (checked against foamRun to 1e-11 on pitzDailySteady); the case
+   moves to it once a FoamWin release carries it and the agent can tell the two builds apart.
 2. **`inletOutlet` at a pressure outlet** for U, in place of `pressureInletOutletVelocity`, which
    gpuSimpleFoam does not implement. The two are the same while no flow comes back in.
-3. **The pressure solver** is AmgX unless the user picks gpuAMG (`pressure_solver: gpu_amg`), which
-   writes `gpuAMG yes;` in the `p` dictionary (FoamWin v14.0.0-win.17).
+3. **The pressure solver** is AmgX unless the user picks gpuAMG (`pressure_solver: gpu_amg`; FoamWin
+   v14.0.0-win.17). `gpuAMG yes;` or `gpuAMG no;` is always written in the `p` dictionary: the
+   programs' own default differs between builds, and must not replace what the case asks for.
 
 Everything gpuSimpleFoam does not implement is refused here by name rather than left to stop the
 solver at start-up: a transient run, more than one core, energy, a model other than laminar,
@@ -58,6 +61,14 @@ RELAX_EQUATIONS = 0.7
 
 def on_gpu_simple(snap: SolveSnapshot) -> bool:
     return snap.engine == ENGINE
+
+
+def gpu_amg(snap: SolveSnapshot) -> Entry:
+    """`gpuAMG yes|no;` in a pressure solver's dictionary, for this engine and `gpu.pimple`: AmgX
+    unless gpuAMG is asked for (ADR-0054 decision 4). Always written: gpuPimpleFoam's own default
+    became gpuAMG on 2026-12-20 and gpuSimpleFoam's is to follow, which would have replaced a
+    chosen AmgX without a word."""
+    return Entry("gpuAMG", Word("yes" if snap.pressure_solver == "gpu_amg" else "no"))
 
 
 def _refuse(

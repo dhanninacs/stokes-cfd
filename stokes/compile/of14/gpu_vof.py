@@ -2,9 +2,9 @@
 
 gpuVoFFoam (github.com/dhanninacs/gpuSimpleFoam, `src/gpuVoFFoam`) is `foamRun -solver
 incompressibleVoF` with the time step on the GPU: the phase fraction (interface compression, MULES)
-and the PISO flow. **It is experimental and is not on that repository's default branch yet**:
-this module mirrors the support matrix of its open changes (the README of the branch that adds the
-benchmark harness, 2026-12), and **one case written here has been run with it** (a 16,000-cell
+and the PISO flow. **It is experimental**: on that
+repository's `main` since 2026-12-20 and in no FoamWin release yet; this module mirrors the support
+matrix of the README there, and **one case written here has been run with it** (a 16,000-cell
 column of water collapsing under an open top, 250 adaptive steps: the same steps as `foamRun` and
 within 1e-2 of each field's range at the end; ADR-0062, the M4 addendum's check). The free-surface
 writer (`vof`) writes the case, which is already most of what the program reads: laminar, constant

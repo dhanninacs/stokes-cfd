@@ -136,9 +136,6 @@
   /* Yaru controls are rounded rectangles, not pills and not Mac-like tiles. */
   --radius: 8px;
   --radius-sm: 6px;
-
-  /* The accent and the blue are two colours here, so the chart's default --series-2 stands. */
-  --series-2: var(--blue);
 }
 
 /* Yaru buttons are flat: a solid accent fill, no gradient and no glow under the primary one. */

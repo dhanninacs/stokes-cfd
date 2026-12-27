@@ -163,7 +163,7 @@
 }
 /* The open step: an inset wash of the accent that rests on its accent rail piece, open at the foot. */
 .guided-step[aria-current="step"] {
-  background: linear-gradient(to top, color-mix(in srgb, var(--accent) 14%, transparent), color-mix(in srgb, var(--accent) 4%, transparent));
+  background: var(--active);
   color: var(--text);
 }
 /* One line in every state, so the strip keeps one height and the steps do not shift when another opens. */
@@ -698,7 +698,7 @@
   display: flex;
   flex-direction: column;
   gap: 5px;
-  max-height: 232px;
+  max-height: min(300px, 42vh); /* four bodies without scrolling */
   margin: 0;
   padding: 0;
   overflow-y: auto;
@@ -1044,6 +1044,11 @@ button.guided-swatch[aria-pressed="true"] {
   outline-offset: 2px;
   border-radius: 4px;
 }
+/* The name stays on one line; the summary beside it is what gives way ("Mesh independence" wrapped in two). */
+.results-section-title {
+  flex: none;
+  white-space: nowrap;
+}
 .results-section-chevron {
   flex: none;
   transition: transform 160ms ease;
@@ -1175,4 +1180,69 @@ button.guided-swatch[aria-pressed="true"] {
 .btn.results-tool:hover svg,
 .btn.results-tool.active svg {
   color: var(--accent-ink);
+}
+
+/* A boundary whose faces are gone: a small warning beside its name, the reason in its title. */
+.guided-bnd-empty {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  color: var(--warn, #e0a040);
+}
+
+/* "Check for meshing" and its answer. */
+.geometry-check {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.geometry-check-answer {
+  padding: 7px 9px;
+  border-radius: var(--radius-sm);
+  background: var(--ok-soft);
+  font-size: 11.5px;
+}
+.geometry-check-answer[data-worst="warning"] {
+  background: var(--warn-soft);
+}
+.geometry-check-answer[data-worst="error"] {
+  background: var(--danger-soft);
+}
+.geometry-check-line {
+  margin: 0;
+  font-weight: 600;
+}
+/* Small details: a row a kind, its name shows them, its box is the size up to which they go. */
+.small-details {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.small-details-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.small-details-name {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  padding: 4px 0;
+  text-align: start;
+  font-size: 12px;
+}
+.small-details-name:hover > span:first-child {
+  text-decoration: underline;
+}
+.small-details-foot {
+  display: flex;
+  gap: 6px;
+  margin-top: 4px;
+}
+.geometry-check-finding {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
 }

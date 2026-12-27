@@ -39,7 +39,7 @@ end.*
 
 | ID | Question | Decision | Consequence |
 |---|---|---|---|
-| D1 | CAD capability? | **Import and prepare, plus primitives and booleans.** No sketching. | Enclosures, fluid extraction, extensions, defeaturing, splitting, boxes, cylinders, spheres, booleans. |
+| D1 | CAD capability? | **Import and prepare, plus primitives and booleans.** No sketching. *Amended 2026-12-22 at the owner's request (ADR-0065): Stokes models parametric solids, sketches included; still no constraint-solving sketcher.* | Enclosures, fluid extraction, extensions, defeaturing, splitting, boxes, cylinders, spheres, booleans. |
 | D2 | Kernel? | **Open CASCADE only, ever** (via OCP, Apache-2.0 bindings). | Import robustness is OCCT's; the healing pipeline and STL fallback carry the load. |
 | D3 | Native CAD formats? | **No. STEP, IGES, BREP, STL, OBJ, 3MF only.** | No commercial translators, ever, unless this decision is reopened. |
 | D4 | Model sizes? | **50 k faces, 20 M triangles.** | Id-buffer picking and LOD are designed for this. |
@@ -93,7 +93,7 @@ end.*
 | J1 | Licence system? | **In-house: Ed25519-signed licence files, offline-capable.** | Floating server only if ever needed. |
 | J2 | Code protection? | **Nuitka-compiled, signed, no obfuscation.** | — |
 | J3 | Telemetry? | **Opt-in only; local crash bundles.** | — |
-| J4 | Paid features? | **Remote execution (SSH, schedulers, containers); the Fluent engine; the embedded LLM assistant and the MCP server; reports, run comparison and parametric sweeps.** Everything else, including the Python API, CLI, journals and headless server, is free. | Feature flags in the licence file; the free tier needs no licence file at all. |
+| J4 | Paid features? | **Remote execution (SSH, schedulers, containers); the Fluent engine; the embedded LLM assistant with cloud providers (the on-device assistant and the MCP server are free: ADR-0056, ADR-0068, owner 2026-12-23); reports, run comparison and parametric sweeps.** Everything else, including the Python API, CLI, journals and headless server, is free. | Feature flags in the licence file; the free tier needs no licence file at all. |
 
 ## K · Team, timeline, validation, IP
 
@@ -153,7 +153,7 @@ end.*
 
 | ID | What is left |
 |---|---|
-| L4 | Is the on-device assistant (a local model on the user's own hardware) free? **Assumed yes** (ADR-0056 decision 4): `assistant.*` needs no licence feature; the MCP connector and cloud providers keep the `assistant` flag (J4). |
+| L4 | Is the on-device assistant (a local model on the user's own hardware) free? **Assumed yes** (ADR-0056 decision 4): `assistant.*` needs no licence feature; cloud providers keep the `assistant` flag (J4); the MCP connector is free since ADR-0068. |
 | G15 | ADR-0035 amends D1 ("no sketching") and the vision's non-goal: Stokes becomes a modeller through implicit operations. Is D2 ("Open CASCADE only, ever") to be read as "the only B-rep kernel"? Assumed: yes to both, from the owner's request of 2026-11-11; no constraint-solving sketcher. |
 | G16 | Is the implicit modeller free or paid? Assumed: the modeller is free; studies over its parameters and the adjoint coupling follow the `optimise` flag (ADR-0017 decision 6); nothing is gated until A4 is decided. |
 | G17 | Is a STEP or B-rep twin of an implicit part ever wanted? Assumed: no; exports are STL and 3MF. |

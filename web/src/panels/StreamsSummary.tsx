@@ -11,6 +11,7 @@ import { Fragment, useEffect, useState } from "react";
 import { useStore } from "../state/store";
 import { atTimeText } from "./monitorsModel";
 import { balanceLine, readStreams, streamRow, type StreamsAnswer } from "./streamsModel";
+import { readableSi } from "../util/units";
 
 /**
  * `table` is the Fields panel's grid; `tiles` is the Results card's: each stream's figures as stat tiles (the
@@ -73,9 +74,9 @@ export default function StreamsSummary({ run, variant = "table" }: { run: string
               {named && <div className="stream-name">{row.name}</div>}
               <div className="stat-tiles">
                 {tiles.map((t) => (
-                  <div key={t.key} className="stat-tile" title={t.tip}>
+                  <div key={t.key} className="stat-tile" title={`${t.value}. ${t.tip}`}>
                     <span className="stat-label">{t.label}</span>
-                    <span className="stat-value">{t.value}</span>
+                    <span className="stat-value">{readableSi(t.value)}</span>
                   </div>
                 ))}
               </div>

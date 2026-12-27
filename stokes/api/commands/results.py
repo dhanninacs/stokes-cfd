@@ -170,7 +170,7 @@ def _load(ctx: CommandContext, run: str | None, ref: str, plane: str | None) -> 
     import numpy as np
 
     from stokes.post.integrals import Surface
-    from stokes.run.fields import SLICE_INDEX, read_header, slice_arrays
+    from stokes.run.fields import SLICE_INDEX, read_header, slice_arrays, turned
     from stokes.run.pressure import pressure_density
 
     run_id, data, header = _run_fields(ctx, run)
@@ -210,7 +210,7 @@ def _load(ctx: CommandContext, run: str | None, ref: str, plane: str | None) -> 
     positions, triangles, _edges = patch_arrays(mesh_data, mesh_header, index)
     fields, units = _split(header_units, patches[index].get("fields") or {}, data, header, index)
     name = str(node.params.get("name") or node.name)
-    surface = Surface(name, np.asarray(positions), np.asarray(triangles))
+    surface = Surface(name, turned(np.asarray(positions), name, header), np.asarray(triangles))
     return _Loaded(
         surface, fields, units, "patch", node_id=node.id, run=run_id, pressure_density=to_pascals
     )

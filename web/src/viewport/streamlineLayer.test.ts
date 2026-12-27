@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { COLORMAPS } from "../state/colormap";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
-import { streamlineLines, streamlineSegments } from "./streamlineLayer";
+import { srgbToLinear, streamlineLines, streamlineSegments } from "./streamlineLayer";
 
 /**
  * The drawn form of a streamline, pure so it can be checked without a renderer.
@@ -87,5 +87,18 @@ describe("streamlineLines", () => {
   });
   it("draws nothing for no segments", () => {
     expect(streamlineLines([{ points: [[0, 0, 0]], speeds: [0] }], { min: 0, max: 1 })).toBeNull();
+  });
+});
+
+describe("the drawn line", () => {
+  const object = () => streamlineLines([line([[0, 0, 0], [1, 0, 0]], [1, 1])], { min: 0, max: 1 }, 2, "magma")!;
+
+  it("carries the map's colour in linear light, so the screen shows the legend's", () => {
+    const colours = object().geometry.getAttribute("instanceColorStart") as unknown as { getX(i: number): number };
+    expect(colours.getX(0)).toBeCloseTo(srgbToLinear(COLORMAPS.magma.stops.at(-1)![0] / 255), 5);
+  });
+
+  it("is round: the line shader was found and shaded across its width", () => {
+    expect((object().material as unknown as { fragmentShader: string }).fragmentShader).toContain("float facing");
   });
 });

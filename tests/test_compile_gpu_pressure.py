@@ -120,8 +120,11 @@ def test_a_serial_foamrun_on_amgx_loads_the_library_and_a_parallel_one_is_refuse
     fv.write_text("solvers { p { solver AmgX; tolerance 1e-6; relTol 0.1; } }")
     assert jobs.wants_amgx("foamRun", case)
     assert not jobs.wants_amgx("blockMesh", case)
-    monkeypatch.setattr(jobs.os, "name", "nt")
-    assert jobs._launch_libs("foamRun", case) == ["-libs", '("libamgxSolvers.dll")']
+    # Only around the library name: os.name is the one `os` module, and on Linux "nt" makes
+    # pathlib build Windows paths, so the install's library below would never be found.
+    with monkeypatch.context() as windows:
+        windows.setattr(jobs.os, "name", "nt")
+        assert jobs._launch_libs("foamRun", case) == ["-libs", '("libamgxSolvers.dll")']
     library = tmp_path / "libamgxSolvers.dll"
     library.write_bytes(b"")
     env = EngineEnv(
@@ -202,8 +205,9 @@ def test_a_parallel_gpu_pressure_runs_on_win17_and_loads_bare_library_names(
     (case / "system").mkdir(parents=True)
     (case / "system" / "fvSolution").write_text("solvers { p { solver gpuAMG; } }")
     assert jobs.wants_gpu_amg("foamRun", case) and not jobs.wants_amgx("foamRun", case)
-    monkeypatch.setattr(jobs.os, "name", "nt")
-    libs = jobs._launch_libs("foamRun", case)
+    with monkeypatch.context() as windows:  # only here: see the test above
+        windows.setattr(jobs.os, "name", "nt")
+        libs = jobs._launch_libs("foamRun", case)
     assert libs == ["-libs", '("libgpuAMGSolvers.dll")']
     assert jobs._mpi_libs(libs) == ["-libs", "(libgpuAMGSolvers.dll)"]
     assert jobs._mpi_libs([]) == []

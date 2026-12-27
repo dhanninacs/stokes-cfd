@@ -154,6 +154,7 @@ def test_an_operation_whose_input_was_dropped_is_stale(tmp_path: Path) -> None:
     dropped = fluid["outputs"][0]
 
     # The old run's output goes away, as `_drop_outputs` leaves it when a re-run makes fewer.
+    session.execute("mesh.body_role", part=dropped, role="left_out")  # the extraction's fluid
     session.execute("node.remove", node=dropped)
     assert project.find(dropped) is None
     # Judged again with no event in play (the re-run path calls `_reconsider` directly): the

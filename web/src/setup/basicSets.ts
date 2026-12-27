@@ -14,6 +14,7 @@
  *
  * Import rule: no React, no store, no DOM.
  */
+import { finerMeshContext } from "../panels/meshControls";
 import type { ConditionKind, NodeSummary, ParamSchema } from "../api/types";
 import { boundaryFieldSplit, formFields, hiddenByPhysics, switchesFor, type PhysicsContext } from "../panels/conditions";
 import { isFreeSurfaceEngine, regionBasics, regionFieldApplies } from "../panels/freeSurfaceModel";
@@ -245,6 +246,7 @@ function appliesFor(type: string, params: Record<string, unknown>, ctx: SetupCon
       mesher: typeof params.mesher === "string" ? params.mesher : "blockmesh",
       domain: typeof params.domain === "string" ? params.domain : "part",
       layerMode: typeof params.layer_mode === "string" ? params.layer_mode : "final_ratio",
+      ...finerMeshContext(params),
     };
     return (name) => meshSettingIncluded(name, context);
   }

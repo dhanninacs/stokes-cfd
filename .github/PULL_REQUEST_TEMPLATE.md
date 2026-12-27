@@ -13,7 +13,7 @@ The decision or requirement it serves (ADR number, roadmap row, issue).
 - [ ] `pytest -q` (incl. perf budgets)
 - [ ] `python tools/check_forbidden_imports.py`
 - [ ] `python tools/check_ip.py`
-- [ ] `python tools/audit_licenses.py` and `pip-audit`
+- [ ] `python tools/audit_licenses.py` and `python tools/audit_vulnerabilities.py`
 - [ ] Numbers attached for any hot path touched
 
 ## Docs

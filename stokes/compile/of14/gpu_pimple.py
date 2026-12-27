@@ -10,9 +10,9 @@ field's range at tight tolerances (its README). The differences from the `of14.i
 case are gpuSimpleFoam's (`gpu_simple`):
 
 1. **`inletOutlet` at a pressure outlet** for U, in place of `pressureInletOutletVelocity`.
-2. **The pressure solver** is AmgX unless the user picks gpuAMG (`gpuAMG yes;` in `p` and
-   `pFinal`); the solver name stays GAMG, which gpuPimpleFoam does not read, so the agent loads no
-   pressure library for it.
+2. **The pressure solver** is AmgX unless the user picks gpuAMG: `gpuAMG yes;` or `gpuAMG no;` in
+   `p` and `pFinal`, always written (`gpu_simple.gpu_amg`). The solver name stays GAMG, which
+   gpuPimpleFoam does not read, so the agent loads no pressure library for it.
 
 What it refuses is refused here by name: a steady run (that is `gpu.simple`), more than one core,
 energy, a model other than laminar, kEpsilon, realizableKE or kOmegaSST, and the boundary kinds

@@ -23,7 +23,8 @@ run had no whole-GPU engine.
    `PIMPLE` with `nCorrectors 2`, `pFinal`/`UFinal`, `(k|epsilon)Final`, plain `Gauss` transport,
    no relaxation, `adjustTimeStep` with `maxCo` when the step adapts).
 2. As for `gpu.simple`: a pressure outlet's U is `inletOutlet`; `pressure_solver: gpu_amg` writes
-   `gpuAMG yes;` in `p` and `pFinal`, and the solver name stays GAMG so the agent loads no pressure
+   `gpuAMG yes;` in `p` and `pFinal`, anything else `gpuAMG no;` (written since 2026-12-23: the
+   program's default became gpuAMG after win.21), and the solver name stays GAMG so the agent loads no pressure
    library for it.
 3. It is refused at compile time, by name, for: a steady run ("choose the gpuSimpleFoam engine"),
    more than one core, energy, models other than laminar, kEpsilon, realizableKE and kOmegaSST, and

@@ -119,6 +119,8 @@ def _base(snap: SolveSnapshot) -> SolveSnapshot:
             f"not {snap.adjoint_objective!r}",
             details={"code": "compile.unsupported", "objective": snap.adjoint_objective},
         )
+    # The gradients for tetrahedra were measured with foamRun only
+    snap = dataclasses.replace(snap, tetrahedral=False)
     if gpu_adjoint.on_gpu_adjoint(snap):
         gpu_adjoint.validate(snap)
         # The pressure solver is the program's own (`gpu_adjoint.gpu_amg`), never the

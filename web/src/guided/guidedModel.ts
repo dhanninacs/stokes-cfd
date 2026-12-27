@@ -98,6 +98,9 @@ function boundaries(fluidDone: boolean, i: GuidedInput): Omit<GuidedStep, "id" |
   if (!fluidDone) return { state: "todo", hint: "Choose the fluid first" };
   if (i.setup === null) return { state: "todo", hint: "Click faces of the fluid to say what they are" };
   const count = readBoundaries(i.tree).length;
+  // A boundary whose faces are gone (a re-match that could not place them) is not done, whatever the state says.
+  const empty = i.setup.findings.find((f) => f.code === "setup.empty_tag");
+  if (empty !== undefined) return { state: "attention", hint: "A boundary has no faces: pick them or delete it" };
   if (i.setup.state === "ready") {
     const loose = i.setup.counts.uncovered_faces;
     return { state: "done", hint: loose > 0 ? `${plural(count, "boundary", "boundaries")} · ${plural(loose, "face")} left as wall` : plural(count, "boundary", "boundaries") };
@@ -135,16 +138,24 @@ function run(meshDone: boolean, i: GuidedInput): Omit<GuidedStep, "id" | "label"
   return { state: "todo", hint: "Press Run" };
 }
 
-function results(runDone: boolean, i: GuidedInput): Omit<GuidedStep, "id" | "label"> {
+/** `old`: the newest run finished but solved an earlier set-up; its fields can still be shown, and say so. */
+function results(runDone: boolean, i: GuidedInput, old = false): Omit<GuidedStep, "id" | "label"> {
   if (!runDone) return { state: "todo", hint: "Run the case first" };
-  if (!i.resultsLoaded) return { state: "todo", hint: "Show the fields of the run" };
+  if (!i.resultsLoaded) return { state: "todo", hint: old ? "Show the last run's fields" : "Show the fields of the run" };
   if (!i.fieldChosen) return { state: "attention", hint: "Choose a field to colour the model" };
+  if (old) return { state: "attention", hint: "From an earlier set-up: run again" };
   return { state: "done", hint: "Showing the fields" };
 }
 
+/** The newest run finished, and the set-up moved since. */
+function finishedButOld(i: GuidedInput): boolean {
+  const latest = i.runs[0];
+  return latest !== undefined && latest.stale && (latest.state === "done" || latest.state === "done_unconverged");
+}
+
 /** The optional last step: running or finished shape optimisation, or the studies the project holds. */
-function optimise(runDone: boolean, o: GuidedInput["optimise"]): Omit<GuidedStep, "id" | "label"> {
-  if (!runDone) return { state: "todo", hint: "Run the case first" };
+function optimise(runDone: boolean, o: GuidedInput["optimise"], old = false): Omit<GuidedStep, "id" | "label"> {
+  if (!runDone) return { state: "todo", hint: old ? "Run the case again first" : "Run the case first" };
   if (o.running) return { state: "running", hint: o.cycles > 0 ? `Cycle ${o.cycles + 1}` : "Starting" };
   if (o.finished) return { state: "done", hint: `Optimised in ${plural(o.cycles, "cycle")}` };
   if (o.studies > 0) return { state: "done", hint: plural(o.studies, "study", "studies") };
@@ -201,7 +212,8 @@ export function guidedView(i: GuidedInput): GuidedView {
   const b = boundaries(f.state === "done", i);
   const m = mesh(b.state === "done", i);
   const r = run(m.state === "done", i);
-  const s = results(r.state === "done", i);
+  const old = finishedButOld(i);
+  const s = results(r.state === "done" || old, i, old);
   const parts: [GuidedStepId, Omit<GuidedStep, "id" | "label">][] = [
     ["geometry", g],
     ["fluid", f],
@@ -209,7 +221,7 @@ export function guidedView(i: GuidedInput): GuidedView {
     ["mesh", m],
     ["run", r],
     ["results", s],
-    ["optimise", optimise(r.state === "done", i.optimise)],
+    ["optimise", optimise(r.state === "done", i.optimise, old)],
   ];
   const steps: GuidedStep[] = parts.map(([id, rest]) => ({ id, label: LABELS[id], ...rest }));
   return { steps, active: firstOpen(steps) };

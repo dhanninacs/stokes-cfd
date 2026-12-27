@@ -48,8 +48,9 @@ export function sizeText(bytes: number): string {
 /** One drop-down option's text: the label, its size, and whether it is here or fits the GPU. */
 export function optionText(m: LocalModel, gpu: number | null): string {
   const where = m.installed ? "downloaded" : sizeText(m.size);
-  const fit = gpu === null ? "" : m.fits ? "" : ` - needs ~${m.vram} GB GPU`;
-  return `${m.label} (${where}${fit})`;
+  const fit = gpu === null ? "" : m.fits ? "" : ` · needs ~${m.vram} GB GPU`;
+  // A label may carry its own brackets ("Qwen 3.5 4B (compact)"): a second pair read "(compact) (3.0 GB)".
+  return `${m.label} · ${where}${fit}`;
 }
 
 export function progressText(d: Download | null): string {

@@ -142,6 +142,12 @@ describe("the flow strip's steps", () => {
 
   const SETUP_DONE = { tree: tree({ parts: PIPE, domainPart: "p1", region: { material: "mat1" } }), setup: READY };
 
+  it("a boundary left with no faces keeps the boundaries step open, though the check calls the set-up ready", () => {
+    const finding = { code: "setup.empty_tag", severity: "warning", message: "the tag of /regions/fluid/boundaries/inlet holds no faces", suggestion: "pick faces for it, or delete the boundary", nodes: ["b1"], fix: { action: "condition.edit" } };
+    const view = guidedView(input({ ...SETUP_DONE, setup: { ...READY, findings: [finding] } as SetupCheck }));
+    expect(view.steps[2]).toMatchObject({ state: "attention", hint: "A boundary has no faces: pick them or delete it" });
+  });
+
   it("meshing is running, a made mesh is done with its cell count, a stale one needs attention", () => {
     expect(guidedView(input({ ...SETUP_DONE, meshPhase: "running" })).steps[3]).toMatchObject({ state: "running" });
     const done = guidedView(input({ ...SETUP_DONE, meshPhase: "done", meshCells: 123456 }));
@@ -175,6 +181,12 @@ describe("the flow strip's steps", () => {
     // The optional step is never the one the app opens by itself.
     expect(all.steps[6]).toMatchObject({ id: "optimise", state: "todo" });
     expect(all.active).toBe("results");
+  });
+
+  it("results of a run the set-up has moved past can be shown, and say they are old", () => {
+    const old = { ...SETUP_DONE, meshPhase: "done" as const, meshCells: 10, runs: [{ state: "done" as const, stale: true, iterations: 5, converged: true }] };
+    expect(guidedView(input(old)).steps[5]).toMatchObject({ state: "todo", hint: "Show the last run's fields" });
+    expect(guidedView(input({ ...old, resultsLoaded: true, fieldChosen: true })).steps[5]).toMatchObject({ state: "attention", hint: "From an earlier set-up: run again" });
   });
 
   describe("the optional Optimise step", () => {

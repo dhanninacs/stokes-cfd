@@ -91,6 +91,7 @@ reproducing the same project state.
 | `run.cancel` | `run?` | no | `{cancelled}` |
 | `run.status` | `run?` | no | the record, plus the live step and fraction, `p_mean_pa` beside an incompressible `p_mean`, and while it runs `pace: {rate, remaining, basis, iterations_left}` and `diverged` (its residuals are no longer numbers or its mass balance is lost; the solver itself goes on) |
 | `run.compare` | `runs` (2 to 4 ids) | no | `{runs, rows: [{key, label, stream, units, values, change}]}`: pressure drop, flows, temperatures, heat, iterations and time side by side |
+| `compare.sources`, `compare.cut`, `compare.page` | see ADR-0074 | no | Two meshes or runs at one plane, flat: the picture beside `run.compare`'s numbers, or one HTML file (`GET /api/compare/page` downloads it) |
 | `run.diagnose` | `run?` | no | `{run, loading, cause, diverged, message, evidence, fixes: [{id, label, detail, configure}]}`: why a run went wrong, with the `values` of a `solve.configure` that help |
 | `run.list` | — | no | `{runs: [...]}`, newest first |
 | `run.log` | `run?`, `lines?` (1..5000) | no | `{step, lines, truncated}` |

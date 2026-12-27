@@ -12,7 +12,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { LoaderCircle } from "lucide-react";
 import { Button, Switch } from "../../components/ui";
 import { cancelMesh, generateMesh, useGenerateState, useMeshContext } from "../../panels/meshRun";
-import { followsShape } from "../../panels/mesherKinds";
+import { followsShape, isImportedMesh } from "../../panels/mesherKinds";
 import { cancelState, findMeshNodes, formatCount, formatSeconds, isActive, keptMeshes, phaseNow, progressOf, qualityRows, readResult, stateLine } from "../../panels/meshPanelModel";
 import { kCells } from "../../panels/meshReadout";
 import { useStore } from "../../state/store";
@@ -22,7 +22,10 @@ import { ErrorLine, Note } from "../controls";
 import CaseMeshCard from "./CaseMeshCard";
 import FinenessSlider from "./FinenessSlider";
 import MeshMore from "./MeshMore";
+import { CompareMeshes } from "../../panels/MeshPicker";
+import FillPicker from "../../panels/FillPicker";
 import TwoDControls from "../../panels/TwoDControls";
+import MeshAdvice from "../../panels/MeshAdvice";
 import MeshGradeLines from "../../panels/MeshGradeLines";
 import MeshPreparing from "../../panels/MeshPreparing";
 import { baseSizeOf, chooseMeshResult, configureMesh, coresOf, layersOf, mesherOf, setMeshCores, setMesher } from "../commands";
@@ -94,6 +97,7 @@ export default function MeshCard({ step }: { step: GuidedStep }) {
   const fast = settings?.params.speed === "fast";
   const meshers = useMeshContext((c) => c.meshers);
   const mesherId = mesherOf(settings) ?? "blockmesh";
+  const imported = isImportedMesh(mesherId);
   const mesherInfo = meshers.find((m) => m.id === mesherId) ?? null;
   const noLayers = layersNotice(mesherInfo, layers);
   // The meshes kept, one per mesher (ADR-0034): a choice only when there is more than one.
@@ -142,6 +146,7 @@ export default function MeshCard({ step }: { step: GuidedStep }) {
           ))}
         </select>
       </label>
+      <FillPicker settings={settings} mesher={mesherId} disabled={action.busy || active} configure={(values) => void action.run(() => configureMesh(values))} />
       {kept.length > 0 && (
         <label className="guided-field">
           <span>Mesh to use</span>
@@ -165,27 +170,32 @@ export default function MeshCard({ step }: { step: GuidedStep }) {
           </select>
         </label>
       )}
-      {!followsShape(mesherId) && <Note tip="blockMesh fills the bounding box; snappyHexMesh, the cfMesh types and Gmsh follow the part's surfaces.">Meshes the bounding box, not the shape</Note>}
-      <FinenessSlider box={box} baseSize={baseSize} disabled={action.busy || active} onCommit={(size) => void action.run(() => configureMesh({ base_size: size }))} />
-      {baseSize !== null && (
+      {kept.length > 0 && <CompareMeshes kept={kept} />}
+      {imported && <Note tip="The cells, layers and named zones are the file's. Choose another mesher to make new cells.">Uses the imported mesh as it is</Note>}
+      {!imported && !followsShape(mesherId) && <Note tip="blockMesh fills the bounding box; snappyHexMesh, the cfMesh types and Gmsh follow the part's surfaces.">Meshes the bounding box, not the shape</Note>}
+      {!imported && <MeshAdvice disabled={action.busy || active} action={action} />}
+      {!imported && <FinenessSlider box={box} baseSize={baseSize} disabled={action.busy || active} onCommit={(size) => void action.run(() => configureMesh({ base_size: size }))} />}
+      {!imported && baseSize !== null && (
         <Note>
           {level === null ? "Custom size" : WORDS[level]} · {lengthText(baseSize)} cells{estimate !== "" && !done ? ` · ${estimate}` : ""}
         </Note>
       )}
-      <Switch
-        checked={layers > 0}
-        label="Boundary layers"
-        description={layers > 0 ? `${layers} layers on every wall` : "Thin cells along the walls"}
-        disabled={action.busy || active || (noLayers !== null && layers === 0)}
-        onChange={(on) => void action.run(() => configureMesh({ layers: on ? SWITCH_LAYERS : 0 }))}
-      />
-      {noLayers !== null && (
+      {!imported && (
+        <Switch
+          checked={layers > 0}
+          label="Boundary layers"
+          description={layers > 0 ? `${layers} layers on every wall` : "Thin cells along the walls"}
+          disabled={action.busy || active || (noLayers !== null && layers === 0)}
+          onChange={(on) => void action.run(() => configureMesh({ layers: on ? SWITCH_LAYERS : 0 }))}
+        />
+      )}
+      {!imported && noLayers !== null && (
         <Note tip={noLayers.tip} data-ws="guided-mesh-no-layers">
           {noLayers.text}
         </Note>
       )}
-      <TwoDControls settings={settings} disabled={action.busy || active} configure={(values) => void action.run(() => configureMesh(values))} />
-      <label className="guided-field">
+      {!imported && <TwoDControls settings={settings} disabled={action.busy || active} configure={(values) => void action.run(() => configureMesh(values))} />}
+      {!imported && <label className="guided-field">
         <span>Cores</span>
         <input
           className="field"
@@ -204,7 +214,7 @@ export default function MeshCard({ step }: { step: GuidedStep }) {
           }}
           data-ws="guided-mesh-cores"
         />
-      </label>
+      </label>}
       {mesherId === "snappy" && (
         <Switch
           checked={fast}

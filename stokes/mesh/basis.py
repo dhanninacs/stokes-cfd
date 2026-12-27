@@ -96,7 +96,7 @@ def _follows_surfaces(snap: MeshSnapshot) -> bool:
     """
     from stokes.mesh.model import SURFACE_MESHERS
 
-    return str(getattr(snap, "mesher", "")) in SURFACE_MESHERS
+    return str(getattr(snap, "mesher", "")) in (*SURFACE_MESHERS, "file")
 
 
 def mesh_basis(snap: MeshSnapshot, driver_version: str, engine: str) -> str:
@@ -130,6 +130,9 @@ def mesh_basis(snap: MeshSnapshot, driver_version: str, engine: str) -> str:
         # fields, none of which those controls touch.
         "body_mesh": dict(getattr(snap, "body_mesh", {}) or {}),
     }
+    controls = dict(getattr(snap, "controls", {}) or {})
+    if controls:
+        obj["controls"] = controls  # ADR-0070: only when a finer setting is on
     two_d = dict(getattr(snap, "two_d", {}) or {})
     if two_d:
         # **Only when 2D is on** (ADR-0031), so a 3D project's basis is the one it always had.
@@ -170,6 +173,16 @@ def mesh_basis_parts(snap: MeshSnapshot, driver_version: str, engine: str) -> di
     inner = [zone.basis() for zone in getattr(snap, "inner_zones", ()) or ()]
     if inner:
         geometry["inner_zones"] = inner  # ADR-0057; only when a zone lies inside the flow
+    apart = [
+        {"name": z.name, "part": z.part, "mesher": str(b.mesher), "layers": dict(b.layer_counts)}
+        for z, b in zip(
+            getattr(snap, "zones", ()) or (), getattr(snap, "apart", ()) or (), strict=False
+        )
+    ]
+    if apart and getattr(snap, "shared_faces", False):
+        geometry["shared_faces"] = True
+    if apart:
+        geometry["bodies"] = apart  # only when each body is meshed on its own (ADR-0070)
     parts: dict[str, str] = {"geometry": _hash(geometry)}
 
     sizing: dict[str, Any] = {"base_size": snap.base_size, "max_cells": snap.max_cells}
@@ -188,8 +201,11 @@ def mesh_basis_parts(snap: MeshSnapshot, driver_version: str, engine: str) -> di
     parts["sizing"] = _hash(sizing)
 
     if surfaces:
+        # Only when a body is cut finer: the triangles changed though its shape did not.
+        detail = dict(getattr(snap, "surface_detail", {}) or {})
         parts["surface"] = _hash(
-            {
+            ({"surface_detail": detail} if detail else {})
+            | {
                 "surfaces": {str(s.name): str(s.file) for s in surfaces},
                 "features": [[str(f.file), int(f.level)] for f in getattr(snap, "features", ())],
                 # **`getattr` for the same reason as the levels**: the feature angle is on the
@@ -203,6 +219,10 @@ def mesh_basis_parts(snap: MeshSnapshot, driver_version: str, engine: str) -> di
     # being grown, so it does not hash - nothing about it reaches the dictionary. Without any
     # count nothing about layers reaches the dictionary either, so nothing about layers belongs
     # in the hash — and a hash of nothing would be a part that lies about what it covers.
+    # The finer settings (ADR-0070), only when one is on: a project without them keeps its basis.
+    controls_on = dict(getattr(snap, "controls", {}) or {})
+    if controls_on:
+        parts["sizing"] = _hash({"sizing": parts["sizing"], "controls": controls_on})
     counts = {name: count for name, count in getattr(snap, "layer_counts", {}).items() if count > 0}
     if counts:
         parts["layers"] = _hash(

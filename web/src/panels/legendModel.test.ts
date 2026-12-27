@@ -1,3 +1,4 @@
+import { decodeTint } from "../state/fieldLut";
 import { describe, expect, it } from "vitest";
 import { COLORMAPS } from "../state/colormap";
 import {
@@ -17,7 +18,7 @@ import {
   clampDigits,
   dropReadout,
   formatTickWith,
-  legendLabels,
+  legendMarks,
   legendOf,
   rangeModeOf,
   setFormat,
@@ -54,7 +55,8 @@ describe("legendOf", () => {
     expect(legendOf(view())).toEqual({
       rangeMode: "auto",
       fullRange: false,
-      map: "viridis",
+      map: "aurora", // the speed's own: no map was chosen
+      auto: true,
       reverse: false,
       format: "auto",
       digits: 3,
@@ -74,13 +76,19 @@ describe("legendOf", () => {
     expect(bad).toMatchObject({ map: "viridis", format: "auto", placement: "right", digits: 3, bands: 0 });
   });
 
+  it("follows the field drawn until a map is chosen, then keeps the choice for every field", () => {
+    expect(legendOf(view({ field: "p" }))).toMatchObject({ map: "iceburn", auto: true });
+    expect(legendOf(view({ field: "p" }), "T")).toMatchObject({ map: "ember", auto: true });
+    expect(legendOf(view({ field: "p", map: "turbo" }), "T")).toMatchObject({ map: "turbo", auto: false });
+  });
+
   it("limits bands to what can be drawn", () => {
     expect(legendOf(view({ bands: 99 })).bands).toBe(32);
     expect(legendOf(view({ bands: 8.7 })).bands).toBe(8);
   });
 
   it("answers the colour map table for a view", () => {
-    expect(viewColormap(view())).toBe(COLORMAPS.viridis);
+    expect(viewColormap(view())).toBe(COLORMAPS.aurora);
     expect(viewColormap(view({ map: "coolwarm" }))).toBe(COLORMAPS.coolwarm);
   });
 });
@@ -88,8 +96,11 @@ describe("legendOf", () => {
 describe("the view reducers", () => {
   it("change only the field they own and return the same object for no change", () => {
     const v = view();
-    expect(setMap(v, "viridis")).toBe(v);
+    expect(setMap(v, null)).toBe(v);
     expect(setMap(v, "turbo")).toEqual({ ...v, map: "turbo" });
+    // Choosing the map the field would get anyway is still a choice: another field then keeps it.
+    expect(setMap(v, "aurora").map).toBe("aurora");
+    expect(legendOf(setMap(view({ map: "turbo" }), null)).auto).toBe(true);
     expect(setMap(v, "rainbow" as never)).toBe(v);
     expect(setReverse(v, false)).toBe(v);
     expect(setReverse(v, true).reverse).toBe(true);
@@ -276,9 +287,34 @@ describe("formatTickWith", () => {
     expect(formatTickWith(1, "fixed", 40)).toBe("1.00000000");
   });
 
-  it("labels the legend highest first, in the view's format", () => {
-    expect(legendLabels({ min: 0, max: 1 }, view(), 5)).toEqual(["1", "0.75", "0.5", "0.25", "0"]);
-    expect(legendLabels({ min: 0, max: 1 }, view({ format: "fixed", digits: 1 }), 3)).toEqual(["1.0", "0.5", "0.0"]);
+  const marks = (min: number, max: number, part: Partial<ResultsView> = {}) => legendMarks({ min, max }, view(part));
+
+  it("labels a smooth legend at round values between its exact ends, highest first", () => {
+    expect(marks(0, 2.16).map((m) => m.text)).toEqual(["2.16", "1.5", "1", "0.5", "0"]);
+    expect(marks(-20, 80).map((m) => m.text)).toEqual(["80", "60", "40", "20", "0", "-20"]);
+    const at = marks(0, 2.16);
+    expect(at[0]!.at).toBe(1);
+    expect(at[1]!.at).toBeCloseTo(1.5 / 2.16, 9);
+    expect(at[4]!.at).toBe(0);
+  });
+
+  it("leaves out a round value whose label would touch an end's", () => {
+    const at = marks(0.02, 1.01).map((m) => m.at);
+    for (let i = 1; i < at.length; i++) expect(at[i - 1]! - at[i]!).toBeGreaterThan(0.085);
+  });
+
+  it("writes them in the view's format", () => {
+    expect(marks(0, 1, { format: "fixed", digits: 1 }).map((m) => m.text)).toEqual(["1.0", "0.8", "0.6", "0.4", "0.2", "0.0"]);
+  });
+
+  it("labels a banded legend at its band edges, evenly", () => {
+    const four = marks(0, 1, { bands: 4 });
+    expect(four.map((m) => m.text)).toEqual(["1", "0.75", "0.5", "0.25", "0"]);
+    expect(four.map((m) => m.at)).toEqual([1, 0.75, 0.5, 0.25, 0]);
+  });
+
+  it("answers finite labels for a range with no width", () => {
+    for (const m of marks(3, 3)) expect(Number.isFinite(m.at) && m.text === "3").toBe(true);
   });
 });
 
@@ -321,10 +357,10 @@ describe("patchTint with a map", () => {
 
   it("tints with viridis unless another map is given", () => {
     const plain = patchTint(values, { min: 0, max: 10 }, 2);
-    expect(Array.from(plain!.subarray(0, 3))).toEqual([71, 1, 85]);
+    expect(decodeTint(plain!, 0).slice(0, 3)).toEqual([71, 1, 85]);
     const magma = patchTint(values, { min: 0, max: 10 }, 2, 0, "magma");
-    expect(Array.from(magma!.subarray(0, 3))).toEqual([0, 0, 4]);
+    expect(decodeTint(magma!, 0).slice(0, 3)).toEqual([0, 0, 4]);
     const flipped = patchTint(values, { min: 0, max: 10 }, 2, 0, "magma", true);
-    expect(Array.from(flipped!.subarray(0, 3))).toEqual([252, 253, 191]);
+    expect(decodeTint(flipped!, 0).slice(0, 3)).toEqual([252, 253, 191]);
   });
 });

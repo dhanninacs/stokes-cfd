@@ -4,7 +4,9 @@ The same on the GPU is ``test_fast_safety_gpu.py``."""
 
 from __future__ import annotations
 
+import gc
 import math
+import weakref
 
 import numpy as np
 import pytest
@@ -12,7 +14,7 @@ import pytest
 from stokes.fast import health
 from stokes.fast.case import FastCase
 from stokes.fast.errors import FastInvalid
-from stokes.fast.health import Health, instability, settling
+from stokes.fast.health import Health, acoustic_period, instability, ringing, settling
 from stokes.fast.ports import INLET, OUTLET, port_from_triangles
 from stokes.fast.wgsl import SEAM_TOLERANCE, classify_shader, compile_field, zone_fields
 from stokes.fast.zones import connected, disconnected
@@ -174,6 +176,53 @@ def test_a_core_filling_with_pressure_is_never_a_runaway() -> None:
     assert all(settling(b, draining[:i]) for i, b in enumerate(draining))
 
 
+def test_the_slowest_pressure_waves_period() -> None:
+    """Four times the longest side at 1 / sqrt(3) cells a step, whichever way the side points."""
+    assert acoustic_period(384, 96, 48) == acoustic_period(48, 384, 96) == 2661
+
+
+def _signs(decay: float, every: int, guard: int = 0, periods: int = 8) -> list[str]:
+    """The signs of a wave of period 1,000 steps that starts at 80 % and keeps ``decay`` of its
+    height each period, read every ``every`` steps."""
+    ok = {"dp": 1.0, "flow_in": 1.0, "swing": 0.01, "guard": guard, "cell_steps": 1e9}
+    watch, signs = Health(), []
+    for step in range(0, periods * 1000, every):
+        b = 0.8 * decay ** (step / 1000) * math.sin(2 * math.pi * step / 1000)
+        rings = watch.rings(step, b, 0, 1000)
+        sign = instability(**ok, flow_out=1.0 + b, before=list(watch.imbalances), rings=rings)
+        watch.judge(sign, b)
+        signs.append(sign)
+    return signs
+
+
+@pytest.mark.parametrize("every", [10, 37, 90, 240])
+def test_a_start_that_rings_down_is_no_runaway_however_often_it_is_read(every: int) -> None:
+    """The measured decay (0.46 a period), on a fast GPU's few frames a period and a slow one's
+    many: a slow GPU sees the climb to each peak in a window of frames (2026-12-24)."""
+    assert not any(_signs(0.46, every))
+
+
+@pytest.mark.parametrize("every", [10, 37, 90, 240])
+def test_an_oscillation_that_lasts_is_a_sign_after_two_periods(every: int) -> None:
+    for decay in (1.0, 1.1):
+        signs = _signs(decay, every)
+        first = signs.index("imbalance") * every
+        assert 2000 <= first <= 3300, (decay, first)
+
+
+def test_an_imbalance_with_the_guard_on_does_not_wait_for_the_ringing() -> None:
+    assert _signs(0.46, 90, guard=5).index("imbalance") * 90 < 200
+
+
+def test_a_change_starts_the_ringing_again() -> None:
+    watch = Health()
+    for step in range(0, 3000, 100):
+        watch.rings(step, 0.5, 0, 1000)
+    assert not watch.rings(3000, 0.5, 0, 1000)  # as large as a period ago: it does not die away
+    assert watch.rings(3100, 0.5, 3100, 1000)  # an edit: nothing can be told yet
+    assert ringing([], 0, 1000)
+
+
 def test_an_imbalance_that_keeps_or_grows_its_amplitude_is_a_sign() -> None:
     assert not settling(-0.4, [-0.3, -0.3, -0.35, -0.35])  # growing
     assert not settling(-0.4, [-0.4, -0.4, -0.4, -0.4])  # stuck
@@ -223,3 +272,32 @@ def test_a_stable_runs_frames_never_add_up_to_a_runaway(share: float) -> None:
     assert not any(
         watch.judge("guard" if every and i % every == 0 else "") for i in range(10 * health.WINDOW)
     )
+
+
+def test_a_stopped_run_gives_its_device_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    """wgpu's device is in a reference cycle, so only a collection frees it and its GPU memory."""
+    from stokes.fast import device as device_module
+    from stokes.fast.device import AdapterInfo
+    from stokes.fast.runner import FastRunner
+
+    class Device:
+        def __init__(self) -> None:
+            self.itself = self
+
+        def destroy(self) -> None: ...
+
+    held: list[weakref.ref[Device]] = []
+
+    def opened(_: str) -> tuple[Device, AdapterInfo]:
+        made = Device()
+        held.append(weakref.ref(made))
+        return made, AdapterInfo("a", "Vulkan", "IntegratedGPU", 1, False, "Vulkan:a")
+
+    monkeypatch.setattr(device_module, "open_device", opened)
+    monkeypatch.setattr(FastRunner, "_loop", lambda self, device: None)
+    gc.disable()  # so that nothing but the runner can have collected it
+    try:
+        FastRunner(lambda *_a, **_k: None)._run()
+        assert held[0]() is None
+    finally:
+        gc.enable()

@@ -62,6 +62,13 @@ class CommandContext:
 
     session: Session
     journal_extra: dict[str, Any] = field(default_factory=dict)  # Any: JSON
+    #: False when the work goes on in the background as commands of their own, each journaled.
+    journaled: bool = True
+
+    @property
+    def caller(self) -> str:
+        """Who called the command (:mod:`stokes.api.caller`)."""
+        return self.session.caller
 
     def record(self, **extra: Any) -> None:  # Any: JSON
         """Add generated values (ids, indexes) to the journal record so replay is exact."""
@@ -80,6 +87,11 @@ class CommandDef:
     mutates: bool = True
     requires_project: bool = True
     feature: str | None = None
+    #: Only the user may run it: an agent caller (:data:`stokes.api.caller.AGENTS`) is refused
+    #: . For commands that connect to, trust or set up a host or an engine.
+    human_only: bool = False
+    #: One of the commands a case is built from: search ranks it first.
+    primary: bool = False
 
     def __post_init__(self) -> None:
         if not COMMAND_NAME_RE.match(self.name):
@@ -121,6 +133,8 @@ class CommandDef:
             "mutates": self.mutates,
             "requires_project": self.requires_project,
             "feature": self.feature,
+            "human_only": self.human_only,
+            "primary": self.primary,
             "input_schema": {
                 "type": "object",
                 "properties": {p.name: p.json_schema() for p in self.params},
@@ -283,6 +297,8 @@ def command(
     mutates: bool = True,
     requires_project: bool = True,
     feature: str | None = None,
+    human_only: bool = False,
+    primary: bool = False,
     into: CommandRegistry | None = None,
 ) -> Callable[[Handler], Handler]:
     """Register ``fn(ctx, **params)`` as a command."""
@@ -297,6 +313,8 @@ def command(
                 mutates,
                 requires_project,
                 feature,
+                human_only,
+                primary,
             ),
             replace=True,
         )

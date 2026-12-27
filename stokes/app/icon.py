@@ -98,7 +98,10 @@ def set_app_user_model_id(app_id: str = APP_USER_MODEL_ID) -> bool:
     try:
         import ctypes
 
-        result = int(ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(app_id))
+        # getattr: windll exists only on Windows. `_platform_is` checked that at run time (tests
+        # set it), and mypy checking for another platform must not read it.
+        windll = getattr(ctypes, "windll")  # noqa: B009
+        result = int(windll.shell32.SetCurrentProcessExplicitAppUserModelID(app_id))
     except Exception:  # no ctypes, no shell32 or a bad call: the taskbar keeps Python's icon
         log.warning(
             "the taskbar identity could not be set", extra=fields(app_id=app_id), exc_info=True

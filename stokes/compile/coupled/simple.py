@@ -18,12 +18,19 @@ with three changes, and the same directory still runs under `foamRun` for a comp
   heat-flux wall is a `fixedGradient` of `q/kappa`, the flux the passive equation's
   `alphaEff*grad(T)` carries once multiplied by `rho*cp`.
 
+**A transient run** (coupledSimpleFoam's transient mode, FoamWin win.14 and later; its USAGE.md
+4.9) writes `transient yes` in `COUPLED` with `TRANSIENT_OUTER_CORRECTORS` coupled solves a step
+and `ddtCorr`, and leaves out the steady loop's `nOuterIterations` and `residualControl`; the time
+step, end time and writing are the `of14` case's `controlDict`, and the time scheme its `Euler`.
+The solver takes a fixed step only, and the GPU engine (gpuSimpleFoam's coupled mode) is steady.
+
 The steps are `coupledSimpleFoam` (decomposed, over MPI and reconstructed when `cores > 1`), then
 `foamPostProcess -latestTime`: the solver never calls the `controlDict` functions (its loop is not
 `Time::run()`), so the run's flow and pressure monitors are evaluated on the final fields
 afterwards, from the same functions an `of14` run uses.
 
-Refused by name, before a file is written: a transient run, a 3D mesh above `DIRECT_MAX_CELLS_3D`
+Refused by name, before a file is written: a transient run on the GPU engine or with an adaptive
+time step, a 3D mesh above `DIRECT_MAX_CELLS_3D`
 on one core (the serial direct solver's measured limit), gravity with energy on (no buoyancy), and
 anything the `of14` writer refuses. A host whose coupledSimpleFoam has no PETSc (FoamWin) refuses
 a parallel run in the agent.
@@ -98,6 +105,11 @@ PETSC_OPTIONS = " ".join(
     )
 )
 
+#: Coupled p-U solves per time step in a transient run. Two held the Schäfer-Turek shedding within
+#: 0.1 % of three at a step five times larger than PISO's (coupledSimpleFoam USAGE.md 4.9), and the
+#: solver's own heatedDuct check used two as well.
+TRANSIENT_OUTER_CORRECTORS = 2
+
 #: The incompressible writer this one builds on, and the engine id it is written for.
 _BASE_ENGINE = "of14.incompressibleFluid"
 
@@ -138,7 +150,7 @@ def steps(snap: SolveSnapshot) -> list[dict[str, Any]]:
                 "argv": [GPU_APPLICATION],
                 "timeout_s": 7200,
                 "parse": "foamRun",
-                "parse_params": {"end_time": snap.iterations},
+                "parse_params": {"end_time": _end(snap)},
             },
             {
                 "name": "monitors",
@@ -156,7 +168,7 @@ def steps(snap: SolveSnapshot) -> list[dict[str, Any]]:
             **({"ranks": snap.cores} if snap.cores > 1 else {}),
             "timeout_s": 7200,
             "parse": "foamRun",
-            "parse_params": {"end_time": snap.iterations},
+            "parse_params": {"end_time": _end(snap)},
         }
     )
     if snap.cores > 1:
@@ -171,6 +183,11 @@ def steps(snap: SolveSnapshot) -> list[dict[str, Any]]:
     return run
 
 
+def _end(snap: SolveSnapshot) -> float:
+    """Where the run's progress ends: the end time of a transient run, else the iterations."""
+    return snap.end_time if snap.transient else snap.iterations
+
+
 def basis(snap: SolveSnapshot) -> str:
     """This writer's part of the run basis."""
     return f"{WRITER_VERSION}:{snap.engine}:{snap.turbulence}"
@@ -183,11 +200,17 @@ def validate(snap: SolveSnapshot) -> None:
             f"engine {snap.engine!r} is not written by the coupled writer",
             details={"code": "compile.unsupported", "engine": snap.engine},
         )
-    if snap.transient:
+    if snap.transient and is_gpu(snap):
         raise CompileUnsupported(
-            "coupledSimpleFoam is steady-state only; turn Transient off, or use the "
-            "of14.incompressibleFluid engine for a transient run",
-            details={"code": "compile.unsupported", "engine": ENGINE, "transient": True},
+            "gpuSimpleFoam's coupled mode is steady-state only; turn Transient off, or choose "
+            "coupled.simple (CPU) or gpu.pimple for a transient run",
+            details={"code": "compile.unsupported", "engine": GPU_ENGINE, "transient": True},
+        )
+    if snap.transient and snap.max_courant > 0:
+        raise CompileUnsupported(
+            "coupledSimpleFoam takes a fixed time step; set Max Courant to 0 and choose the step, "
+            "or use the of14.incompressibleFluid engine for an adaptive one",
+            details={"code": "compile.unsupported", "engine": ENGINE, "max_courant": True},
         )
     if (
         not is_gpu(snap)
@@ -267,6 +290,8 @@ def prandtl(snap: SolveSnapshot) -> float:
 
 def coupled_dict(snap: SolveSnapshot) -> Dict:
     """`COUPLED`: the outer loop, the backend, the pressure level, the convergence, the energy."""
+    if snap.transient:
+        return _transient_coupled_dict(snap)
     residuals = [Entry("U", snap.residual_target), Entry("p", snap.residual_target)]
     if snap.energy:
         residuals.append(Entry("T", snap.residual_target))
@@ -298,6 +323,30 @@ def coupled_dict(snap: SolveSnapshot) -> Dict:
             Entry("Prt", 0.85),
         ]
     entries.append(Entry("residualControl", Dict(tuple(residuals))))
+    return Dict(tuple(entries))
+
+
+def _transient_coupled_dict(snap: SolveSnapshot) -> Dict:
+    """`COUPLED` for a time loop: correctors a step, OpenFOAM's flux correction, the backend.
+
+    No tolerances: with none set each corrector solves to 1e-4 of its own initial residual, and on
+    PETSc the field split falls back to the block AMG by itself (USAGE.md 4.9); the steady run's
+    pseudo-time damping and adaptive tolerance are for the outer loop this mode does not have.
+    """
+    entries: list[Entry] = [
+        Entry("transient", Word("yes")),
+        Entry("nOuterCorrectors", TRANSIENT_OUTER_CORRECTORS),
+        Entry("ddtCorr", Word("yes")),
+        Entry("linearSolver", Word("PETSc" if snap.cores > 1 else "SparseLU")),
+        Entry("pRefCell", 0),
+        Entry("pRefValue", 0),
+    ]
+    if snap.energy:
+        entries += [
+            Entry("solveEnergy", Word("yes")),
+            Entry("Pr", prandtl(snap)),
+            Entry("Prt", 0.85),
+        ]
     return Dict(tuple(entries))
 
 
@@ -368,7 +417,9 @@ def fv_schemes(snap: SolveSnapshot) -> Dict:
     """The `of14` steady schemes, with the coupled assembly's stress terms and `div(phi,T)`."""
     from stokes.compile import of14
 
-    base = of14._fv_schemes(dataclasses.replace(snap, engine=_BASE_ENGINE, energy=False))
+    # The gradients for tetrahedra were measured with foamRun only
+    plain = dataclasses.replace(snap, engine=_BASE_ENGINE, energy=False, tetrahedral=False)
+    base = of14._fv_schemes(plain)
     extra = [
         Entry("div((nu*dev2(T(grad(U)))))", Raw("Gauss linear")),
         Entry("div(devTauCorrFlux)", Raw("Gauss linear")),

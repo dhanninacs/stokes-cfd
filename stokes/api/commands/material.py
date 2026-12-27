@@ -68,7 +68,7 @@ if TYPE_CHECKING:
     from stokes.api.session import Session
     from stokes.model import Node, Project
     from stokes.physics.materials.catalogue import MethodSpec
-    from stokes.physics.materials.evaluate import Definition
+    from stokes.physics.materials.evaluate import Definition, State
     from stokes.physics.materials.library import FitOutcome, LibraryState
     from stokes.physics.materials.methods import Array
     from stokes.physics.materials.service import MaterialsService
@@ -374,6 +374,25 @@ def material_providers(
             "made from a built-in record (water_liquid, air, aluminium) at its T_ref.",
         ),
         ParamDef("description", "string", required=False, default=""),
+        ParamDef(
+            "properties",
+            "object",
+            required=False,
+            description="Your own values in place of the template's, by property: a quantity for a "
+            'constant ("870 [kg/m**3]"); {"method", "params", "valid_min", "valid_max"} for a '
+            'law (material.methods); or measured points to fit, {"x": [20, 60], "values": [85, '
+            '19], "units": {"x": "degC", "values": "mPa*s"}} (as material.fit_data takes them).',
+        ),
+        ParamDef(
+            "T_ref", "any", required=False, description="Default the template's. " + QUANTITY_HELP
+        ),
+        ParamDef("p_ref", "any", required=False, description="Default 101325 Pa. " + QUANTITY_HELP),
+        ParamDef(
+            "T_min", "any", required=False, description="Default the template's. " + QUANTITY_HELP
+        ),
+        ParamDef(
+            "T_max", "any", required=False, description="Default the template's. " + QUANTITY_HELP
+        ),
         NODE_ID,
     ),
 )
@@ -383,11 +402,17 @@ def material_create(
     kind: str = "fluid",
     template: str | None = None,
     description: str = "",
+    properties: dict[str, Any] | None = None,  # Any: JSON, checked by material_data.entries
+    T_ref: Any = None,  # noqa: N803 - the contract's parameter name; Any: a quantity
+    p_ref: Any = None,  # Any: a quantity in any accepted form
+    T_min: Any = None,  # noqa: N803 - Any: a quantity in any accepted form
+    T_max: Any = None,  # noqa: N803 - Any: a quantity in any accepted form
     node_id: str | None = None,
 ) -> dict[str, Any]:  # Any: JSON
-    """Create a material under /physics/materials with its property children, from a template
-    made from the built-in catalogue (constant values, an ideal-gas density for a gas), as one
-    undo step."""
+    """Create a material under /physics/materials with its property children, as one undo step:
+    from a template made from the built-in catalogue (constant values, an ideal-gas density for a
+    gas), with your own values, laws or measured points for any of its properties."""
+    from stokes.api.commands.material_data import entries
     from stokes.physics.materials import authoring
 
     if kind not in MATERIAL_KINDS:
@@ -407,18 +432,27 @@ def material_create(
     _service(ctx)
     _emit_group(ctx.session, authoring.ensure_materials_group(project))
     spec = authoring.template(chosen)
+    asked = {"T_ref": T_ref, "p_ref": p_ref, "T_min": T_min, "T_max": T_max}
+    state = {
+        "p_ref": 101325.0,
+        **spec["state"],
+        **{k: v for k, v in _state_inputs(project, asked).items() if v is not None},
+    }
+    held, metas = entries(project, kind, spec["properties"], dict(properties or {}), state)
     params = {
         "kind": kind,
         "source": "user",
         "provider": "none",
         "description": description,
         **spec["state"],
+        **{key: value for key, value in asked.items() if value is not None},
     }
     cmd = authoring.create_command(
         name,
         kind,
         params,
-        spec["properties"],
+        held,
+        metas=metas,
         node_id=node_id,
         material_meta={"template": {"name": chosen, "record": spec["record"]}},
     )
@@ -1353,6 +1387,8 @@ def material_evaluate(
         _library_values(ctx, node, kinds, grid, pressure) if source != "method" else ({}, [])
     )
     result = _evaluated(project, kinds, definitions, by_method, library, missing)
+    for kind, entry in result.items():
+        entry["data"] = _measured_points(node, kind, definitions[kind], state, sweep)
     return {
         "material": node.id,
         "path": node.path,
@@ -1365,6 +1401,32 @@ def material_evaluate(
         "source": source,
         "properties": result,
     }
+
+
+def _measured_points(
+    node: Node, kind: str, definition: Definition, state: State, sweep: str
+) -> dict[str, Any] | None:  # Any: JSON
+    """The points a property was fitted to, with how far its present method is from them; None
+    when it has none on this axis."""
+    import numpy as np
+
+    from stokes.physics.materials.fit_data import deviation, evaluated, points
+
+    child = node.child(kind)
+    held = child.meta.get("data") if child is not None else None
+    if not isinstance(held, dict) or held.get("sweep") != sweep:
+        return None
+    entry: dict[str, Any] = {"x": held["x"], "values": held["values"]}  # Any: JSON
+    entry["source"] = held.get("source", "")
+    try:
+        data = points(kind, held["x"], held["values"], state, sweep)
+        params = {**definition.values, **{k: list(v) for k, v in definition.arrays.items()}}
+        worst, rms = deviation(evaluated(data, definition.method, params, data.x), data.y)
+    except StokesError:
+        return entry
+    if np.isfinite(worst) and np.isfinite(rms):
+        entry |= {"max_rel_err": worst, "rms_rel_err": rms}
+    return entry
 
 
 def _evaluated(

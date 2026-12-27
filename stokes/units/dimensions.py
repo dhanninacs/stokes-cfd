@@ -85,6 +85,7 @@ DIMENSIONS: dict[str, Dimension] = {
         _dim("sutherland_coefficient", "kg/(m*s*K**0.5)", "kg/(m*s*K**0.5)", "kg/(m*s*K**0.5)"),
         # Body zones (ADR-0057).
         _dim("power_density", "W/m**3", "W/m**3", "BTU/(h*ft**3)"),
+        _dim("thermal_conductance", "W/K", "W/K", "BTU/(h*delta_degF)"),
         _dim("inverse_length", "1/m", "1/m", "1/ft"),
         _dim("inverse_area", "1/m**2", "1/m**2", "1/ft**2"),
         _dim("surface_tension", "N/m", "N/m", "lbf/ft"),

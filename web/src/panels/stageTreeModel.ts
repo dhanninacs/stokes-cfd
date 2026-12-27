@@ -21,6 +21,7 @@
 import { varyingOf } from "./timeProfileModel";
 import type { ConditionKind, NodeStatus, NodeSummary, SetupCheck } from "../api/types";
 import { inUseParams, saysSomething } from "./conditions";
+import { optionWords } from "./boundaryTogether";
 import { fieldLabel, fieldUnits, formatTick, type ResultsLive } from "./fieldsModel";
 import { findSolverSettings, formatResidual } from "./runPanelModel";
 import { findMeshNodes, formatCount, isStale, readResult } from "./meshPanelModel";
@@ -290,7 +291,7 @@ export function boundaryRow(node: NodeSummary, kinds: readonly ConditionKind[]):
   const shown = node.displays?.[pick.name];
   const raw = node.params[pick.name];
   const dflt = pick.schema.default;
-  const value = typeof shown === "string" && shown !== "" ? shown : typeof raw === "string" ? raw : typeof raw === "number" ? formatTick(raw) : typeof dflt === "string" ? dflt : "";
+  const value = typeof shown === "string" && shown !== "" ? shown : typeof raw === "string" ? optionWords(pick.name, raw) : typeof raw === "number" ? formatTick(raw) : typeof dflt === "string" ? optionWords(pick.name, dflt) : "";
   // A value that varies in time (ADR-0022 addendum 2026-11-24) says so instead of its constant.
   const varies = varyingOf(node).includes(pick.name);
   const said = varies ? "varies" : value;

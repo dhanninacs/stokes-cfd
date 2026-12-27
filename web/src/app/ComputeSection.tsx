@@ -329,7 +329,7 @@ export default function ComputeSection() {
                       disabled={!install.supported}
                       onChange={() => current && setChosen((was) => ({ ...was, [current.name]: install.id }))}
                     />
-                    <span className="flex-1">
+                    <span className="min-w-0 flex-1">
                       <span className={install.supported ? "" : "muted"}>
                         {install.project} {install.version}
                         {install.flavour === "com" ? " (ESI)" : ""}

@@ -277,6 +277,7 @@ def run_monitors_at(ctx: CommandContext, time: float, run: str | None = None) ->
 
 @command(
     "results.streams",
+    primary=True,  # a step a case is built from
     params=(
         ParamDef("run", "string", required=False, description="The run; default: the current one."),
         ParamDef(
@@ -303,7 +304,7 @@ def results_streams(
     opening's own direction (the module's sign convention)."""
     from stokes.api.commands.run import _store
     from stokes.engines.free_surface import FREE_SURFACE_ENGINES
-    from stokes.run.pressure import KINEMATIC_ENGINES, PASCAL, known_density
+    from stokes.run.pressure import PASCAL, known_density
 
     store = _store(ctx)
     status = store.status(run)
@@ -322,12 +323,9 @@ def results_streams(
         )
     project = ctx.session.require_project()
     openings = _openings(project)
-    # **An incompressible engine reports a volume flow and p/rho**, the coupled ones with their
-    # passive temperature too: called kg/s and Pa, a water stream's duty was a thousand times too
-    # small. Several regions are the multi-region writer's case and read as before.
-    kinematic = str(status.get("engine") or "") in KINEMATIC_ENGINES and len(openings) < 2
-    volume = kinematic or str(status.get("engine") or "") in FREE_SURFACE_ENGINES
     density = known_density(store.record(str(status.get("id") or "") or None))
+    kinematic = density_free(project, str(status.get("engine") or ""), density)
+    volume = kinematic or str(status.get("engine") or "") in FREE_SURFACE_ENGINES
     energy = str(status.get("engine") or "") != "of14.incompressibleFluid"
     streams: list[dict[str, Any]] = []
     for region, found in openings.items():
@@ -358,6 +356,22 @@ def results_streams(
             "heat": "W",
         },
     }
+
+
+def density_free(project: Any, engine: str, density: float | None = None) -> bool:
+    """Whether a run reports a volume flow and p/rho instead of a mass flow and Pa.
+
+    The incompressible engines do, the coupled ones with their passive temperature too: called kg/s
+    and Pa, a water stream's duty was a thousand times too small. **With several regions they
+    report a mass flow and Pa**, as the multi-region writer's case does, and a flow with a solid is
+    several: counting the flows alone left such a run without its heat (2026-12-26). A run of
+    several has no one ``density`` on its record."""
+    from stokes.mesh.conjugate import region_bodies
+    from stokes.run.pressure import KINEMATIC_ENGINES
+
+    if engine not in KINEMATIC_ENGINES or len(_openings(project)) > 1:
+        return False
+    return density is not None or len(region_bodies(project)) < 2
 
 
 def _of_volume_flow(stream: dict[str, Any], density: float | None) -> dict[str, Any]:

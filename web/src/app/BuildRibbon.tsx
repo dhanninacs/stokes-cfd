@@ -27,13 +27,17 @@ import { useStore } from "../state/store";
 import { Tooltip } from "../components/Tooltip";
 import { Menu, type MenuItemSpec } from "../components/Menu";
 import { shortcutHint } from "../workspace/keymap";
-import { pickFamilies } from "./CreateMenu";
-import { createEntries, SKETCHER_ID, type CreateEntry } from "./createEntries";
-import { BUILD_KEYS, TOOL_ICONS, nextToCollapse } from "./buildTools";
+import { SKETCHER_ID, type CreateEntry } from "./createEntries";
+import { askForPick, useModelMode, withOnlyBody } from "./modelMode";
+import { modelEntries, type ModelMode } from "./modelTools";
+import { isSketchOperation } from "../state/implicitFields";
+import { BUILD_KEYS, COLLAPSE_ORDER, SOLID_COLLAPSE_ORDER, TOOL_ICONS, nextToCollapse } from "./buildTools";
 import { registerAction } from "./actions";
 import { operationOf } from "../panels/bodySteps";
 import { startSketch } from "./editOperation";
 import { ribbonClosesOnStage } from "./ribbonStage";
+import { startDirect } from "./directFeature";
+import Timeline from "./Timeline";
 import "./buildRibbon.css";
 
 useStore.subscribe((state, previous) => {
@@ -57,6 +61,8 @@ const GROUP_HINT: Record<string, string> = {
   pattern: "Copy one picked body in a row or around an axis",
   combine: "Combine two or more picked bodies made with Create: the first picked is kept, the others act on it",
   modify: "Offset or shell one picked body",
+  feature: "Change picked edges or faces: the body is made exact for it",
+  fluid: "The fluid inside or around the picked bodies, and the clean-up before meshing",
 };
 
 /** "Move (M)": a label with the chord of its `build.*` action, when it has one. */
@@ -66,14 +72,39 @@ function withKey(label: string, id: string): string {
   return key === undefined ? label : `${label} (${key})`;
 }
 
-/** Runs a tool: the sketcher (with its tool) or the operation card. */
+/** The hints that differ in Solid mode. */
+const SOLID_HINT: Record<string, string> = {
+  sketch: "Draw a profile on a picked flat face or on a sketch plane, then pull it, join it or cut with it",
+  shape: "Add an exact solid, or join it to or cut it from the picked bodies",
+  modify: "Change picked edges, faces or a body",
+  field: "Read the picked solid as a field: lattices and offsets, and back to a solid",
+  transform: "Move, rotate, mirror or scale the picked bodies",
+  combine: "Combine two or more picked bodies: the first picked is kept, the others act on it",
+};
+
+const MODES: ReadonlyArray<{ id: ModelMode; label: string; hint: string }> = [
+  { id: "solid", label: "Solid", hint: "Exact solids, as CAD programs exchange them (STEP)" },
+  { id: "implicit", label: "Implicit", hint: "Implicit bodies: blends, lattices and shape optimisation" },
+];
+
+/** Runs a tool: the sketcher (with its tool) or the operation card; one that lacks its pick asks for it. */
 function use(tool: CreateEntry): void {
-  if (!tool.enabled) return;
+  if (!tool.enabled) {
+    const ready = withOnlyBody(tool);
+    if (ready !== null) use(ready);
+    else askForPick(tool);
+    return;
+  }
   if (tool.id === SKETCHER_ID || tool.tool !== undefined) {
     startSketch(tool.tool);
     return;
   }
   if (tool.op === undefined) return;
+  if (tool.id === "solid-patch") {
+    startSketch("circle", "imprint");
+    return;
+  }
+  if (startDirect(tool)) return;
   useStore.getState().openOperation(tool.op, tool.params);
 }
 
@@ -91,6 +122,7 @@ function findEntry(groups: readonly CreateEntry[], id: string): CreateEntry | nu
 function useOrSay(entry: CreateEntry | null): void {
   if (entry === null) return;
   if (!entry.enabled) {
+    if (entry.needs !== undefined) return use(entry);
     useStore.getState().pushToast("info", entry.why ?? "The pick does not fit this tool");
     return;
   }
@@ -98,7 +130,7 @@ function useOrSay(entry: CreateEntry | null): void {
 }
 
 /** One folded group: a button that opens its tools as a menu. */
-function FoldedGroup({ group }: { group: CreateEntry }) {
+function FoldedGroup({ group, hint }: { group: CreateEntry; hint: string }) {
   const ref = useRef<HTMLButtonElement | null>(null);
   const [open, setOpen] = useState(false);
   const first = group.entries?.[0];
@@ -106,13 +138,13 @@ function FoldedGroup({ group }: { group: CreateEntry }) {
   const items: MenuItemSpec[] = (group.entries ?? []).map((tool) => ({
     id: tool.id,
     label: tool.label,
-    disabled: !tool.enabled,
+    disabled: !tool.enabled && tool.needs === undefined,
     ...(tool.enabled ? {} : { description: tool.why ?? "not available" }),
     onSelect: () => use(tool),
   }));
   return (
     <div className="build-group build-group-folded" role="group" aria-label={group.label} data-ws={`build-${group.id}`}>
-      <Tooltip label={withKey(GROUP_HINT[group.id] ?? group.label, group.id)} side="top" describe={false}>
+      <Tooltip label={withKey(hint, group.id)} side="top" describe={false}>
         <button
           ref={ref}
           type="button"
@@ -140,11 +172,16 @@ export default function BuildRibbon({ leftInset, rightInset }: { leftInset: numb
   const picked = useStore((s) => s.picked);
   const tree = useStore((s) => s.tree);
   const operationTypes = useStore((s) => s.operationTypes);
-  const groups = useMemo(() => {
-    const built: Record<string, boolean> = {};
-    for (const [type, info] of Object.entries(operationTypes)) built[type] = info.built;
-    return createEntries({ ...pickFamilies(picked, tree), built });
-  }, [picked, tree, operationTypes]);
+  const pickMode = useStore((s) => s.pickMode);
+  const mode = useModelMode((s) => s.mode);
+  const setMode = useModelMode((s) => s.setMode);
+  const groups = useMemo(() => modelEntries(mode, { picked, pickMode, tree, operationTypes }), [mode, picked, pickMode, tree, operationTypes]);
+  const hintOf = (group: CreateEntry): string => (mode === "solid" ? SOLID_HINT[group.id] : undefined) ?? GROUP_HINT[group.id] ?? group.label;
+
+  // The first feature need not wait for the CAD kernel to load: it does while the user picks a tool.
+  useEffect(() => {
+    if (open && mode === "solid") void useStore.getState().execute("operation.warm", {}, { silent: true }).catch(() => undefined);
+  }, [open, mode]);
 
   // The modeller's letters, only while the ribbon is open: closed, the same letters reach Section,
   // Paint, Measure (the keymap tries the `build.*` action first and finds no handler).
@@ -161,7 +198,7 @@ export default function BuildRibbon({ leftInset, rightInset }: { leftInset: numb
         const s = useStore.getState();
         const part = s.picked.bodies.length === 1 ? s.picked.bodies[0] : null;
         const op = part === null ? null : operationOf(s.tree, part);
-        if (op === null || op.type !== "implicit_sketch") {
+        if (op === null || !isSketchOperation(op.type)) {
           const sketch = shortcutHint("build.sketch");
           s.pushToast("info", `Pull works on a sketched body: pick one${sketch ? `, or press ${sketch} to sketch a profile first` : ""}`);
           return;
@@ -190,22 +227,33 @@ export default function BuildRibbon({ leftInset, rightInset }: { leftInset: numb
     observer.observe(el);
     return () => observer.disconnect();
   }, [open]);
+  useEffect(() => setCollapsed([]), [mode]); // the other mode's tools have another width
   useLayoutEffect(() => {
     const el = ribbon.current;
     if (!el || el.scrollWidth <= el.clientWidth + 1) return;
-    const next = nextToCollapse(collapsed, groups.map((g) => g.id));
+    const next = nextToCollapse(collapsed, groups.map((g) => g.id), mode === "solid" ? SOLID_COLLAPSE_ORDER : COLLAPSE_ORDER);
     if (next !== null) setCollapsed((c) => [...c, next]);
-  }, [collapsed, groups, room, open]);
+  }, [collapsed, groups, room, open, mode]);
 
   if (!open) return null;
 
   return (
     // The dock spans the room between the side panels; the ribbon is centred in it and never wider.
     <div ref={dock} className="build-ribbon-dock" style={{ left: `${leftInset + 16}px`, right: `${rightInset + BUILD_RIBBON_CORNER}px` }}>
+      <Timeline />
       <div ref={ribbon} className="build-ribbon glass" role="toolbar" aria-label="Build" data-ws="build-ribbon">
+        <div className="build-modes" role="radiogroup" aria-label="What the tools make" data-ws="build-modes">
+          {MODES.map((m) => (
+            <Tooltip key={m.id} label={m.hint} side="top" describe={false}>
+              <button type="button" role="radio" aria-checked={mode === m.id} className={mode === m.id ? "on" : ""} data-ws={`build-mode-${m.id}`} onClick={() => setMode(m.id)}>
+                {m.label}
+              </button>
+            </Tooltip>
+          ))}
+        </div>
         {groups.map((group) =>
           collapsed.includes(group.id) ? (
-            <FoldedGroup key={group.id} group={group} />
+            <FoldedGroup key={group.id} group={group} hint={hintOf(group)} />
           ) : (
             <div key={group.id} className="build-group" role="group" aria-label={group.label} data-ws={`build-${group.id}`}>
               <div className="build-tools">
@@ -218,9 +266,9 @@ export default function BuildRibbon({ leftInset, rightInset }: { leftInset: numb
                     <Tooltip key={tool.id} label={tip} side="top" describe={false}>
                       <button
                         type="button"
-                        className="build-tool"
+                        className={`build-tool${!tool.enabled && tool.needs !== undefined ? " needs-pick" : ""}`}
                         aria-label={tool.label}
-                        aria-disabled={!tool.enabled}
+                        aria-disabled={!tool.enabled && tool.needs === undefined}
                         aria-keyshortcuts={BUILD_KEYS[tool.id] ? shortcutHint(BUILD_KEYS[tool.id]) : undefined}
                         data-ws={`build-tool-${tool.id}`}
                         onClick={() => use(tool)}
@@ -232,7 +280,7 @@ export default function BuildRibbon({ leftInset, rightInset }: { leftInset: numb
                   );
                 })}
               </div>
-              <Tooltip label={withKey(GROUP_HINT[group.id] ?? group.label, group.id)} side="top" describe={false}>
+              <Tooltip label={withKey(hintOf(group), group.id)} side="top" describe={false}>
                 <div className="build-group-label">{group.label}</div>
               </Tooltip>
             </div>

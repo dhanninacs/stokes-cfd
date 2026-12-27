@@ -158,7 +158,8 @@ def view_remove(ctx: CommandContext, view: str) -> dict[str, Any]:  # Any: JSON
     return {"id": summary["id"], "name": summary["name"]}
 
 
-#: The colour maps the front end draws (`web/src/state/colormap.ts`, COLORMAP_IDS).
+#: The colour maps the front end draws (`web/src/state/colormap.ts`, COLORMAP_IDS), and `auto`: each
+#: quantity in its own map.
 COLORMAPS = (
     "viridis",
     "inferno",
@@ -176,6 +177,8 @@ COLORMAPS = (
     "bluered",
     "spectral",
     "iceburn",
+    "eclipse",
+    "auto",
 )
 SEEDS = ("line", "plane", "rake", "sphere", "inlet")
 

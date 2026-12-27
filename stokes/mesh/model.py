@@ -6,6 +6,7 @@ Three types under the existing structural group ``/mesh``:
     /mesh/results/<mesher>         mesh_result     one finished (or running) meshing job
     /mesh/results/<mesher>/<patch> mesh_patch      one patch of that result
     /mesh/refinements/<name>       mesh_refinement smaller cells in a volume or near some faces
+    /mesh/edits/<name>             mesh_edit       a change to the finished mesh (ADR-0070)
 
 ## Sizes are lengths, never "levels"
 
@@ -51,7 +52,15 @@ MESHERS: tuple[str, ...] = (
     "cfmesh_tet",
     "cfmesh_poly",
     "polyhex",
+    # ADR-0070: one outline carried through the body (StokesMesh).
+    "swept",
+    # ADR-0070: one grid of hexahedra, fitted to the body's own planes or outline (StokesMesh).
+    "structured",
     "gmsh",
+    # ADR-0072: a surface mesh first, and the volume filled from it.
+    "filled",
+    # ADR-0070: no mesher at all, the cells of an imported mesh file.
+    "file",
 )
 
 #: How snappyHexMesh spends time against resolution. ``fast`` keeps the same topology rules but
@@ -60,16 +69,37 @@ MESHERS: tuple[str, ...] = (
 #: patch names and readers.
 MESH_SPEEDS: tuple[str, ...] = ("balanced", "fast")
 
+#: What checks a finished mesh. ``fast`` is StokesMesh's own check (`stokesmesh check`): the same
+#: checks and the same report as OpenFOAM's `checkMesh`, on all the cores given. A host whose
+#: StokesMesh does not have it yet uses `checkMesh`. ``openfoam`` always uses `checkMesh`.
+MESH_CHECKS: tuple[str, ...] = ("fast", "openfoam")
+
 #: The meshers served by the cfMesh driver (ADR-0032): one joined surface, `system/meshDict`.
-CFMESH_MESHERS: tuple[str, ...] = ("cfmesh", "cfmesh_tet", "cfmesh_poly", "polyhex")
+CFMESH_MESHERS: tuple[str, ...] = (
+    "cfmesh",
+    "cfmesh_tet",
+    "cfmesh_poly",
+    "polyhex",
+    "swept",
+    "structured",
+)
 
 #: The meshers served by the Gmsh driver (ADR-0043): one STL per tag, a `.geo` script.
 GMSH_MESHERS: tuple[str, ...] = ("gmsh",)
 
+#: The mesher that fills the volume from a surface mesh (ADR-0072): one joined surface, and no
+#: dictionary.
+FILL_MESHERS: tuple[str, ...] = ("filled",)
+
 #: The meshers that follow the part's own surfaces - one surface per boundary tag, per-surface
 #: sizes and wall layers - as opposed to blockMesh's bounding box. The basis, the task rows and the
 #: front end's sizing and layer pages all ask this one question.
-SURFACE_MESHERS: tuple[str, ...] = ("snappy", *CFMESH_MESHERS, *GMSH_MESHERS)
+SURFACE_MESHERS: tuple[str, ...] = (
+    "snappy",
+    *CFMESH_MESHERS,
+    *GMSH_MESHERS,
+    *FILL_MESHERS,
+)
 
 #: Where the domain comes from. ``region`` joins this with snappy (T-150), which is why it is an
 #: enum and not a boolean.
@@ -86,7 +116,14 @@ TWO_D_PLANES: tuple[str, ...] = ("xy", "xz", "yz")
 #: with `firstLayerThickness` in metres. **One mode per project, not per patch**: snappy's
 #: `relativeSizes` is a single bool for the whole dictionary (measured in the install's source,
 #: `layerParameters.C:106`), so per-patch mixing does not exist to support.
-LAYER_MODES: tuple[str, ...] = ("final_ratio", "first_height")
+#: `total`, `first_and_total` and `aspect_ratio` came with ADR-0070 (`stokes.mesh.controls`).
+LAYER_MODES: tuple[str, ...] = (
+    "final_ratio",
+    "first_height",
+    "total",
+    "first_and_total",
+    "aspect_ratio",
+)
 
 #: Every state a result may be in (ADR-0024 correction, binding on T-143).
 #:
@@ -112,7 +149,21 @@ RESULTS_PATH = "/mesh/results"
 REFINEMENTS_PATH = "/mesh/refinements"
 
 #: A refinement's shape: a volume, or `near` - the cells within a distance of a tag's faces.
-REFINEMENT_SHAPES: tuple[str, ...] = ("box", "sphere", "cylinder", "near")
+#: `taper` (a box whose far end has another size), `body` (everything inside another part) and
+#: `slab` (thinner cells next to a plane), `edges` (along a tag's edges) and `directional` (a box
+#: whose cells are thinner along one axis only) came with ADR-0070.
+REFINEMENT_SHAPES: tuple[str, ...] = (
+    "box",
+    "sphere",
+    "cylinder",
+    "near",
+    "taper",
+    "body",
+    "slab",
+    "edges",
+    "solution",
+    "directional",
+)
 REFINEMENT_AXES: tuple[str, ...] = ("x", "y", "z")
 
 
@@ -152,6 +203,7 @@ def mesh_specs() -> tuple[NodeSpec, ...]:
     """The three mesh node types, built on call like the geometry and study types."""
     from stokes.cores import validate_core_count
     from stokes.hostnames import HOST_NAME_PATTERN
+    from stokes.mesh.controls import control_specs
     from stokes.model.schema import (
         COLOR_PATTERN,
         NodeSpec,
@@ -281,6 +333,16 @@ def mesh_specs() -> tuple[NodeSpec, ...]:
                 doc="checkMesh threshold.",
             ),
             ParamSpec(
+                "mesh_check",
+                "enum",
+                label="Mesh check",
+                default="fast",
+                choices=MESH_CHECKS,
+                doc="What checks the finished mesh: fast makes checkMesh's checks on all the "
+                "cores set here, openfoam runs OpenFOAM's checkMesh, which takes over an hour "
+                "on 20 million cells. A host without the fast check uses checkMesh.",
+            ),
+            ParamSpec(
                 "accept_unassigned",
                 # **`"bool"`, not `"boolean"`**: `ParamSpec`'s kinds are the schema's own and
                 # `ParamDef`'s are not - a difference that fails at import with "unknown
@@ -316,8 +378,10 @@ def mesh_specs() -> tuple[NodeSpec, ...]:
                 default="final_ratio",
                 choices=LAYER_MODES,
                 doc="How layer thickness is given: the final layer as a fraction of the "
-                "local cell size (final_ratio), or an absolute height for the first "
-                "layer (first_height).",
+                "local cell size (final_ratio), an absolute height for the first "
+                "layer (first_height), the height of all layers together (total), both "
+                "(first_and_total: the growth follows), or the wall cell's width over its "
+                "height (aspect_ratio).",
             ),
             ParamSpec(
                 "expansion_ratio",
@@ -415,6 +479,8 @@ def mesh_specs() -> tuple[NodeSpec, ...]:
                 validate=validate_number_between("the wedge angle", 0.1, 10.0),
                 doc="2D axisymmetric: the wedge's full angle, in degrees.",
             ),
+            # ADR-0070: every one off by default, so an untouched project is byte-identical.
+            *control_specs(),
         ),
     )
 
@@ -494,13 +560,15 @@ def mesh_specs() -> tuple[NodeSpec, ...]:
             ParamSpec("opacity", "number", label="Opacity", default=1.0),
         ),
     )
-    return (settings, result, patch, _refinement_spec())
+    from stokes.mesh.edits import edit_spec
+
+    return (settings, result, patch, _refinement_spec(), edit_spec())
 
 
 def _refinement_spec() -> NodeSpec:
     """`mesh_refinement`: one type for the three volumes and the near-face band, carrying the union
     of their parameters (the shape says which are read, as a boundary's kind does)."""
-    from stokes.model.schema import NodeSpec, ParamSpec
+    from stokes.model.schema import NodeSpec, ParamSpec, validate_number_between
 
     def length(name: str, label: str, default: float, doc: str) -> ParamSpec:
         return ParamSpec(
@@ -523,30 +591,105 @@ def _refinement_spec() -> NodeSpec:
                 default="box",
                 choices=REFINEMENT_SHAPES,
                 doc="box, sphere or cylinder: cells inside it. near: cells within a distance of a "
-                "boundary's faces.",
+                "boundary's faces. taper: a box whose far end has another size, for a wake or a "
+                "jet. body: everything inside another part. slab: cells made thin across a plane, "
+                "on both sides of it. edges: along the edges of a boundary. "
+                "directional: a box whose cells are made thin along one axis and keep their size "
+                "along the others. "
+                "solution: where a finished run's field changes most from cell to cell.",
             ),
             length("cell_size", "Cell size", 0.001, "The cell size wanted there."),
-            vector("centre", "Centre", 0.0, "The centre of a box, sphere or cylinder."),
-            vector("size", "Size", 0.01, "Box: its edge lengths along x, y and z."),
-            length("radius", "Radius", 0.005, "Sphere and cylinder: the radius."),
+            vector(
+                "centre", "Centre", 0.0, "The centre of the volume, or a point of the slab's plane."
+            ),
+            vector("size", "Size", 0.01, "Box, directional: its edge lengths along x, y and z."),
+            vector(
+                "near_size",
+                "Size at the start",
+                0.005,
+                "Taper: its size along x, y and z at the low end of its axis.",
+            ),
+            vector(
+                "far_size",
+                "Size at the end",
+                0.01,
+                "Taper: its size along x, y and z at the high end of its axis.",
+            ),
+            length("radius", "Radius", 0.005, "Sphere and cylinder. A cylinder of 0 is a line."),
+            length("inner_radius", "Inner radius", 0.0, "Cylinder: above 0 it is hollow, a ring."),
             ParamSpec(
                 "axis",
                 "enum",
                 label="Axis",
                 default="z",
                 choices=REFINEMENT_AXES,
-                doc="Cylinder: the axis it lies along.",
+                doc="Cylinder and taper: the axis it lies along. Slab: the axis across it. "
+                "Directional: the axis along which the cells are thin.",
             ),
-            length("length", "Length", 0.01, "Cylinder: the length along its axis."),
+            length("length", "Length", 0.01, "Cylinder and taper: the length along its axis."),
             ParamSpec(
                 "tag",
                 "ref",
                 label="Boundary",
                 ref_type="tag",
                 default=None,
-                doc="Near: the tag whose faces the cells are refined near.",
+                doc="Near: the tag whose faces the cells are refined near. Edges: the tag whose "
+                "edges they are refined along.",
             ),
-            length("distance", "Distance", 0.001, "Near: how far from the faces it reaches."),
+            length(
+                "distance",
+                "Distance",
+                0.001,
+                "Near, slab, edges: how far from the faces, plane or edges.",
+            ),
+            ParamSpec(
+                "body",
+                "ref",
+                label="Body",
+                ref_type="part",
+                default=None,
+                doc="Body: the part whose inside gets the smaller cells. It is not meshed itself.",
+            ),
+            ParamSpec(
+                "run",
+                "string",
+                label="Run",
+                default="",
+                pattern=r"[A-Za-z0-9_-]{0,64}",
+                doc="Solution: the finished run whose field is looked at.",
+            ),
+            ParamSpec(
+                "field",
+                "string",
+                label="Field",
+                default="U",
+                pattern=r"[A-Za-z][A-Za-z0-9_.]{0,63}",
+                doc="Solution: the field whose changes ask for smaller cells: U, T, p, k.",
+            ),
+            ParamSpec(
+                "share",
+                "number",
+                label="Share of the changes",
+                default=0.5,
+                validate=validate_number_between("share of the changes", 0.05, 0.95),
+                doc="Solution: the cells that hold this share of all the changes are halved. More "
+                "refines more of the mesh at once.",
+            ),
+            ParamSpec(
+                "other_tag",
+                "ref",
+                label="Shared with",
+                ref_type="tag",
+                default=None,
+                doc="Edges: only those the boundary shares with this one; empty takes them all.",
+            ),
+            length(
+                "end_size",
+                "Size at the ends",
+                0.0,
+                "Edges: smaller cells at the ends of an "
+                "open edge, growing to the cell size over a quarter of it. 0 is the same.",
+            ),
         ),
         doc="Smaller cells in one place. Added with mesh.refine_add; lives in /mesh/refinements.",
     )

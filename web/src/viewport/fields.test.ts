@@ -5,9 +5,10 @@
  * because the real one needs WebGL; the store is replaced, because the real one touches `window` when it
  * loads.
  */
+import { decodeTint } from "../state/fieldLut";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NodeSummary } from "../api/types";
-import { COLORMAP } from "../state/colormap";
+import { COLORMAPS } from "../state/colormap";
 import { writeField } from "../state/fieldCodecSupport";
 import { NO_RESULTS, SLICE_SOURCE, loaded, lockRange, setSlice, setSliceEdges } from "../panels/fieldsModel";
 import type { RunFields } from "../panels/resultsApi";
@@ -41,6 +42,18 @@ vi.mock("../state/store", () => ({
 }));
 
 import { FieldsController } from "./fields";
+
+// With no map chosen each field has its own (`autoMap`): the ends of the speed's and of the pressure's.
+const [LOW, HIGH] = [COLORMAPS.aurora.stops[0]!, COLORMAPS.aurora.stops.at(-1)!];
+const [LOW_P, HIGH_P] = [COLORMAPS.iceburn.stops[0]!, COLORMAPS.iceburn.stops.at(-1)!];
+
+/** The colours a tint draws: a field's words as the shader reads them, a plain colour as it is. */
+function drawn(tint: Uint8Array | null): Uint8Array | null {
+  if (tint === null) return null;
+  const out = new Uint8Array(tint.length);
+  for (let i = 0; i * 4 < tint.length; i++) out.set(decodeTint(tint, i), i * 4);
+  return out;
+}
 
 const RUN: RunFields = {
   run: "r_1",
@@ -116,7 +129,8 @@ function setup(patches: NodeSummary[], stage: string, vertices = 3) {
       held.set(source, { part: source, vertices: groups[0]?.vertices ?? vertices });
       calls.push(["setSource", source, groups.length, groups[0]?.triangles ?? 0, groups[0]?.vertices ?? 0, groups[0]?.positions?.[0] ?? 0]);
     },
-    setSourceVertexTint: (source: string, tint: Uint8Array | null) => calls.push(["tint", source, tint]),
+    setSourceVertexTint: (source: string, tint: Uint8Array | null) => calls.push(["tint", source, drawn(tint)]),
+    setSourceTurn: (source: string, turn: { angle: number } | null) => calls.push(["turn", source, turn === null ? null : turn.angle]),
     // `own` (the slice's own switch, not the Display menu's mesh mode) is the fourth entry.
     setSourceCellEdges: (source: string, segments: Float32Array | null, own = false) => calls.push(["edges", source, segments === null ? null : segments.length, own]),
     removeSource: (source: string) => {
@@ -195,8 +209,8 @@ describe("FieldsController", () => {
     expect(tokens.every((t) => t === "tok")).toBe(true);
     expect(asked.sort()).toEqual(["/api/results/field/r_1/n_a?field=U_mag", "/api/results/field/r_1/n_b?field=U_mag"]);
     const a = tints(calls, "mesh:n_a").at(-1) as Uint8Array;
-    expect(Array.from(a.subarray(0, 4))).toEqual([...COLORMAP[0], 255]);
-    expect(Array.from(a.subarray(8, 12))).toEqual([...COLORMAP[31], 255]);
+    expect(Array.from(a.subarray(0, 4))).toEqual([...LOW, 255]);
+    expect(Array.from(a.subarray(8, 12))).toEqual([...HIGH, 255]);
     expect(tints(calls, "mesh:n_b").at(-1)).toBeNull();
     controller.dispose();
   });
@@ -213,7 +227,7 @@ describe("FieldsController", () => {
     expect(asked.length).toBe(before);
     const a = tints(calls, "mesh:n_a").at(-1) as Uint8Array;
     // Half the old range: the middle value is now the top of the map.
-    expect(Array.from(a.subarray(4, 8))).toEqual([...COLORMAP[31], 255]);
+    expect(Array.from(a.subarray(4, 8))).toEqual([...HIGH, 255]);
     controller.dispose();
   });
 
@@ -228,7 +242,7 @@ describe("FieldsController", () => {
     await settle();
     expect(asked.filter((p) => p.endsWith("field=p"))).toHaveLength(1);
     const a = tints(calls, "mesh:n_a").at(-1) as Uint8Array;
-    expect(Array.from(a.subarray(0, 4))).toEqual([...COLORMAP[31], 255]);
+    expect(Array.from(a.subarray(0, 4))).toEqual([...HIGH_P, 255]);
     controller.dispose();
   });
 
@@ -300,7 +314,7 @@ describe("FieldsController", () => {
     // slice in the scene says "no edges", and says they are its own to decide.
     expect(calls.filter((c) => c[0] === "edges" && c[1] === SLICE_SOURCE)).toEqual([["edges", SLICE_SOURCE, null, true]]);
     const tint = tints(calls, SLICE_SOURCE).at(-1) as Uint8Array;
-    expect(Array.from(tint.subarray(8, 12))).toEqual([...COLORMAP[31], 255]);
+    expect(Array.from(tint.subarray(8, 12))).toEqual([...HIGH, 255]);
     fake.set({ results: setSlice(first, false) });
     expect(calls.some((c) => c[0] === "remove" && c[1] === SLICE_SOURCE)).toBe(true);
     // Turning it on again does not fetch the surface twice.
@@ -385,6 +399,19 @@ describe("FieldsController", () => {
     controller.dispose();
   });
 
+  it("draws a rotor's walls where a sliding mesh had turned them to, and back when the results go", async () => {
+    for (const id of ["n_a", "n_b"]) routes.set(`/api/results/field/r_1/${id}?field=U_mag`, { status: 200, body: field("U_mag", [0, 0.5, 1]) });
+    const { controller, calls } = setup([patchNode("n_a", "blades", 10), patchNode("n_b", "casing", 10)], "Results");
+    const turn = { origin: [0, 0, 0] as [number, number, number], axis: [0, 0, 1] as [number, number, number], angle: 0.5, patches: ["blades"] };
+    fake.set({ results: loaded(NO_RESULTS, { ...RUN, turn }) });
+    await settle();
+    const turns = (source: string) => calls.filter((c) => c[0] === "turn" && c[1] === source).map((c) => c[2]);
+    expect(turns("mesh:n_a").at(-1)).toBe(0.5);
+    expect(turns("mesh:n_b").at(-1)).toBeNull();
+    controller.dispose();
+    expect(turns("mesh:n_a").at(-1)).toBeNull();
+  });
+
   it("dispose takes the tints off the patches it coloured", async () => {
     routes.set("/api/results/field/r_1/n_a?field=U_mag", { status: 200, body: field("U_mag", [0, 0.5, 1]) });
     const { controller, calls } = setup([patchNode("n_a", "inlet", 10)], "Results");
@@ -441,7 +468,7 @@ describe("FieldsController", () => {
     await settle();
     expect(asked.filter((p) => p.includes("r_2"))).toHaveLength(1);
     const a = tints(calls, "mesh:n_a").at(-1) as Uint8Array;
-    expect(Array.from(a.subarray(0, 4))).toEqual([...COLORMAP[31], 255]);
+    expect(Array.from(a.subarray(0, 4))).toEqual([...HIGH, 255]);
     controller.dispose();
   });
 });
@@ -490,8 +517,8 @@ describe("FieldsController: the slices of the user", () => {
     expect(asked).toContain(`/api/results/field/r_1/slice?plane=${Q_Z01}&field=U`);
     expect(tokens.every((t) => t === "tok")).toBe(true);
     const tint = tints(calls, "mesh:slice:s1").at(-1) as Uint8Array;
-    expect(Array.from(tint.subarray(0, 4))).toEqual([...COLORMAP[0], 255]);
-    expect(Array.from(tint.subarray(8, 12))).toEqual([...COLORMAP[31], 255]);
+    expect(Array.from(tint.subarray(0, 4))).toEqual([...LOW, 255]);
+    expect(Array.from(tint.subarray(8, 12))).toEqual([...HIGH, 255]);
     // Edges off unless the slice's own switch is on (R4a): no segments, and `own`.
     expect(calls.some((c) => c[0] === "edges" && c[1] === "mesh:slice:s1" && c[2] === 6)).toBe(false);
     expect(calls.some((c) => c[0] === "edges" && c[1] === "mesh:slice:s1" && c[2] === null && c[3] === true)).toBe(true);
@@ -615,15 +642,15 @@ describe("FieldsController: the slices of the user", () => {
     expect(asked.some((p) => p.includes("/slice?plane=") && p.endsWith("field=U"))).toBe(false);
     // p runs 0..2 in RUN: the value 2 is the top of the map, 0 the bottom.
     const tint = tints(calls, "mesh:slice:s1").at(-1) as Uint8Array;
-    expect(Array.from(tint.subarray(0, 4))).toEqual([...COLORMAP[31], 255]);
-    expect(Array.from(tint.subarray(8, 12))).toEqual([...COLORMAP[0], 255]);
+    expect(Array.from(tint.subarray(0, 4))).toEqual([...HIGH_P, 255]);
+    expect(Array.from(tint.subarray(8, 12))).toEqual([...LOW_P, 255]);
     // Fixing the range of p to 0..4 recolours from the arrays in memory.
     const before = asked.length;
     fake.set({ results: { ...first, view: { ...first.view, lock: { field: "p", min: 0, max: 4 } } } });
     await settle();
     expect(asked.length).toBe(before);
     const locked = tints(calls, "mesh:slice:s1").at(-1) as Uint8Array;
-    expect(Array.from(locked.subarray(0, 4))).not.toEqual([...COLORMAP[31], 255]);
+    expect(Array.from(locked.subarray(0, 4))).not.toEqual([...HIGH_P, 255]);
     controller.dispose();
   });
 
@@ -874,8 +901,8 @@ describe("FieldsController: the Section view's cap", () => {
     expect(asked).toContain(`/api/results/field/r_1/slice?plane=${Q_X10}&field=U`);
     expect(held.has(CAP)).toBe(true);
     const tint = tints(calls, CAP).at(-1) as Uint8Array;
-    expect(Array.from(tint.subarray(0, 4))).toEqual([...COLORMAP[0], 255]);
-    expect(Array.from(tint.subarray(8, 12))).toEqual([...COLORMAP[31], 255]);
+    expect(Array.from(tint.subarray(0, 4))).toEqual([...LOW, 255]);
+    expect(Array.from(tint.subarray(8, 12))).toEqual([...HIGH, 255]);
     expect(capStatus()).toBe("ready");
     controller.dispose();
   });

@@ -17,6 +17,7 @@ import pytest
 from stokes.geometry.inside import (
     COARSE_LATTICE,
     LATTICE,
+    deepest_point,
     inside_point,
     inside_point_or_coarse,
     is_inside,
@@ -340,3 +341,19 @@ def test_the_vectorised_finder_picks_the_point_the_per_candidate_one_did(
         assert got.point == want
         if want is not None:
             assert got.clearance == pytest.approx(want_clear, rel=1e-12)
+
+
+def test_the_DEEPEST_point_of_a_long_box_has_room_all_round() -> None:
+    """By the centres of its twelve triangles, a corner of a box looks as good as its axis."""
+    verts, tris = box_mesh(0.0, 0.0, 0.0, 4.0, 2.0, 2.0)
+    found = deepest_point(verts, tris, (0.0, 0.0, 0.0, 4.0, 2.0, 2.0))
+    assert found.point is not None
+    assert found.clearance == pytest.approx(1.0)
+    assert found.point[1:] == pytest.approx((1.0, 1.0)) and 1.0 <= found.point[0] <= 3.0
+
+
+def test_the_deepest_point_of_a_pipe_is_in_the_middle_of_its_wall() -> None:
+    verts, tris = pipe_mesh(1.0, 0.4, 3.0)
+    found = deepest_point(verts, tris, (-1.0, -1.0, 0.0, 1.0, 1.0, 3.0))
+    assert found.point is not None and 0.15 < found.clearance <= 0.3
+    assert 0.5 < math.hypot(found.point[0], found.point[1]) < 0.9

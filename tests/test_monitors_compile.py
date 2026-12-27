@@ -304,6 +304,22 @@ def test_all_also_waits_for_the_residuals(tmp_path: Path) -> None:
     assert watch.check({"p": 1e-4, "Ux": 1e-4}) == ["drop"]
 
 
+def test_heat_waits_for_its_own_target_where_there_are_solids(tmp_path: Path) -> None:
+    _write(tmp_path, [0, 5, 3, 2, 2.0, 2.001, 2.0])
+    watch = MonitorWatch(tmp_path, {**_stop("all"), "heat_target": 1e-5})
+    assert watch.check({"water.p_rgh": 1e-4, "water.h": 1e-4, "steel.e": 1e-6}) == []
+    assert watch.check({"water.p_rgh": 1e-4, "water.h": 1e-6, "steel.e": 1e-4}) == []
+    assert watch.check({"water.p_rgh": 1e-4, "water.h": 1e-6, "steel.e": 1e-6}) == ["drop"]
+
+
+def test_the_target_of_heat_stays_within_the_linear_solvers_reach() -> None:
+    from stokes.compile.of14.multi_region import heat_target
+
+    assert heat_target(1e-3) == pytest.approx(1e-5)
+    assert heat_target(1e-6) == pytest.approx(1e-7), "tighter would never be met"
+    assert heat_target(1e-9) == 1e-9, "what the user asked for stands"
+
+
 @pytest.mark.parametrize(
     "change",
     [{"folder": "../mon_drop"}, {"file": "../x"}, {"tolerance": 2}, {"window": 1}, {"columns": []}],

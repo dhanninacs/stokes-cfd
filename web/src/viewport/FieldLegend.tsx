@@ -14,10 +14,10 @@
  * written in the view's format (`legendModel.formatTickWith`). Surfaces and ink are the shared tokens (`glass`, `--text`,
  * `--text-muted`); the only colours that are not are the map's own.
  */
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { Eye, EyeOff, GripHorizontal, RectangleHorizontal, RectangleVertical, RotateCcw } from "lucide-react";
 import { NO_FIELD, fieldRange, fieldTitle, fieldUnits, formatTick, parseRangeInput, rangeForField, resultsShown, type Range } from "../panels/fieldsModel";
-import { clippedEnds, dropReadout, kinematicNote, legendLabels, legendOf, legendTickCount, setManualEnd, type Clipped } from "../panels/legendModel";
+import { clippedEnds, dropReadout, kinematicNote, legendMarks, legendOf, setManualEnd, type Clipped, type LegendMark } from "../panels/legendModel";
 import { useVariables } from "../panels/variablesControl";
 import { variableOf, variableTitle } from "../panels/variablesModel";
 import { sliceFieldOf, visibleSlices } from "../panels/sliceModel";
@@ -79,7 +79,8 @@ function LegendBlock({
   /** What the numbers were made from (an incompressible pressure in Pa), for the title's tooltip. */
   detail: string;
   bar: string;
-  ticks: string[];
+  /** Highest first, with their places on the bar. */
+  ticks: LegendMark[];
   fixed: boolean;
   scope: string;
   /** Whether the data reaches past either end of the range: drawn as a cap on that end of the bar. */
@@ -127,9 +128,10 @@ function LegendBlock({
       <div className="field-legend-body" data-orient={orient}>
         <div className="field-legend-bar" style={{ background: bar }} aria-hidden="true" data-above={clipped.above || undefined} data-below={clipped.below || undefined} />
         <ol className="field-legend-ticks" aria-label="Values from highest to lowest">
-          {ticks.map((label, i) => (
+          {ticks.map((mark, i) => (
             <li
               key={i}
+              style={{ "--place": mark.at } as CSSProperties}
               data-end={i === 0 ? "max" : i === last ? "min" : undefined}
               data-editable={onEnd !== undefined && (i === 0 || i === last) ? "" : undefined}
               title={onEnd !== undefined && (i === 0 || i === last) ? "Double-click to set this end" : undefined}
@@ -149,7 +151,7 @@ function LegendBlock({
                   }}
                 />
               ) : (
-                label
+                mark.text
               )}
             </li>
           ))}
@@ -282,9 +284,6 @@ export function FieldLegend() {
   const runs = useStore((s) => s.run.runs);
   const variables = useVariables((s) => s.reply?.variables ?? null);
   const resultsRun = useStore((s) => s.results.run);
-  // **The bar follows the map, its direction and the band count** (results item 3, R1): a gradient beside a
-  // banded surface would be a legend that lies about its own colours.
-  const look = legendOf(view);
   // Only in the Results stage, with a finished run whose monitors have an inlet and an outlet.
   // A transient run's drop follows the time on screen (`useMonitorsAt`); a steady run's is its last iteration's.
   const monitorRun = useMemo(() => runForMonitors(runs, resultsRun), [runs, resultsRun]);
@@ -323,7 +322,10 @@ export function FieldLegend() {
       {blocks.map((b) => {
         const whole = fieldRange(data, b.field);
         const clipped = clippedEnds(b.range, whole);
-        const extent = whole !== null && (clipped.above || clipped.below) ? `${formatTick(whole.min)} to ${formatTick(whole.max)}` : "";
+        // **The bar follows the map, its direction and the band count** (results item 3, R1): a gradient beside a
+        // banded surface would be a legend that lies about its own colours.
+        const look = legendOf(view, b.field);
+        const extent = whole !== null && (clipped.above || clipped.below) && (formatTick(whole.min) !== formatTick(b.range.min) || formatTick(whole.max) !== formatTick(b.range.max)) ? `${formatTick(whole.min)} to ${formatTick(whole.max)}` : "";
         return (
           <LegendBlock
             key={b.field}
@@ -334,7 +336,7 @@ export function FieldLegend() {
             clipNote={look.clip ? "Clipped to the range: values past an end are drawn without colour" : "The colours span less than the data: values past an end take that end's colour"}
             orient={spot.orient}
             bar={steppedGradientCssFor(look.map, look.bands, look.reverse, horizontal ? "to right" : "to top", b.range)}
-            ticks={legendLabels(b.range, view, legendTickCount(look.bands))}
+            ticks={legendMarks(b.range, view)}
           fixed={view.lock !== null && view.lock.field === b.field}
           scope={rangeScopeOf(
             b.field,

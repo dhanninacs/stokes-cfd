@@ -50,16 +50,19 @@ export function FolderBrowser(props: FolderBrowserProps) {
   return props.open ? <Browser {...props} /> : null;
 }
 
+/** The parts of a path, whichever separator the server's system uses: on Windows it answers with backslashes. */
+function pathParts(path: string): string[] {
+  return path.split(/[\\/]/).filter(Boolean);
+}
+
 /** The last path component, for the "up" row; "" at a root. */
 export function leafName(path: string): string {
-  const clean = path.replace(/\/+$/, "");
-  const at = clean.lastIndexOf("/");
-  return at < 0 ? clean : clean.slice(at + 1);
+  return pathParts(path).pop() ?? "";
 }
 
 /** A path shortened for a heading: the last two components, with the rest elided. */
 export function shortPath(path: string, parts = 2): string {
-  const bits = path.split("/").filter(Boolean);
+  const bits = pathParts(path);
   if (bits.length <= parts) return path;
   return "…/" + bits.slice(-parts).join("/");
 }
@@ -153,7 +156,8 @@ function Browser({ title, start = "", load, onChoose, onCancel }: FolderBrowserP
             <ChevronLeft size={14} />
           </button>
           <span className="mono flex-1 truncate text-[12px]" title={reply?.path ?? ""} data-ws="browse-path">
-            {reply?.path ?? "…"}
+            {/* Its end is the folder on screen, so the start is what a long path loses. */}
+            {reply === null ? "…" : shortPath(reply.path, 4)}
           </span>
         </div>
         {(reply?.roots ?? []).length > 1 && (

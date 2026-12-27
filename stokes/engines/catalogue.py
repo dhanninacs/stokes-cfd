@@ -56,7 +56,7 @@ GPU_PIMPLE_ENGINE = "gpu.pimple"
 GPU_FLUID_ENGINE = "gpu.fluid"
 #: The condition kinds its writer takes (`stokes.compile.of14.gpu_fluid.KINDS`; a test holds the
 #: two together, because importing the writer here would load the whole case package).
-GPU_FLUID_KINDS: tuple[str, ...] = ("wall", "unassigned")
+GPU_FLUID_KINDS: tuple[str, ...] = ("wall", "unassigned", "slip_wall")
 #: gpuSpeciesFoam (ADR-0062 M4b): the species engine's inert ideal-gas case, transient, on one
 #: NVIDIA GPU. Always solves energy.
 GPU_SPECIES_ENGINE = "gpu.species"
@@ -187,11 +187,13 @@ ENGINES: tuple[EngineSpec, ...] = (
     ),
     EngineSpec(
         COUPLED_ENGINE,
-        "coupledSimpleFoam · Coupled steady incompressible",
+        "coupledSimpleFoam · Coupled incompressible",
         True,
         names_for(COUPLED_ENGINE),
-        why="Solves velocity and pressure as one coupled system: steady only, laminar, "
-        "k-epsilon or k-omega SST, with an optional passive temperature (no buoyancy). "
+        why="Solves velocity and pressure as one coupled system: steady, or transient with a "
+        "fixed time step on one region (FoamWin v14.0.0-win.14 or later; a larger step than "
+        "PISO holds), laminar, k-epsilon or k-omega SST, with an optional passive temperature "
+        "(no buoyancy). "
         "Several times faster than SIMPLE on long or large 3D through-flow cases, run on "
         "2 or more cores. With FoamWin v14.0.0-win.18 it also solves conjugate heat transfer "
         "on a multi-region mesh, any number of fluid streams and solids, on several cores "
@@ -266,8 +268,8 @@ ENGINES: tuple[EngineSpec, ...] = (
             "unassigned",
         ),
     ),
-    # ADR-0062 M4: the two newest GPU programs of the same repository. Both are experimental
-    # there (open changes, not its default branch) and neither has run a case Stokes wrote.
+    # ADR-0062 M4: two more GPU programs of the same repository. Both are experimental there, on
+    # its `main` since 2026-12-20 and in no FoamWin release yet.
     EngineSpec(
         GPU_FLUID_ENGINE,
         "gpuFluidFoam · Buoyant flow in a closed volume on the GPU (NVIDIA, experimental)",
@@ -276,14 +278,14 @@ ENGINES: tuple[EngineSpec, ...] = (
         why=(
             "OpenFOAM's buoyant thermal solver with each time step on one NVIDIA GPU "
             "(gpuFluidFoam): natural convection of a Boussinesq fluid in a closed volume. "
-            "Experimental: the program is not on its repository's default branch yet, and "
-            "it has been checked against foamRun on one small case only. Transient with a fixed "
-            "time step, "
-            "laminar, one core; every boundary a still wall at a fixed temperature or adiabatic; "
-            "no inlets or outlets, no steady run, no heat flux, zones or radiation. Convection "
-            "is first-order upwind, so a plume is more smeared than with the OpenFOAM 14 thermal "
-            "engine, and the temperature is not limited. Monitors are read after the run. Needs "
-            "gpuFluidFoam on the host and the CUDA 12 runtime."
+            "Experimental: in no FoamWin release yet (build it from its repository), and a case "
+            "written here has been checked against foamRun on one small case only. Transient "
+            "with a fixed or adaptive time step, laminar, one core; every boundary a still or "
+            "slip wall at a fixed temperature or adiabatic; no inlets or outlets, no steady "
+            "run, no heat flux, zones or radiation. The energy is convected first-order upwind, "
+            "so a plume is more smeared than with the OpenFOAM 14 thermal engine, and the "
+            "temperature is not limited. Monitors are read after the run. Needs gpuFluidFoam "
+            "on the host and the CUDA 12 runtime."
         ),
         kinds=GPU_FLUID_KINDS,
     ),
@@ -295,7 +297,7 @@ ENGINES: tuple[EngineSpec, ...] = (
         why=_GPU_FREE_SURFACE["why"],
         kinds=GPU_FREE_SURFACE_KINDS,
     ),
-    # ADR-0062 M4b: two more programs of the same repository, each on an open change there.
+    # ADR-0062 M4b: two more programs of the same repository, on its `main` since 2026-12-20.
     EngineSpec(
         GPU_SPECIES_ENGINE,
         "gpuSpeciesFoam · Inert gas mixing on the GPU (NVIDIA, experimental)",
@@ -304,13 +306,13 @@ ENGINES: tuple[EngineSpec, ...] = (
         why=(
             "OpenFOAM's species solver (multicomponentFluid) for inert species, with each time "
             "step on one NVIDIA GPU (gpuSpeciesFoam): an ideal-gas mixture from a mechanism, "
-            "its species carried and mixed, no reactions. Experimental: the program is not on "
-            "its repository's default branch yet, and it has been checked against foamRun on "
-            "one small case only. Transient, laminar, one core; velocity inlets, pressure "
-            "outlets, still walls at a fixed temperature or adiabatic, and 2D cases; no "
-            "reactions, pressure inlets, flow-rate conditions, symmetry, values that vary in "
-            "time, zones or radiation. The temperature is not limited. Monitors are read after "
-            "the run. Needs gpuSpeciesFoam on the host and the CUDA 12 runtime."
+            "its species carried and mixed, no reactions. Experimental: in no FoamWin release "
+            "yet (build it from its repository), and a case written here has been checked "
+            "against foamRun on one small case only. Transient, laminar, one core; velocity "
+            "inlets, pressure outlets, still walls at a fixed temperature or adiabatic, and "
+            "2D cases; no reactions, pressure inlets, flow-rate conditions, symmetry, values "
+            "that vary in time, zones or radiation. The temperature is not limited. Monitors "
+            "are read after the run. Needs gpuSpeciesFoam on the host and the CUDA 12 runtime."
         ),
         kinds=GPU_SPECIES_KINDS,
     ),
@@ -322,8 +324,8 @@ ENGINES: tuple[EngineSpec, ...] = (
         why=(
             "Foundation's adjointShapeOptimisationFoam with the whole iteration on one NVIDIA "
             "GPU (gpuAdjointFoam): the primal flow and its adjoint for the wall sensitivity of "
-            "the pressure loss. Experimental: the program is not on its repository's default "
-            "branch yet, and it has been checked against adjointShapeOptimisationFoam on one "
+            "the pressure loss. Experimental: in no FoamWin release yet (build it from its "
+            "repository), and it has been checked against adjointShapeOptimisationFoam on one "
             "small case only. Steady, laminar, one core; velocity inlets, pressure outlets, "
             "walls and 2D cases; the inlet patch must be named 'inlet', as for the CPU adjoint. "
             "No flow split, symmetry or wedge. Needs gpuAdjointFoam on the host and the CUDA 12 "
@@ -332,6 +334,41 @@ ENGINES: tuple[EngineSpec, ...] = (
         kinds=GPU_ADJOINT_KINDS,
     ),
 )
+
+
+#: The programs each engine runs on a host, in run order: the ones a host is asked about before
+#: it is offered the engine (`solve.engines`' `needs`, the host check, the estimate). Each solver
+#: is its writer's `APPLICATION` (a test holds them together); the species engines convert the
+#: mechanism with `chemkinToFoam` first. Monitors read after a run use `foamPostProcess`, which
+#: every install has. **`coupled.gpu` is gpuSimpleFoam's coupled mode** (ADR-0055), not
+#: coupledSimpleFoam's AmgX build, which it was until 2026-12-13.
+ENGINE_PROGRAMS: dict[str, tuple[str, ...]] = {
+    "of14.incompressibleFluid": ("foamRun",),
+    ENERGY_ENGINE: ("foamRun",),
+    SPECIES_ENGINE: ("chemkinToFoam", "foamRun"),
+    "of14.incompressibleVoF": ("foamRun",),
+    "of14.adjoint": ("adjointShapeOptimisationFoam",),
+    "coupled.simple": ("coupledSimpleFoam",),
+    "coupled.gpu": ("gpuSimpleFoam",),
+    "gpu.simple": ("gpuSimpleFoam",),
+    "gpu.pimple": ("gpuPimpleFoam",),
+    "gpu.fluid": ("gpuFluidFoam",),
+    "gpu.vof": ("gpuVoFFoam",),
+    "gpu.species": ("chemkinToFoam", "gpuSpeciesFoam"),
+    "gpu.adjoint": ("gpuAdjointFoam",),
+}
+
+
+def engine_needs(engine_id: str) -> tuple[str, ...]:
+    """The programs ``engine_id`` runs on a host; nothing for an unknown id (this is a question
+    about a host, and `engine()` is where a wrong id is refused)."""
+    return ENGINE_PROGRAMS.get(engine_id, ())
+
+
+def engine_solver_program(engine_id: str) -> str | None:
+    """The program that solves for ``engine_id`` (the last it runs); None for an unknown id."""
+    needs = engine_needs(engine_id)
+    return needs[-1] if needs else None
 
 
 def engine(engine_id: str) -> EngineSpec:

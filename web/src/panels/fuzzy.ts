@@ -105,8 +105,12 @@ export interface RankedCommand<T extends Rankable = CommandSchema> {
  * the description; entries in `recent` get a boost, the most recent most. `keyOf` is how an entry
  * is written in `recent` (its name, unless the caller keeps another key).
  */
-/** What an entry named in words gets over a raw command (see `rankCommands`). */
-const WORDS_BONUS = 2;
+/**
+ * What an entry named in words gets over a raw command (see `rankCommands`), per word typed. Two was too little:
+ * "mesh" put `mesh.layer_height` and four other identifiers above "Generate mesh", a prefix hit on an identifier
+ * outscoring the same word later in a title by about 1.5.
+ */
+const WORDS_BONUS = 5;
 
 export function rankCommands<T extends Rankable>(
   commands: readonly T[],
@@ -147,7 +151,7 @@ export function rankCommands<T extends Rankable>(
     if (!all) continue;
     // An entry named in words (a panel, an action) leads a raw command that matches about as well: "Fast"
     // listed fast.stop and four more above the Fast mode panel.
-    if (command.label === undefined) score += WORDS_BONUS;
+    if (command.label === undefined) score += WORDS_BONUS * terms.length;
     const rank = recent.indexOf(keyOf(command));
     if (rank >= 0) score += 4 - rank * 0.5;
     ranked.push({ command, score, nameIndices: [...nameIndices].sort((a, b) => a - b), descriptionIndices: [...descriptionIndices].sort((a, b) => a - b) });

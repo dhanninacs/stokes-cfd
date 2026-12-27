@@ -16,21 +16,67 @@
  */
 
 import * as THREE from "three";
+import { FIELD_ALPHA, FIELD_LUT, LUT_ROWS, LUT_WIDTH } from "../state/fieldLut";
 
 /** Name of the per-vertex tag colour every part geometry carries (see the module doc). */
 export const TINT_ATTRIBUTE = "tint";
 
 const TINT_VERTEX_HEAD = /* glsl */ `#include <common>
 attribute vec4 tint;
-varying vec4 vTint;`;
-/** sRGB to linear (the exact curve) once per vertex rather than per fragment: a face has one tint. */
+varying vec4 vTint;
+varying vec3 vField;`;
+/**
+ * A tag's colour: sRGB to linear (the exact curve) once per vertex rather than per fragment, a face has one tint.
+ * A field's word (state/fieldLut.ts): its place in the table, its row, and 1; all zero for a vertex with no value,
+ * so dividing by the third part in the fragment gives the place of the vertices that have one.
+ */
 const TINT_VERTEX = /* glsl */ `#include <begin_vertex>
-vTint = vec4(mix(pow((tint.rgb + 0.055) / 1.055, vec3(2.4)), tint.rgb / 12.92, vec3(lessThanEqual(tint.rgb, vec3(0.04045)))), tint.a);`;
+bool isField = abs(tint.a * 255.0 - ${FIELD_ALPHA}.0) < 0.5;
+vField = isField ? vec3((tint.r * 256.0 + tint.g) * 255.0 / 65535.0, tint.b * 255.0, 1.0) : vec3(0.0);
+vTint = isField ? vec4(0.0) : vec4(mix(pow((tint.rgb + 0.055) / 1.055, vec3(2.4)), tint.rgb / 12.92, vec3(lessThanEqual(tint.rgb, vec3(0.04045)))), tint.a);`;
 const TINT_FRAGMENT_HEAD = /* glsl */ `#include <common>
-varying vec4 vTint;`;
-/** After the instance colour of a batch: the tag's colour replaces the part's in proportion to its strength. */
+uniform sampler2D fieldLut;
+varying vec4 vTint;
+varying vec3 vField;`;
+/** After the instance colour of a batch: the tag's colour, or the field's, replaces the part's in proportion to its strength. */
 const TINT_FRAGMENT = /* glsl */ `#include <color_fragment>
-diffuseColor.rgb = mix(diffuseColor.rgb, vTint.rgb, vTint.a);`;
+diffuseColor.rgb = mix(diffuseColor.rgb, vTint.rgb, vTint.a);
+vec4 fieldColour = vec4(0.0);
+if (vField.z > 0.001) {
+  vec2 at = vField.xy / vField.z;
+  fieldColour = texture2D(fieldLut, vec2(at.x, (floor(at.y + 0.5) + 0.5) / ${LUT_ROWS}.0));
+  fieldColour.a *= min(vField.z, 1.0);
+  diffuseColor.rgb = mix(diffuseColor.rgb, fieldColour.rgb, fieldColour.a);
+}`;
+/**
+ * A field on a lit surface keeps the legend's hue: the map's colour, only darkened where the surface turns away
+ * from the eye. Under the studio light and its tone map a wall's yellow came out grey-green on one side and white
+ * on the other, and neither is on the bar. A cut is unlit already and needs none of this.
+ */
+const TINT_OUTPUT = /* glsl */ `#include <tonemapping_fragment>
+#ifdef STANDARD
+if (fieldColour.a > 0.0) {
+  float facing = abs(dot(normalize(normal), normalize(vViewPosition)));
+  gl_FragColor.rgb = mix(gl_FragColor.rgb, fieldColour.rgb * (0.6 + 0.4 * facing) + totalEmissiveRadiance, fieldColour.a);
+}
+#endif`;
+
+/** The field table as a texture: linear along a row (a row is sampled at its centre, so rows never mix), decoded from sRGB by the card. */
+const lutTexture = new THREE.DataTexture(FIELD_LUT.pixels, LUT_WIDTH, LUT_ROWS, THREE.RGBAFormat, THREE.UnsignedByteType);
+lutTexture.colorSpace = THREE.SRGBColorSpace;
+lutTexture.minFilter = THREE.LinearFilter;
+lutTexture.magFilter = THREE.LinearFilter;
+lutTexture.generateMipmaps = false;
+lutTexture.needsUpdate = true;
+const lutUniform = { value: lutTexture };
+let lutVersion = FIELD_LUT.version;
+
+/** Uploads the field table before the next draw when a look was added to it. The scene calls it when it writes a tint. */
+export function syncFieldLut(): void {
+  if (lutVersion === FIELD_LUT.version) return;
+  lutVersion = FIELD_LUT.version;
+  lutTexture.needsUpdate = true;
+}
 
 /**
  * Makes a material read the tint attribute. A geometry without the attribute reads "no tint" (the
@@ -40,8 +86,12 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vTint.rgb, vTint.a);`;
  */
 export function withTint<M extends THREE.Material>(material: M): M {
   material.onBeforeCompile = (shader) => {
+    shader.uniforms.fieldLut = lutUniform;
     shader.vertexShader = shader.vertexShader.replace("#include <common>", TINT_VERTEX_HEAD).replace("#include <begin_vertex>", TINT_VERTEX);
-    shader.fragmentShader = shader.fragmentShader.replace("#include <common>", TINT_FRAGMENT_HEAD).replace("#include <color_fragment>", TINT_FRAGMENT);
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", TINT_FRAGMENT_HEAD)
+      .replace("#include <color_fragment>", TINT_FRAGMENT)
+      .replace("#include <tonemapping_fragment>", TINT_OUTPUT);
   };
   // three reads `defaultAttributeValues` from any material, though only ShaderMaterial declares it.
   (material as THREE.Material & { defaultAttributeValues?: Record<string, number[]> }).defaultAttributeValues = { [TINT_ATTRIBUTE]: [0, 0, 0, 0] };

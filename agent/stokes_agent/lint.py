@@ -64,6 +64,23 @@ MAX_SCAN_BYTES = 8 * 1024 * 1024
 #: so a 2 M-triangle part is about half a gigabyte. The limit is enforced by `stat`, not by reading.
 MAX_STL_BYTES = 500 * 1024 * 1024
 
+#: The most one staged file of a mesh may be (:func:`lint_large_mesh`). A mesh a client brings has
+#: tens of bytes per face, so ten million cells are about two gigabytes over its four files.
+MAX_MESH_FILE_BYTES = 2 * 1024 * 1024 * 1024
+
+#: The files of a staged mesh that may pass `MAX_SCAN_BYTES`, and every byte each may hold after its
+#: header. Lists of numbers are digits, signs, brackets and white space; the cell zones have names
+#: and braces too. None can hold `#`, `$`, `"` or `/`: no directive, macro, string or path.
+_NUMBER_BYTES = b"0123456789+-.eE() \t\r\n"
+_ZONE_BYTES = _NUMBER_BYTES + b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_{};<>"
+LARGE_MESH_FILES: dict[str, bytes] = {
+    "constant/polyMesh/points": _NUMBER_BYTES,
+    "constant/polyMesh/faces": _NUMBER_BYTES,
+    "constant/polyMesh/owner": _NUMBER_BYTES,
+    "constant/polyMesh/neighbour": _NUMBER_BYTES,
+    "constant/polyMesh/cellZones": _ZONE_BYTES,
+}
+
 #: How much of a staged STL is held at once. **One block, whatever the file's size**, which is the
 #: property that lets the limit be 500 MiB: the scan streams and keeps only a partial line between
 #: blocks. 1 MiB is large enough that the block loop is not the cost and small enough that several
@@ -1246,7 +1263,7 @@ def is_binary(raw: bytes) -> bool:
     return False
 
 
-def lint_file(rel: str, path: Path) -> list[Finding]:
+def lint_file(rel: str, path: Path) -> list[Finding]:  # noqa: PLR0911 - one return per refusal
     """Lint one file on disk, text or not.
 
     A symbolic link, a file that cannot be read, a file over `MAX_SCAN_BYTES` and a **binary**
@@ -1254,9 +1271,10 @@ def lint_file(rel: str, path: Path) -> list[Finding]:
     itself (`AGENT_OWN_PREFIXES`), and those are never passed here.
 
     **Except a staged `.stl`, which is SAMPLED rather than read whole** (see
-    :func:`lint_large_stl`). The exception is exactly one path and one suffix, because that is the
-    path a CAD surface takes: an ASCII STL is ~260 bytes per triangle, so a 2 M-triangle part is
-    half a gigabyte and reading it whole to check that it is text would cost the agent that much
+    :func:`lint_large_stl`), **and a mesh's own lists**, read whole under a closed grammar (see
+    :func:`lint_large_mesh`). The first exception is exactly one path and one suffix, because that
+    is the path a CAD surface takes: an ASCII STL is ~260 bytes per triangle, so a 2 M-triangle part
+    is half a gigabyte and reading it whole to check that it is text would cost the agent that much
     memory per staged file.
     """
     if path.is_symlink():
@@ -1270,6 +1288,8 @@ def lint_file(rel: str, path: Path) -> list[Finding]:
     except OSError as exc:
         return [Finding(rel, 0, "", f"the file could not be read: {exc.strerror or exc}")]
     if len(raw) > MAX_SCAN_BYTES:
+        if rel in LARGE_MESH_FILES:
+            return lint_large_mesh(rel, path)
         return [
             Finding(
                 rel,
@@ -1281,6 +1301,44 @@ def lint_file(rel: str, path: Path) -> list[Finding]:
     if is_binary(raw):
         return [Finding(rel, 0, "", "a binary file; only text may be staged")]
     return _lint_decoded(rel, raw.decode("utf-8"))
+
+
+def lint_large_mesh(rel: str, path: Path) -> list[Finding]:
+    """Check a staged mesh file over `MAX_SCAN_BYTES`: **every byte, one block at a time**.
+
+    The header is linted as any dictionary is. After it only the bytes of `LARGE_MESH_FILES` may
+    follow, which is a closed grammar and not a search for something bad: a list of numbers cannot
+    hold a directive, a macro, a string, a path or a comment. That is stricter than the rule for a
+    small mesh file, whose text is scanned.
+    """
+    try:
+        size = path.stat().st_size
+        if size > MAX_MESH_FILE_BYTES:
+            limit = f"over the {MAX_MESH_FILE_BYTES}-byte limit for a mesh file"
+            return [Finding(rel, 0, "", f"the file is {size} bytes, {limit}")]
+        with path.open("rb") as handle:
+            return _scan_mesh_blocks(rel, handle, LARGE_MESH_FILES[rel])
+    except OSError as exc:
+        return [Finding(rel, 0, "", f"the file could not be read: {exc.strerror or exc}")]
+
+
+def _scan_mesh_blocks(rel: str, handle: BinaryIO, allowed: bytes) -> list[Finding]:
+    """The header as a dictionary, then every byte after it against ``allowed``."""
+    block = handle.read(STL_BLOCK_BYTES)
+    ends = block.find(b"}", 0, 4096)
+    if not block.lstrip().startswith(b"FoamFile") or ends < 0 or is_binary(block[:ends]):
+        return [Finding(rel, 1, "", "a mesh file has to start with its FoamFile header, as text")]
+    head, block = block[: ends + 1], block[ends + 1 :]
+    findings = lint_text(rel, head.decode("utf-8"), polymesh=True)
+    line = 1 + head.count(b"\n")
+    while block and not findings:
+        if strange := block.translate(None, allowed):
+            line += block.count(b"\n", 0, block.index(strange[:1]))
+            token = strange[:1].decode("ascii", errors="replace")
+            findings = [Finding(rel, line, token, "a mesh file may hold only its own lists")]
+        line += block.count(b"\n")
+        block = handle.read(STL_BLOCK_BYTES)
+    return findings
 
 
 def _lint_decoded(rel: str, text: str) -> list[Finding]:

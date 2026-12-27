@@ -317,10 +317,10 @@ def add_upload_routes(
     async def upload(request: Request, name: str = "") -> Response:
         """One CAD file, streamed to the imports folder of the current project."""
         check(request)
-        from stokes.geometry.formats import FORMATS
+        from stokes.geometry.formats import DRAWINGS, FORMATS
 
         # Bare, because the split below has already taken the dot off the name.
-        allowed = {suffix.lstrip(".") for fmt in FORMATS for suffix in fmt.suffixes}
+        allowed = {suffix.lstrip(".") for fmt in (*FORMATS, *DRAWINGS) for suffix in fmt.suffixes}
         target = _upload_name(name, allowed)  # 400 or 415 here, before a byte is read
 
         declared = request.headers.get("content-length")
@@ -860,6 +860,37 @@ def add_report_route(
             headers={
                 **no_store,
                 "Content-Disposition": f'attachment; filename="{found}-report.html"',
+            },
+        )
+
+    _add_compare_route(app, session_of, check)
+
+
+def _add_compare_route(
+    app: FastAPI, session_of: Callable[[], Session], check: Callable[[Request], None]
+) -> None:
+    """``GET /api/compare/page``: the side-by-side page `compare.page` last wrote, as a download.
+
+    A download and never inline, for the report's reason: the page holds names from the project and
+    runs a script, so it must not open on the app's own origin.
+    """
+
+    @app.get("/api/compare/page")
+    def compare_page_file(request: Request) -> Response:
+        from stokes.api.commands.compare import page_path
+        from stokes.errors import StokesError
+
+        check(request)
+        try:
+            html = page_path(session_of()).read_bytes()
+        except (OSError, StokesError) as exc:  # no page yet, or no project
+            raise HTTPException(status_code=404, detail="no page has been made") from exc
+        return Response(
+            html,
+            media_type="text/html; charset=utf-8",
+            headers={
+                "Cache-Control": "no-store",
+                "Content-Disposition": 'attachment; filename="side-by-side.html"',
             },
         )
 

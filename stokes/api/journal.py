@@ -22,12 +22,17 @@ class Journal:
         self.path = path
         self.records: list[dict[str, Any]] = []
 
-    def append(self, command: str, params: dict[str, Any]) -> dict[str, Any]:
-        record = {
+    def append(
+        self, command: str, params: dict[str, Any], caller: str | None = None
+    ) -> dict[str, Any]:
+        record: dict[str, Any] = {  # Any: JSON
             "ts": datetime.now(UTC).isoformat(timespec="milliseconds"),
             "command": command,
             "params": params,
         }
+        # Who ran it: replay ignores it; a reader sees an agent's steps.
+        if caller is not None:
+            record["caller"] = caller
         self.records.append(record)
         if self.path is not None:
             line = json.dumps(record, ensure_ascii=False, default=str)

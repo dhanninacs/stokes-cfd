@@ -362,7 +362,12 @@ class AgentServer:
             raise AgentBadParams(str(exc), details={"job": job, "name": name}) from exc
 
     async def _job_export(
-        self, job: str, token: str, include: list[str], times: str = "none"
+        self,
+        job: str,
+        token: str,
+        include: list[str],
+        times: str = "none",
+        fluent: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Pack parts of a finished job into one zip artifact (`stokes_agent.export`).
 
@@ -377,6 +382,8 @@ class AgentServer:
 
         if not isinstance(include, list) or not all(isinstance(item, str) for item in include):
             raise AgentBadParams("include must be a list of names", details={"job": job})
+        if fluent is not None and not isinstance(fluent, dict):
+            raise AgentBadParams("fluent must be an object", details={"job": job})
         try:
             export.artifact_name(token)
         except ValueError as exc:
@@ -404,7 +411,9 @@ class AgentServer:
                     f"the job is {state!r}; it can be exported once it is done",
                     details={"job": job, "state": state},
                 )
-            return export.pack(store.job_dir(job), token, include, times, progress, stop.is_set)
+            return export.pack(
+                store.job_dir(job), token, include, times, progress, stop.is_set, fluent
+            )
 
         try:
             return await asyncio.to_thread(work)
@@ -893,6 +902,12 @@ class AgentServer:
                 plane,
                 engine=extract.engine_of_job(state),
                 time=time,
+                drawn=lambda: {
+                    patch: arrays["points"]
+                    for patch, arrays in extract.unpack_artifact(
+                        extract.artifact_bytes(mesh_dir, name)
+                    )[1].items()
+                },
             )
             if len(data) > extract.MAX_ARTIFACT_BYTES:
                 raise AgentTooLarge(

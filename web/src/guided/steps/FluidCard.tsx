@@ -100,7 +100,7 @@ export default function FluidCard({ step }: { step: GuidedStep }) {
       </p>
       <Chips<string> label="Material" value={region?.libraryId ?? null} choices={CHOICES} busy={action.busy} onChange={pick} />
       <Button onClick={(e) => browse(e.currentTarget)} disabled={action.busy} data-ws="guided-browse-materials">
-        Browse the library…
+        Other materials…
       </Button>
       {region?.materialName != null ? (
         <div className="guided-readout" data-ws="guided-material">
@@ -132,7 +132,7 @@ export default function FluidCard({ step }: { step: GuidedStep }) {
         </div>
       )}
       <FlowOptions />
-      <span className="guided-cap">Heat, porous, rotating</span>
+      <span className="guided-cap">Heat, porous, exchangers, rotating</span>
       <BodyZones bodies={bodies} />
       <ErrorLine text={action.error} />
       {menu.menu}

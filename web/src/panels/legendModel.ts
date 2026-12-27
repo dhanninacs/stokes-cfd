@@ -14,7 +14,7 @@
  * Import rule: no React, no store, no DOM. Types only from other modules' state, so this loads in Node.
  */
 
-import { DEFAULT_COLORMAP, colormapOf, isColormapId, type Colormap, type ColormapId } from "../state/colormap";
+import { autoMap, colormapOf, isColormapId, type Colormap, type ColormapId } from "../state/colormap";
 import { formatTick, isLocked, legendTicks, lockRange, pressureLabel, setLockEnd, unlockRange, type Range, type ResultsView } from "./fieldsModel";
 import { formatMonitor } from "./monitorsModel";
 import type { RunFields } from "./resultsApi";
@@ -57,6 +57,8 @@ export interface LegendSettings {
 export interface LegendView extends LegendSettings {
   /** 0 is smooth. */
   bands: number;
+  /** True while the map follows the field (`autoMap`) because none was chosen. */
+  auto: boolean;
 }
 
 export const DEFAULT_DIGITS = 3;
@@ -86,14 +88,18 @@ function oneOf<T extends string>(value: unknown, allowed: readonly T[], fallback
  * The legend's settings out of a view, every missing or nonsensical field replaced by its default.
  * **Tolerant on purpose**: the view can come from a saved workspace or a test literal, and a figure in the
  * default look is a better answer than a thrown error the user cannot act on.
+ *
+ * `field` is the one being drawn when it is not the walls' (a slice with its own field, Fast mode): with no map
+ * chosen, each field has its own.
  */
-export function legendOf(view: Partial<ResultsView> | null | undefined): LegendView {
+export function legendOf(view: Partial<ResultsView> | null | undefined, field?: string): LegendView {
   const v = view ?? {};
   const bands = typeof v.bands === "number" && Number.isFinite(v.bands) && v.bands > 0 ? Math.min(Math.trunc(v.bands), 32) : 0;
   return {
     rangeMode: oneOf(v.rangeMode, RANGE_MODES, "auto"),
     fullRange: v.fullRange === true,
-    map: isColormapId(v.map) ? v.map : DEFAULT_COLORMAP,
+    map: isColormapId(v.map) ? v.map : autoMap(field ?? v.field),
+    auto: !isColormapId(v.map),
     reverse: v.reverse === true,
     format: oneOf(v.format, TICK_FORMATS, "auto"),
     digits: clampDigits(v.digits),
@@ -157,8 +163,10 @@ export function setFullRange(view: ResultsView, full: boolean): ResultsView {
   return (view.fullRange === true) === full ? view : { ...view, fullRange: full };
 }
 
-export function setMap(view: ResultsView, map: ColormapId): ResultsView {
-  return isColormapId(map) && legendOf(view).map !== map ? { ...view, map } : view;
+/** The view with a map of the user's choice, or with `null` the one that follows the field. */
+export function setMap(view: ResultsView, map: ColormapId | null): ResultsView {
+  if (map === null) return isColormapId(view.map) ? { ...view, map: undefined } : view;
+  return isColormapId(map) && view.map !== map ? { ...view, map } : view;
 }
 
 export function setReverse(view: ResultsView, reverse: boolean): ResultsView {
@@ -246,10 +254,44 @@ export function clippedEnds(shown: Range, data: Range | null): Clipped {
   return { above: data.max > shown.max + eps, below: data.min < shown.min - eps };
 }
 
-/** The ticks of a legend, highest first (as the bar is read), already formatted. */
-export function legendLabels(range: Range, view: Partial<ResultsView> | null | undefined, n = 5): string[] {
-  const { format, digits } = legendOf(view);
-  return legendTicks(range.min, range.max, n).reverse().map((v) => formatTickWith(v, format, digits));
+/** A label of the legend and where it stands on the bar: 0 at the low end, 1 at the high end. */
+export interface LegendMark {
+  text: string;
+  at: number;
+}
+
+/** Round steps between two values, about `want` of them: 1, 2, 2.5 or 5 times a power of ten. */
+function roundValues(min: number, max: number, want: number): number[] {
+  const raw = (max - min) / want;
+  const power = 10 ** Math.floor(Math.log10(raw));
+  const step = ([1, 2, 2.5, 5, 10].find((m) => m * power >= raw * 0.999) ?? 10) * power;
+  const out: number[] = [];
+  for (let i = Math.ceil(min / step - 1e-9); i * step <= max + step * 1e-9; i++) out.push(i * step);
+  // 3 * 0.1 is 0.30000000000000004: back to the digits the step has.
+  return out.map((v) => Number(v.toPrecision(12)));
+}
+
+/** How close to an end, as a share of the bar, a round value may stand before its label would touch the end's. */
+const END_CLEARANCE = 0.09;
+
+/**
+ * The labels of a legend, highest first (as the bar is read), with their places. **A smooth bar is labelled at
+ * round values** (0, 0.5, 1, 1.5) between its two exact ends, because a reader judges a colour against numbers
+ * worth remembering; dividing the range evenly gave 0.432, 0.863, 1.29. A banded bar is labelled at its band
+ * edges, whatever they are: that is where its colours change.
+ */
+export function legendMarks(range: Range, view: Partial<ResultsView> | null | undefined, want = 5): LegendMark[] {
+  const { format, digits, bands } = legendOf(view);
+  const text = (v: number) => formatTickWith(v, format, digits);
+  const span = range.max - range.min;
+  if (bands >= 2 || !(span > 0) || !Number.isFinite(span)) {
+    const values = legendTicks(range.min, range.max, bands >= 2 ? legendTickCount(bands) : 2).reverse();
+    return values.map((v, i) => ({ text: text(v), at: values.length < 2 ? 1 : 1 - i / (values.length - 1) }));
+  }
+  const inner = roundValues(range.min, range.max, want)
+    .map((v) => ({ text: text(v), at: (v - range.min) / span }))
+    .filter((m) => m.at > END_CLEARANCE && m.at < 1 - END_CLEARANCE);
+  return [{ text: text(range.max), at: 1 }, ...inner.reverse(), { text: text(range.min), at: 0 }];
 }
 
 // ---------------------------------------------------------------------------------------------- the drop readout

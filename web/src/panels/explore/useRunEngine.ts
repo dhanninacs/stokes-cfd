@@ -1,7 +1,7 @@
 /** What can vary and what a run measures, asked when a form that needs them opens (`study.inputs`, `study.measures`). */
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useStore } from "../../state/store";
-import { readInputs, readMeasures, type StudyInput, type StudyMeasure } from "./runEngine";
+import { readInputs, readMeasures, shownInputs, type StudyInput, type StudyMeasure } from "./runEngine";
 
 const NO_INPUTS: StudyInput[] = [];
 const NO_MEASURES: StudyMeasure[] = [];
@@ -26,7 +26,9 @@ function useAsked<T>(method: string, read: (reply: unknown) => T[], none: T[], w
 
 /** Everything a study of runs can vary; `again` asks once more when it changes (the tree). */
 export function useInputs(wanted: boolean, again?: unknown): StudyInput[] {
-  return useAsked("study.inputs", readInputs, NO_INPUTS, wanted, again);
+  const tree = useStore((s) => s.tree);
+  const all = useAsked("study.inputs", readInputs, NO_INPUTS, wanted, again);
+  return useMemo(() => shownInputs(all, tree), [all, tree]);
 }
 
 export function useMeasures(wanted: boolean, again?: unknown): StudyMeasure[] {

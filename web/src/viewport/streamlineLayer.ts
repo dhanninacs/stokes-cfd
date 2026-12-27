@@ -19,7 +19,7 @@ export interface StreamlineLine {
   speeds: readonly number[];
 }
 
-/** Segment end points (six floats per segment) and the colour of each segment (three floats). */
+/** Segment end points (six floats per segment) and the colour of each segment (three floats, sRGB 0..1). */
 export interface StreamlineSegments {
   positions: Float32Array;
   colors: Float32Array;
@@ -65,6 +65,35 @@ export function streamlineSegments(
   return { positions: new Float32Array(positions), colors: new Float32Array(colors) };
 }
 
+/** The exact sRGB curve, 0..1 to linear light. */
+export function srgbToLinear(v: number): number {
+  return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+}
+
+/**
+ * The line shader with a round cross-section: each pixel is darkened by how far it is from the line's middle, as
+ * a lit tube is. A bundle of flat lines of nearly one speed runs together into one patch of colour; with a dark
+ * edge each line is seen, and which one passes in front. The hue stays the map's.
+ */
+function rounded(shader: string): string {
+  const anchor = "gl_FragColor = vec4( diffuseColor.rgb, alpha );";
+  if (!shader.includes(anchor)) return shader; // another three.js: flat lines are still right
+  return shader.replace(
+    anchor,
+    /* glsl */ `#ifdef WORLD_UNITS
+        // From the whole line, not this piece of it: the round end of each piece would otherwise put a dark
+        // rim over the next one, and a tube of a thousand pieces came out speckled.
+        vec3 sideways = cross( normalize( lineDir ), normalize( worldPos.xyz ) );
+        float across = min( 2.0 * abs( dot( worldStart, sideways ) ) / max( length( sideways ) * linewidth, 1e-9 ), 1.0 );
+      #else
+        float across = min( abs( vUv.x ), 1.0 );
+      #endif
+      float facing = sqrt( 1.0 - across * across );
+      diffuseColor.rgb = diffuseColor.rgb * ( 0.3 + 0.7 * facing ) + 0.12 * pow( facing, 24.0 );
+      ${anchor}`,
+  );
+}
+
 /**
  * A line object for `lines`, coloured by speed, or null when there is nothing to draw.
  *
@@ -84,7 +113,9 @@ export function streamlineLines(
   const { positions, colors } = streamlineSegments(lines, speedRange, map, reverse);
   if (positions.length === 0) return null;
   const geometry = new LineSegmentsGeometry().setPositions(positions);
-  geometry.setColors(colors);
+  // The renderer blends and draws in linear light: handed the map's sRGB values as they are, it drew every line
+  // paler than the legend's bar.
+  geometry.setColors(colors.map(srgbToLinear));
   /*
     **Depth-tested, now that the lines run through the VOLUME** (2026-11-04, the owner's "stream lines are
     not volumetric"). The first lines ran ON the mid-plane slice inside an opaque duct, and `depthTest:
@@ -112,6 +143,7 @@ export function streamlineLines(
     depthWrite: true,
     toneMapped: false,
   });
+  material.fragmentShader = rounded(material.fragmentShader);
   material.resolution.set(Math.max(1, resolution.width), Math.max(1, resolution.height));
   const object = new LineSegments2(geometry, material);
   object.name = "streamlines";

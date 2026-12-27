@@ -88,6 +88,9 @@ class CheckStore:
         self._followups: dict[str, tuple[dict[str, Any], str]] = {}
         """Parts whose check must run again: ``{part: (spec, basis)}``, queued when a request
         arrives at a newer basis than the job already checking that part."""
+        self._details: dict[str, tuple[str, dict[str, Any]]] = {}
+        """Each part's small details and the basis they are of (ADR-0073). Kept here, not in the
+        project: they are many, and a check finds them again."""
 
     @classmethod
     def of(cls, session: Session) -> CheckStore:
@@ -144,6 +147,11 @@ class CheckStore:
             target=self._run, args=(job,), name="stokes-geometry-check", daemon=True
         ).start()
         return job
+
+    def details(self, node_id: str, basis: str) -> dict[str, Any] | None:  # Any: JSON
+        """The details the last check found of the part as it is at ``basis``, or None."""
+        found = self._details.get(node_id)
+        return found[1] if found is not None and found[0] == basis else None
 
     def running(self, node_id: str | None = None) -> bool:
         """Whether a check job covers ``node_id``, or any part when it is None."""
@@ -274,7 +282,8 @@ class CheckStore:
                 continue
             if self._store.basis(node) != basis:
                 continue  # the part changed while the job ran: these findings are of an old one
-            item = {k: v for k, v in findings[part].items() if k != "part"}
+            item = {k: v for k, v in findings[part].items() if k not in ("part", "details")}
+            self._details[part] = (basis, dict(findings[part].get("details") or {}))
             check = self._check_of(node)
             check["brep"] = {**item, "checked": True, "basis": basis, "at": stamp}
             node.meta = {**node.meta, "check": check}

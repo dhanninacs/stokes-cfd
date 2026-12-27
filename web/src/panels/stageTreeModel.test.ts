@@ -168,7 +168,7 @@ describe("boundaries and regions", () => {
 
   it("reads the kind and the primary value", () => {
     expect(boundaryRow(boundary({ kind: "velocity_inlet", direction: "normal", velocity: { value: 0.1, unit: "m/s" } }, { velocity: "0.1 m/s" }), KINDS)).toEqual({ subtitle: "inlet · 0.1 m/s", missing: false });
-    expect(boundaryRow(boundary({ kind: "wall" }), KINDS)).toEqual({ subtitle: "wall · no_slip", missing: false });
+    expect(boundaryRow(boundary({ kind: "wall" }), KINDS)).toEqual({ subtitle: "wall · no slip", missing: false });
     expect(boundaryRow(boundary({ kind: "symmetry" }), KINDS)).toEqual({ subtitle: "symmetry", missing: false });
   });
 
@@ -207,7 +207,7 @@ describe("boundaries and regions", () => {
     expect(subtitleOf(solid)).toBe("no material · 0 boundaries");
     expect(solid.status).toBe("warning");
     const boundaries = fluid.children?.[0].children ?? [];
-    expect(boundaries.map(subtitleOf)).toEqual(["inlet · 0.1 m/s", "wall · no_slip"]);
+    expect(boundaries.map(subtitleOf)).toEqual(["inlet · 0.1 m/s", "wall · no slip"]);
     expect(boundaries[0].id).toBe("inlet"); // the real id: selection and commands are unchanged
   });
 

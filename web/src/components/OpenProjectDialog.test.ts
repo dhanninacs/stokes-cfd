@@ -8,7 +8,8 @@
  * server's mark and route accordingly".
  */
 import { describe, expect, it } from "vitest";
-import { previewUrl, shortPath, type RecentProject } from "./OpenProjectDialog";
+import { shortPath } from "./FolderBrowser";
+import { previewUrl, type RecentProject } from "./OpenProjectDialog";
 
 describe("shortPath", () => {
   it("keeps the last components and elides the rest", () => {

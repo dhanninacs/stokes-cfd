@@ -62,12 +62,29 @@ export default function IslandLayer({ offsets }: { offsets: Record<Corner, Corne
       const labelled = [a, b].flatMap((c) => (c ? Array.from(c.querySelectorAll<HTMLElement>(".island")).filter((el) => el.querySelector(".island-label")) : []));
       if (labelled.length === 0) continue;
       const span = main.clientWidth - offsets[start].x - offsets[end].x;
+      if (a) {
+        a.dataset.stacked = "false";
+        a.style.translate = "";
+        a.style.maxWidth = "";
+      }
       // Three steps, the least loss first: as drawn; "tight" (the same words in less padding, which
       // is what a 1280 px window needs: it was 5 px short and lost every label); icons only.
+      let used = 0;
       for (const step of ["false", "tight", "true"] as const) {
         for (const el of labelled) el.dataset.compact = step;
-        const used = (a?.offsetWidth ?? 0) + (b?.offsetWidth ?? 0) + (a && b ? 12 : 0);
+        used = (a?.offsetWidth ?? 0) + (b?.offsetWidth ?? 0) + (a && b ? 12 : 0);
         if (used <= span) break;
+      }
+      // A fourth for a narrow view (the tree and the assistant both open on a small screen): the start
+      // corner's row moves off the end corner's, above it on the bottom edge, and wraps inside the view
+      // rather than running under the assistant. The two rows drew over each other.
+      if (used > span && a) {
+        const lift = (b?.offsetHeight ?? 0) + ISLAND_GAP;
+        a.dataset.stacked = "true";
+        a.style.translate = `0 ${start[0] === "b" ? -lift : lift}px`;
+        // Clear of the view cube's column too: it hangs above its own row, where this row now goes.
+        const cube = b ? Array.from(b.querySelectorAll<HTMLElement>(".island-reserve")).reduce((w, el) => w + el.offsetWidth + ISLAND_GAP, 0) : 0;
+        a.style.maxWidth = `${Math.max(span - cube, 96)}px`;
       }
     }
   }, [offsets]);

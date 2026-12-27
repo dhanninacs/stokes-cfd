@@ -19,6 +19,7 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { Popover, type CloseReason } from "../components/Menu";
 import { useStore } from "../state/store";
+import { sliderFill } from "../util/slider";
 
 /** What one write changes: the values `geometry.style` takes, any of them missing. */
 export interface StylePatch {
@@ -229,6 +230,7 @@ export function StylePopover({ open, anchor, name, color, opacity, onClose, onSt
         <input
           ref={slider}
           type="range"
+            style={sliderFill(pct, 0, 100)}
           className="slider"
           min={0}
           max={100}

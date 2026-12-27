@@ -17,9 +17,25 @@ const GROUPS = [
   { name: "Diverging · centred on 0", diverging: true },
 ] as const;
 
-export default function ColormapPicker({ map, reverse, disabled = false, onMap, onReverse, ws }: { map: ColormapId; reverse: boolean; disabled?: boolean; onMap: (map: ColormapId) => void; onReverse: (reverse: boolean) => void; ws: string }) {
+export interface ColormapPickerProps {
+  map: ColormapId;
+  /** The map follows the field; `map` is what that gives now. */
+  auto: boolean;
+  reverse: boolean;
+  disabled?: boolean;
+  /** `null`: follow the field. */
+  onMap: (map: ColormapId | null) => void;
+  onReverse: (reverse: boolean) => void;
+  ws: string;
+}
+
+export default function ColormapPicker({ map, auto, reverse, disabled = false, onMap, onReverse, ws }: ColormapPickerProps) {
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
+  const choose = (id: ColormapId | null) => {
+    onMap(id);
+    setOpen(false);
+  };
   return (
     <>
       <button
@@ -28,42 +44,40 @@ export default function ColormapPicker({ map, reverse, disabled = false, onMap, 
         className="field-picker-button colormap-button no-drag"
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={`Colour map: ${COLORMAPS[map].label}${reverse ? ", reversed" : ""}`}
+        aria-label={`Colour map: ${auto ? "automatic, " : ""}${COLORMAPS[map].label}${reverse ? ", reversed" : ""}`}
         disabled={disabled}
         onClick={() => setOpen(!open)}
         data-ws={ws}
       >
         <span className="colormap-strip" style={{ background: gradientCssFor(map, reverse, "to right") }} aria-hidden="true" />
         <span className="field-picker-title">{COLORMAPS[map].label}</span>
+        {auto && <span className="colormap-auto-tag">Auto</span>}
         <ChevronDown size={13} aria-hidden="true" />
       </button>
       <Popover open={open} anchor={button} onClose={() => setOpen(false)} role="dialog" label="Choose a colour map" className="field-picker colormap-picker">
         <div className="field-picker-list" role="listbox" aria-label="Colour maps">
+          <button type="button" role="option" aria-selected={auto} className="colormap-auto" data-name="auto" onClick={() => choose(null)}>
+            <span className="colormap-auto-title">Automatic</span>
+            <span className="colormap-auto-note">Each quantity has its own map</span>
+          </button>
           {GROUPS.map((group) => (
             <div key={group.name} className="field-picker-group" role="group" aria-label={group.name}>
               <div className="field-picker-group-name">{group.name}</div>
-              {COLORMAP_IDS.filter((id) => COLORMAPS[id].diverging === group.diverging).map((id) => (
-                <button
-                  key={id}
-                  type="button"
-                  role="option"
-                  aria-selected={id === map}
-                  className="field-picker-row colormap-row"
-                  data-name={id}
-                  onClick={() => {
-                    onMap(id);
-                    setOpen(false);
-                  }}
-                >
-                  <span className="colormap-strip" style={{ background: gradientCssFor(id, reverse, "to right") }} aria-hidden="true" />
-                  <span className="field-picker-label">{COLORMAPS[id].label}</span>
-                  {COLORMAPS[id].cvdSafe === true && (
-                    <span className="colormap-cvd" title="Reads the same to the common kinds of colour blindness">
-                      <Eye size={12} aria-label="Colour-blind safe" />
+              <div className="colormap-grid">
+                {COLORMAP_IDS.filter((id) => COLORMAPS[id].diverging === group.diverging).map((id) => (
+                  <button key={id} type="button" role="option" aria-selected={!auto && id === map} className="colormap-card" data-name={id} data-current={(auto && id === map) || undefined} onClick={() => choose(id)}>
+                    <span className="colormap-strip" style={{ background: gradientCssFor(id, reverse, "to right") }} aria-hidden="true" />
+                    <span className="colormap-name">
+                      {COLORMAPS[id].label}
+                      {COLORMAPS[id].cvdSafe === true && (
+                        <span className="colormap-cvd" title="Reads the same to the common kinds of colour blindness">
+                          <Eye size={11} aria-label="Colour-blind safe" />
+                        </span>
+                      )}
                     </span>
-                  )}
-                </button>
-              ))}
+                  </button>
+                ))}
+              </div>
             </div>
           ))}
         </div>

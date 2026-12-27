@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { FINENESS, MARKS, baseSizeAt, lengthText, parseCellSize, positionOf, type Box, type Fineness } from "../sizing";
+import { sliderFill } from "../../util/slider";
 
 const WORDS: Record<Fineness, string> = { coarse: "Coarse", medium: "Medium", fine: "Fine" };
 const STEPS = 1000;
@@ -77,6 +78,7 @@ export default function FinenessSlider({
       </div>
       <input
         type="range"
+            style={sliderFill(position, 0, 1)}
         className="fineness-slider"
         min={0}
         max={STEPS}

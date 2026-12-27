@@ -33,7 +33,7 @@ from stokes.compile.snapshot import (
 )
 
 #: Bumped whenever the files this module adds change, so a finished run goes stale.
-WRITER_VERSION = "of14-multi-region/1"
+WRITER_VERSION = "of14-multi-region/2"
 
 ENGINE = MULTI_REGION_ENGINE
 
@@ -58,13 +58,14 @@ def write(snap: SolveSnapshot) -> dict[str, str]:
     }
     for region in snap.regions:
         if region.fluid is not None:
-            for path, text in fluid_writer.write(region.fluid).items():
+            target = heat_target(region.fluid.residual_target)
+            for path, text in fluid_writer.write(region.fluid, target).items():
                 if path in _CASE_LEVEL:
                     continue
                 folder, rest = path.split("/", 1)
                 files[f"{folder}/{region.name}/{rest}"] = text
             continue
-        files.update(_solid_files(region, _radiating(snap)))
+        files.update(_solid_files(region, _radiating(snap), heat_target(snap.residual_target)))
         files.update(zone_writer.solid_files(region))
     return files
 
@@ -223,7 +224,25 @@ def _radiating(snap: SolveSnapshot) -> dict[str, PatchCondition]:
     }
 
 
-def _solid_files(region: RegionCase, radiating: dict[str, PatchCondition]) -> dict[str, str]:
+#: The energy's residual target as a share of the settings', and the least it is asked to reach.
+HEAT_SHARE = 0.01
+LEAST_HEAT_TARGET = 1e-7
+
+
+def heat_target(residual_target: float) -> float:
+    """The energy's own residual target when a flow has solids, tighter than the flow's.
+
+    **Measured (2026-12-26, a square channel in a steel block):** at 1e-3 for every field the run
+    ended after 35 iterations with 27.8 W of the 28.9 W it settles at, because the residual is
+    small long before the heat through the walls has stopped changing, and the solids had no
+    target at all. With a hundredth of it: 61 iterations, 28.84 W. No lower than the linear
+    solvers' own tolerance can reach, or the run would never end by itself."""
+    return max(HEAT_SHARE * residual_target, min(residual_target, LEAST_HEAT_TARGET))
+
+
+def _solid_files(
+    region: RegionCase, radiating: dict[str, PatchCondition], target: float
+) -> dict[str, str]:
     """A solid region: its temperature, its material and the energy equation's dictionaries."""
     name = region.name
     solution = Dict(
@@ -246,7 +265,15 @@ def _solid_files(region: RegionCase, radiating: dict[str, PatchCondition]) -> di
                     )
                 ),
             ),
-            Entry("PIMPLE", Dict((Entry("nNonOrthogonalCorrectors", 1),))),
+            Entry(
+                "PIMPLE",
+                Dict(
+                    (
+                        Entry("nNonOrthogonalCorrectors", 1),
+                        Entry("residualControl", Dict((Entry("e", target),))),
+                    )
+                ),
+            ),
         )
     )
     properties = Dict(

@@ -35,6 +35,7 @@ def shared_faces(session: Session) -> dict[str, dict[int, str]]:
     project that is not conjugate, whose meshes are not loaded, or that is too large to ask."""
     from stokes.geometry.store import GeometryStore
     from stokes.mesh.conjugate import is_multi_region, region_bodies
+    from stokes.mesh.from_file import shared_in_file
     from stokes.mesh.model import SETTINGS_PATH
     from stokes.mesh.snapshot import _arrays
     from stokes.model import registry
@@ -46,6 +47,8 @@ def shared_faces(session: Session) -> dict[str, dict[int, str]]:
 
     store = GeometryStore.of(session)
     parts = [held[0] for _node, _kind, held, _name in region_bodies(project)]
+    if (known := shared_in_file(parts)) is not None:
+        return known  # the mesh's own file says it, whatever the size of the cells
     settings = project.find(SETTINGS_PATH)
     stored = settings.params.get("base_size") if settings is not None else None
     if stored is None:

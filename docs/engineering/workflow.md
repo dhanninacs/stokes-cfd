@@ -19,6 +19,10 @@
   changed, how it was tested, numbers for hot paths, and the docs updated.
 - CI must be green: ruff, mypy, pytest (unit, property, golden, perf), the
   three gates, the licence audit, pip-audit.
+- When GitHub's runners cannot run, `python tools/local_ci.py` runs the same
+  jobs from a clean clone of a commit. It covers only the operating system it
+  runs on, so a merge needs a run on Windows and one on Linux; put both
+  summaries in the pull request. It does not turn GitHub's own check green.
 - A reviewer (human or agent) checks the security checklist when the change
   touches inputs, paths, processes, network or secrets.
 
