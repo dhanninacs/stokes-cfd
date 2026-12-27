@@ -8,6 +8,7 @@
  * which keeps the clip from discarding it and wins the depth test against the flat section caps.
  */
 import * as THREE from "three";
+import { readCounts, typeColours, type CellTypes } from "./cellTypes";
 
 /** What `mesh.section` answers when ready, decoded. */
 export interface MeshCut {
@@ -21,6 +22,8 @@ export interface MeshCut {
   triangles: Uint32Array;
   edges: Uint32Array;
   regions: Uint8Array;
+  /** What each cell is, when that was asked for (`by_type`). */
+  types: CellTypes | null;
 }
 
 /** The fluid regions' fills, in turn; a region named hot or cold takes the warm or the cool one. */
@@ -56,6 +59,10 @@ export function readMeshCut(raw: unknown): MeshCut | null {
   const edges = new Uint32Array(e.buffer, 0, e.length / 4);
   const points = positions.length / 3;
   for (const list of [triangles, edges]) for (let i = 0; i < list.length; i += 1) if (list[i]! >= points) return null;
+  const shapes = bytesOf(r.shapes);
+  const layers = bytesOf(r.layers);
+  const sizes = bytesOf(r.sizes);
+  const typed = shapes.length === g.length && layers.length === g.length && sizes.length === 4 * g.length && g.length > 0;
   return {
     axis: r.axis,
     offset: r.offset,
@@ -66,6 +73,7 @@ export function readMeshCut(raw: unknown): MeshCut | null {
     triangles,
     edges,
     regions: g,
+    types: typed ? { shapes, layers, sizes: new Float32Array(sizes.buffer, 0, g.length), counts: readCounts(r.counts) } : null,
   };
 }
 
@@ -111,6 +119,8 @@ export class MeshCutLayer {
     const fillPos = new Float32Array(tris * 9);
     const fillCol = new Float32Array(tris * 9);
     const colours = new Map<number, THREE.Color>();
+    const typed = cut.types === null ? null : typeColours(cut.types);
+    const own = new THREE.Color();
     for (let t = 0; t < tris; t += 1) {
       const region = cut.regions[t] ?? 0;
       let colour = colours.get(region);
@@ -118,6 +128,7 @@ export class MeshCutLayer {
         colour = new THREE.Color(regionFill(region, cut.names, cut.kinds));
         colours.set(region, colour);
       }
+      if (typed !== null) colour = own.setRGB(typed[t * 3]! / 255, typed[t * 3 + 1]! / 255, typed[t * 3 + 2]! / 255, THREE.SRGBColorSpace);
       for (let k = 0; k < 3; k += 1) {
         const v = cut.triangles[t * 3 + k]!;
         const o = t * 9 + k * 3;

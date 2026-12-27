@@ -141,7 +141,9 @@ gone), `nudge` (a point moved by `step`). `mark` names faces as a face zone (a r
 `open` makes a marked rectangle a wall. `place` puts another `body` into the mesh, meshed by itself with its own sizes and
 layers: a small volume of fluid round a wing or a sensor. Its outside goes away (`tag`, or its faces without a name). `angle` about
 `axis` at `centre` turns it, `step` moves it. To try another place or angle, change those and mesh again: the body's own mesh
-is kept. It needs a cell or two of room to every wall, and FoamWin win.24 or later. `mesh.quality` has the places. A repair that would turn a face the wrong way
+is kept. It needs a cell or two of room to every wall, and FoamWin win.24 or later. `split` divides every cell into eight, `count` times over (1 to 3): the
+same mesh twice as fine every way, layers too, in seconds. The first layer is then half as high for each time, and curved
+walls keep the facets they had, so give them enough cells first. Raise `max_cells` with it. It needs FoamWin win.25 or later. `mesh.quality` has the places. A repair that would turn a face the wrong way
 fails and says so; the last three need FoamWin win.23. Left without numbers a change is placed on
 the part. **Periodic sides** are two boundaries of kind `cyclic` that name each other as `partner`; their
 faces must correspond, which a `swept` mesh from one to the other always gives.
@@ -152,4 +154,6 @@ Lengths take a unit (`"0.2 [mm]"`) or an expression of the project's parameters 
 - Most of these need StokesMesh on the host. `setup.readiness` and `mesh.advise` say whether it is there.
 - `mesh.adapt` after a run halves the cells where its field changes most and answers with the next calls: mesh, then solve
   from that run. Repeat until the numbers you care about stop moving.
+- `mesh.section` with `by_type` says what the cells on a plane are: shape, boundary layer (1 on the wall) and size, with
+  the whole mesh's `counts` of each kind. A quick way to see whether layers and cubes came out where you wanted them.
 - One mesh is no proof. `mesh.study_create` runs three sizes and says how far the answer still moves.

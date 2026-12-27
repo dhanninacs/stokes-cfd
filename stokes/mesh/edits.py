@@ -18,6 +18,8 @@ plain numbers and patch names only.
   edge taken out, a point moved. The place, not a number, since numbers change with every mesh.
 * ``place``: another body with a mesh of its own (`stokes.mesh.placed`), turned and moved into this
   one.
+* ``split``: every cell divided at its corners, a cube into eight: the whole mesh finer, layers and
+  all, with nothing meshed again.
 * ``mark``: faces given a name, as a face zone of the mesh: those of a rectangle, whose cells are
   cut so that they lie on it, or those of a boundary. ``open``: a marked rectangle made a wall.
 
@@ -48,6 +50,7 @@ KINDS: tuple[str, ...] = (
     "collapse",
     "nudge",
     "place",
+    "split",
     "mark",
     "open",
 )
@@ -65,12 +68,15 @@ USED: dict[str, tuple[str, ...]] = {
     "collapse": ("centre",),
     "nudge": ("centre", "step"),
     "place": ("body", "tag", "step", "angle", "axis", "centre"),
+    "split": ("count",),
     "mark": ("axis", "centre", "size", "tag"),
     "open": ("marked", "tag"),
 }
 #: The kinds after which the mesh is not meant to have the part's own volume.
 OTHER_VOLUME = frozenset({"repeat", "mirror", "extrude", "shift", "place"})
 MAX_COPIES = 200
+#: Times over a mesh is split: three make about five hundred cells of one.
+MAX_SPLITS = 3
 #: How far a plate's box reaches across its own plane, in metres: past any part.
 ACROSS = 1000.0
 
@@ -111,7 +117,7 @@ def edit_spec() -> NodeSpec:
                 "mend: the cells round a point made again. join: one cell into its neighbour. "
                 "collapse: a short edge taken out. nudge: one point moved. mark: faces given a "
                 "name (a face zone). open: marked faces made a wall. place: another body, meshed "
-                "by itself, put into this mesh.",
+                "by itself, put into this mesh. split: every cell into eight.",
             ),
             ParamSpec(
                 "axis",
@@ -147,7 +153,13 @@ def edit_spec() -> NodeSpec:
                 validate=validate_number_between("scale", 0.1, 10.0),
                 doc="Shift: larger or smaller, from the centre.",
             ),
-            count("count", "Count", 2, MAX_COPIES, "Repeat: how many in all."),
+            count(
+                "count",
+                "Count",
+                2,
+                MAX_COPIES,
+                "Repeat: how many in all. Split: how many times over, up to three.",
+            ),
             ParamSpec(
                 "tag",
                 "ref",
@@ -345,6 +357,18 @@ def _repeat(_project: Any, node: Any, _patch_types: dict[str, str]) -> dict[str,
     }
 
 
+def _split(_project: Any, node: Any, _patch_types: dict[str, str]) -> dict[str, Any]:
+    times = int(_si(node, "count"))
+    if not 1 <= times <= MAX_SPLITS:
+        raise _refuse(node, f"splits the cells 1 to {MAX_SPLITS} times over", "count")
+    return {"times": times}
+
+
+def split_factor(records: list[dict[str, Any]]) -> int:
+    """How many cells the splits among these changes make of one: eight each time."""
+    return int(8 ** sum(int(r["times"]) for r in records if r["kind"] == "split"))
+
+
 def _mirror(_project: Any, node: Any, _patch_types: dict[str, str]) -> dict[str, Any]:
     return {"axis": _axis(node), "centre": _vector(node, "centre")}
 
@@ -421,6 +445,7 @@ _READERS = {
     "collapse": _place,
     "nudge": _nudge,
     "place": _place_body,
+    "split": _split,
     "mark": _mark,
     "open": _open,
 }
@@ -499,6 +524,10 @@ def _place_argv(record: dict[str, Any]) -> list[str]:
     return [*argv, "--by", _point(record["step"])] if any(record["step"]) else argv
 
 
+def _split_argv(record: dict[str, Any]) -> list[str]:
+    return ["multiply", ".", "--levels", str(record["times"]), "--ascii"]
+
+
 def _mark_argv(record: dict[str, Any]) -> list[str]:
     if record["tag"]:
         return ["zone-from-patch", ".", "--patch", record["tag"], "--name", record["name"]]
@@ -530,6 +559,7 @@ _WRITERS = {
     "reassign": _reassign_argv,
     "mend": _mend_argv,
     "place": _place_argv,
+    "split": _split_argv,
     "mark": _mark_argv,
     "open": _open_argv,
     **dict.fromkeys(BY_HAND, _by_hand_argv),

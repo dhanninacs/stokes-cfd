@@ -6,6 +6,8 @@ Changelog; versions follow semantic versioning.
 ## Unreleased
 
 ### Added
+- **Cells coloured by what they are**: where a section cuts the mesh, boundary layers are red to amber from the wall up, cubes blue, polyhedra green and tetrahedra violet, darker or lighter with their size, and a legend says how many there are of each. Section > Cells changes to the regions, which a mesh of several still opens with. Side by side colours meshes the same way. (`mesh.section` has `by_type`.)
+- **Split every cell** (`mesh.edit_add` with `split`): the finished mesh made finer, each cell into eight, up to three times over, without meshing again. Layers and boundaries stay. Needs FoamWin win.25 or later.
 - **Side by side** (Mesh and Results panels, or the command palette; `compare.cut`): two meshes or two runs cut by the same plane, moved and zoomed together, on one colour scale. Point at a place to read both values and their difference. **Save as a page** (`compare.page`) writes them as one file that opens in any browser, without Stokes, to send to somebody.
 - **Place a body in the mesh** (`mesh.edit_add` with `place`): a wing or a sensor is meshed once with its own sizes and layers, then put into the flow's mesh, turned and moved, as often as you like. A new place or angle does not mesh it again. Needs FoamWin win.24 or later.
 - **Cubes right up to a square outer box** (`outer_box`, with the mesher `filled`): for the flow round a body in a large box, only the space near the body is filled with other cells. By itself where the box is square and nothing touches it. Needs FoamWin win.24 or later.
@@ -189,6 +191,7 @@ Changelog; versions follow semantic versioning.
 - **Fast mode in WSL.** `STOKES_FAST_ALLOW_NONCONFORMANT=1` lets Fast mode use the GPU through Mesa's Dozen (Vulkan on Direct3D 12), the only Vulkan route to the GPU in WSL, which wgpu hides as non-conformant. Off by default; how to build Dozen is in `docs/INSTALL-LINUX.md`.
 
 ### Fixed
+- On Windows a job that had finished could be marked failed when something else, a virus scanner for one, had its record open for a moment. Stokes now waits up to a second and a half for it.
 - **Wall heat flux in Results was far too low.** Against OpenFOAM's own figure in a heated pipe it was 12 % low on a plain mesh, and 48 to 101 % low with layers; it is now within 1 %. Read the wall heat flux of earlier runs again. The streams' heat and the heat balance were not affected.
 - **y+ and wall shear stress on thin layers and coarse wall cells.** On curved walls y+ was taken from a cell several layers up (20 where it was 1), and the shear stress from a gradient smoothed over the cells round each point, up to a third low. Both now come from the wall cells themselves; the largest stress on a turbulent pipe is within 3 % of OpenFOAM's own. **Read the results of earlier runs again before relying on their y+ or wall shear.**
 - **Pressure loss and wall friction on tetrahedra.** They read 5 to 13 % high at every cell size, because the usual gradient does not converge on such cells. Runs on meshes with tetrahedra now use gradients that do: 0.3 to 3.5 % high in a slow pipe flow, and 6 to 9 % with the energy equation on, which Stokes says before such a run.

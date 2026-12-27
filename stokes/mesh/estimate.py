@@ -136,6 +136,7 @@ def estimate(
     total * (1 - BAND)` to `high = total * (1 + BAND)`. ``over`` is `high > max_cells` - the
     honest test, since the band's top is what a job would actually hit.
     """
+    from stokes.mesh.edits import split_factor
     from stokes.mesh.refinements import VOLUMES, volume_in
     from stokes.mesh.sizing import surface_target
 
@@ -220,6 +221,10 @@ def estimate(
     if factor != 1.0:
         total *= factor
         method += f", times {factor:g} for this cell type"
+    splits = split_factor((getattr(snap, "controls", None) or {}).get("edits", []))
+    if splits > 1:
+        total *= splits
+        method += f", times {splits} for the splits"
     low = total * (1.0 - BAND)
     high = total * (1.0 + BAND)
     return {

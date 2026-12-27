@@ -127,6 +127,17 @@ def test_the_mesh_is_extended_repeated_and_mirrored(
     assert areas.get("inlet", 0.0) == 0.0, "the plane is inside the mesh now"
 
 
+def test_every_cell_is_split(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Twice over: 64 cells of each, in the same duct with the same boundaries."""
+    session = _duct(tmp_path, monkeypatch)
+    before, volume, plain = _mesh(session, tmp_path)
+    session.execute("mesh.edit_add", kind="split", count=2)
+    cells, same, areas = _mesh(session, tmp_path)
+    print(f"split: {before} -> {cells} cells")
+    assert cells == 64 * before and same == pytest.approx(volume, rel=1e-9)
+    assert areas == pytest.approx(plain, rel=1e-9)
+
+
 def test_a_boundary_moves_and_gives_faces_away(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

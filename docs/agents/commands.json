@@ -913,7 +913,7 @@
   },
   {
    "aliases": [],
-   "description": "One mesh or run where a plane cuts it, flat, for drawing beside another.\n\n`{state: \"cutting\"}` while its host cuts (ask again), or `{state: \"ready\", axis, offset, id,\nlabel, note, cells, units, range, names, kinds, points, triangles, edges, values, regions}`:\nbase64 of little-endian float32 (two per point, metres: y z for x, x z for y, x y for z), uint32\n(three points a triangle, two an edge), float32 (the field's value at each point) and uint8\n(each triangle's region, for a mesh of several). Codes: `compare.unknown`, `compare.no_cut`,\n`compare.invalid`.",
+   "description": "One mesh or run where a plane cuts it, flat, for drawing beside another.\n\n`{state: \"cutting\"}` while its host cuts (ask again), or `{state: \"ready\", axis, offset, id,\nlabel, note, cells, units, range, names, kinds, fills, points, triangles, edges, values,\nregions}`: base64 of little-endian float32 (two per point, metres: y z for x, x z for y, x y\nfor z), uint32\n(three points a triangle, two an edge), float32 (the field's value at each point) and uint8\n(each triangle's region, for a mesh of several; for a mesh of one, what its cell is: 0\npolyhedron, 1 tetrahedron, 2 pyramid, 3 prism, 4 hexahedron, more a boundary layer, with a\ncolour for each number in `fills`). Codes: `compare.unknown`, `compare.no_cut`,\n`compare.invalid`.",
    "feature": null,
    "human_only": false,
    "input_schema": {
@@ -3423,7 +3423,7 @@
   },
   {
    "aliases": [],
-   "description": "Change the mesh after it is made: a thin `plate` inside the flow, copies (`repeat`), the\nother half (`mirror`), a boundary carried outwards (`extrude`) or moved, turned or scaled with\nthe cells round it (`shift`), or faces in a box given to another boundary (`reassign`).\n\nAt one place, with the `centre` that `mesh.quality` gives: bad cells made again (`mend`), one\ncell made part of its neighbour (`join`), a short edge taken out (`collapse`), a point moved by\n`step` (`nudge`). A repair that would turn a face the wrong way fails and says so.\n\n`place` puts another body into the mesh, meshed by itself with its own sizes and layers: a\nsmall volume of fluid round a wing or a sensor, whose outside (`tag`, or its faces without a\nname) goes away. Turned by `angle` about `axis` at `centre`, then moved by `step`; placed more\nthan once it is meshed once, and a new place alone does not mesh it again.\n\n`mark` names faces as a face zone: a rectangle through the flow, whose cells are cut to lie on\nit, or the faces of the boundary in `tag`. `open` makes a marked rectangle a wall.\n\nWhat is left out is placed on the part. The changes are made in order, before the quality check;\nthe part itself stays as it is. A plate is a wall on both sides and takes the conditions of the\nwall it belongs to. Needs StokesMesh on the host. One undo step.",
+   "description": "Change the mesh after it is made: a thin `plate` inside the flow, copies (`repeat`), the\nother half (`mirror`), a boundary carried outwards (`extrude`) or moved, turned or scaled with\nthe cells round it (`shift`), or faces in a box given to another boundary (`reassign`).\n\nAt one place, with the `centre` that `mesh.quality` gives: bad cells made again (`mend`), one\ncell made part of its neighbour (`join`), a short edge taken out (`collapse`), a point moved by\n`step` (`nudge`). A repair that would turn a face the wrong way fails and says so.\n\n`place` puts another body into the mesh, meshed by itself with its own sizes and layers: a\nsmall volume of fluid round a wing or a sensor, whose outside (`tag`, or its faces without a\nname) goes away. Turned by `angle` about `axis` at `centre`, then moved by `step`; placed more\nthan once it is meshed once, and a new place alone does not mesh it again.\n\n`split` divides every cell at its corners, a cube into eight, `count` times over: the same mesh\ntwice as fine every way, its layers too, in seconds. The walls keep the shape they had, so give\ncurves enough cells first. The way to a very large mesh, and to a second one to compare with.\n\n`mark` names faces as a face zone: a rectangle through the flow, whose cells are cut to lie on\nit, or the faces of the boundary in `tag`. `open` makes a marked rectangle a wall.\n\nWhat is left out is placed on the part. The changes are made in order, before the quality check;\nthe part itself stays as it is. A plate is a wall on both sides and takes the conditions of the\nwall it belongs to. Needs StokesMesh on the host. One undo step.",
    "feature": null,
    "human_only": false,
    "input_schema": {
@@ -3445,7 +3445,7 @@
       "type": "array"
      },
      "count": {
-      "description": "Repeat: how many in all.",
+      "description": "Repeat: how many in all. Split: times over, 1 to 3; default 1.",
       "type": "integer"
      },
      "growth": {
@@ -3457,7 +3457,7 @@
       "type": "string"
      },
      "kind": {
-      "description": "One of plate, repeat, mirror, extrude, shift, reassign, mend, join, collapse, nudge, place, mark, open.",
+      "description": "One of plate, repeat, mirror, extrude, shift, reassign, mend, join, collapse, nudge, place, split, mark, open.",
       "type": "string"
      },
      "layers": {
@@ -4108,7 +4108,7 @@
   },
   {
    "aliases": [],
-   "description": "The current mesh's cells at the plane normal to `axis` at `offset`.\n\n`{\"state\": \"cutting\"}` while the host cuts (ask again), `{\"state\": \"failed\", \"message\"}`, or\n`{\"state\": \"ready\", cells, names, positions, triangles, edges, regions}` with the arrays as\nbase64 of little-endian float32 (x, y, z per point, metres), uint32 (three points per triangle,\na fan per cut cell), uint32 (two points per cell edge) and uint8 (each triangle's region, an\nindex into `names`; `names` is empty for a mesh of one region), and `kinds`, each region's kind\n(`fluid`, `solid`) where the project has a region of that name.",
+   "description": "The current mesh's cells at the plane normal to `axis` at `offset`.\n\n`{\"state\": \"cutting\"}` while the host cuts (ask again), `{\"state\": \"failed\", \"message\"}`, or\n`{\"state\": \"ready\", cells, names, positions, triangles, edges, regions}` with the arrays as\nbase64 of little-endian float32 (x, y, z per point, metres), uint32 (three points per triangle,\na fan per cut cell), uint32 (two points per cell edge) and uint8 (each triangle's region, an\nindex into `names`; `names` is empty for a mesh of one region), and `kinds`, each region's kind\n(`fluid`, `solid`) where the project has a region of that name.\n\nWith `by_type` also, for the cell of each triangle, `shapes` (uint8: 0 polyhedron, 1\ntetrahedron, 2 pyramid, 3 prism, 4 hexahedron), `layers` (uint8: 1 on the wall, 0 in no layer)\nand `sizes` (float32, its longest side in metres); and `counts`, the whole mesh's cells of each\nkind, those in layers apart: `{\"layer\": 9587, \"hexahedron\": 687, ...}`.",
    "feature": null,
    "human_only": false,
    "input_schema": {
@@ -4117,6 +4117,10 @@
      "axis": {
       "description": "The plane's normal: 'x', 'y' or 'z'.",
       "type": "string"
+     },
+     "by_type": {
+      "description": "Also what each cell is: its shape, its boundary layer and its size.",
+      "type": "boolean"
      },
      "offset": {
       "description": "Where along the axis, as a length: '2 [mm]', or a bare number in metres."

@@ -144,7 +144,7 @@ function Pictures({ sources, start }: { sources: Sources; start: [string, string
     }
   }, []);
   const put = (i: 0 | 1, cut: Cut | null) =>
-    drawing.current?.set(i, cut === null ? null : { ...cut, fills: cut.names.length > 1 ? cut.names.map((_, k) => rgbOf(regionFill(k, cut.names, cut.kinds))) : undefined });
+    drawing.current?.set(i, cut === null ? null : { ...cut, fills: cut.colours.length > 0 ? cut.colours.map(rgbOf) : cut.names.length > 1 ? cut.names.map((_, k) => rgbOf(regionFill(k, cut.names, cut.kinds))) : undefined });
   useEffect(() => put(0, left.cut), [left.cut]);
   useEffect(() => put(1, right.cut), [right.cut]);
   // Another direction is another picture: it is fitted, not left where the last one was looked at.

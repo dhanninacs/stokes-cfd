@@ -67,6 +67,7 @@ const view = (text, Kind) => {
 };
 const FILLS = [[91, 143, 217], [224, 121, 91], [111, 179, 143], [227, 181, 92], [155, 130, 201], [91, 191, 199]];
 // Solids are grey, hot is warm, cold is cool, other fluids take the rest in turn: the app's own rule.
+const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
 const fillsOf = (s) => {
   let fluid = 0;
   return s.names.map((n, i) => {
@@ -80,7 +81,7 @@ const read = new Map();
 const side = (id) => {
   if (!read.has(id)) {
     const s = data.sides.find((x) => x.id === id);
-    read.set(id, { about: s, points: view(s.points, Float32Array), triangles: view(s.triangles, Uint32Array), edges: view(s.edges, Uint32Array), values: s.values ? view(s.values, Float32Array) : null, regions: s.regions ? view(s.regions, Uint8Array) : null, fills: s.names.length > 1 ? fillsOf(s) : undefined });
+    read.set(id, { about: s, points: view(s.points, Float32Array), triangles: view(s.triangles, Uint32Array), edges: view(s.edges, Uint32Array), values: s.values ? view(s.values, Float32Array) : null, regions: s.regions ? view(s.regions, Uint8Array) : null, fills: s.fills.length ? s.fills.map(rgb) : s.names.length > 1 ? fillsOf(s) : undefined });
   }
   return read.get(id);
 };

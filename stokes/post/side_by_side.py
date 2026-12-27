@@ -56,6 +56,8 @@ class Side:
     regions: np.ndarray | None = None
     names: tuple[str, ...] = ()
     kinds: tuple[str, ...] = field(default=())
+    #: A colour for each of `regions`' numbers, '#rrggbb', where they stand for types of cells
+    fills: tuple[str, ...] = field(default=())
 
 
 def _b64(array: np.ndarray | None, kind: str) -> str:
@@ -75,6 +77,7 @@ def payload(side: Side) -> dict[str, Any]:
         "cells": side.cells,
         "names": list(side.names),
         "kinds": list(side.kinds),
+        "fills": list(side.fills),
         "points": _b64(side.points, "<f4"),
         "triangles": _b64(side.triangles, "<u4"),
         "edges": _b64(side.edges, "<u4"),

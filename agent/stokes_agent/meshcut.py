@@ -14,6 +14,9 @@ cannot change, and a user moving the plane asks for many cuts of the same mesh.
 writes beside the mesh, and its names from that program's own region table in its log (the region
 index is the row order). A one-region mesh has neither, and every polygon is region 0.
 
+**What each cell is** (`by_type`): its shape, the boundary layer it is in and its size, worked out
+once for the whole mesh (`cell_kinds`) and carried through the cut as cell data, like the region.
+
 Answered in the reply like `vector.sample`: little-endian float32 and uint32 bytes.
 """
 
@@ -32,7 +35,12 @@ REGION_FIELD = "cellToRegion"
 #: than this is a mesh no viewer section needs every outline of, and the reply stays a few MB.
 MAX_POLYGONS = 400_000
 
+#: The cell data `by_type` adds to the mesh: shape, layer, size.
+KIND_FIELDS = ("stokesShape", "stokesLayer", "stokesSize")
+
 _lock = threading.Lock()
+#: case directory -> the mesh's cells of each kind, for the mesh that carries the fields.
+_counts: dict[str, dict[str, int]] = {}
 #: (case directory, mesh stamp) -> the reader, for the last mesh cut.
 _held: dict[tuple[str, float], Any] = {}
 
@@ -74,12 +82,40 @@ def region_names(case_dir: Path) -> list[str]:
     return [str(row["name"]) for row in parse_split_regions(text).get("regions", [])]
 
 
-def cut_mesh(case_dir: Path, origin: list[float], normal: list[float]) -> dict[str, Any]:
+def _with_kinds(mesh: Any, case_dir: Path) -> dict[str, int]:  # Any: vtkUnstructuredGrid
+    """The mesh with each cell's shape, layer and size as cell data, put there once. How many there
+    are of each kind."""
+    from vtkmodules.util.numpy_support import numpy_to_vtk
+
+    from stokes_agent.cell_kinds import read_kinds
+
+    data = mesh.GetCellData()
+    held: dict[str, int] | None = _counts.get(str(case_dir.resolve()))
+    if held is not None and data.GetArray(KIND_FIELDS[0]) is not None:
+        return held
+    found = read_kinds(case_dir)
+    if found.shape.size != mesh.GetNumberOfCells():
+        raise ValueError("the mesh's files and its cells differ in number")
+    for name, values in zip(KIND_FIELDS, (found.shape, found.layer, found.size), strict=True):
+        array = numpy_to_vtk(values, deep=True)
+        array.SetName(name)
+        data.AddArray(array)
+    _counts.clear()
+    _counts[str(case_dir.resolve())] = found.counts()
+    return found.counts()
+
+
+def cut_mesh(
+    case_dir: Path, origin: list[float], normal: list[float], by_type: bool = False
+) -> dict[str, Any]:
     """`{positions, triangles, edges, regions, names, cells}` of the mesh at the plane.
 
     `positions` float32 (P, 3) bytes; `triangles` uint32 (T, 3) bytes, a fan per cut polygon;
     `edges` uint32 (E, 2) bytes, each cell outline edge once; `regions` uint8 (T,) bytes, the region
     index of each triangle; `names` the regions in index order; `cells` how many cells were cut.
+
+    With `by_type` also `shapes` and `layers` uint8 (T,) and `sizes` float32 (T,), of each
+    triangle's cell, and `counts`, the whole mesh's cells of each kind (`cell_kinds.CellKinds`).
     """
     from vtkmodules.util.numpy_support import vtk_to_numpy
     from vtkmodules.vtkCommonDataModel import vtkPlane
@@ -97,8 +133,11 @@ def cut_mesh(case_dir: Path, origin: list[float], normal: list[float]) -> dict[s
         "names": names,
         "cells": 0,
     }
+    if by_type:
+        empty |= dict.fromkeys(("shapes", "layers", "sizes"), b"") | {"counts": {}}
     if mesh is None:
         return empty
+    counts_of = _with_kinds(mesh, case_dir) if by_type else {}
     plane = vtkPlane()
     plane.SetOrigin(*(float(v) for v in origin))
     plane.SetNormal(*(float(v) for v in normal))
@@ -121,7 +160,15 @@ def cut_mesh(case_dir: Path, origin: list[float], normal: list[float]) -> dict[s
         else np.zeros(counts.size, dtype="int64")
     ).reshape(-1)[: counts.size]
     per_triangle = np.repeat(per_polygon, np.maximum(counts - 2, 0))
-    return {
+    typed: dict[str, Any] = {"counts": counts_of} if by_type else {}
+    for key, name, kind in zip(
+        ("shapes", "layers", "sizes"), KIND_FIELDS, ("uint8", "uint8", "<f4"), strict=True
+    ):
+        if by_type:
+            values = np.asarray(vtk_to_numpy(output.GetCellData().GetArray(name)))
+            each = np.repeat(values[: counts.size], np.maximum(counts - 2, 0))
+            typed[key] = each.astype(kind).tobytes()
+    return typed | {
         "positions": positions.astype("<f4").tobytes(),
         "triangles": triangles.astype("<u4").tobytes(),
         "edges": edges.astype("<u4").tobytes(),

@@ -143,6 +143,37 @@ def test_repairs_by_hand_are_made_at_a_place(duct: Session) -> None:
         duct.execute("mesh.edit_add", kind="nudge", centre=place)
 
 
+def test_every_cell_is_split(duct: Session) -> None:
+    from stokes.mesh.estimate import estimate
+
+    before = estimate(_snap(duct))
+    made = duct.execute("mesh.edit_add", kind="split")
+    assert made["uses"] == ["count"]
+    duct.execute("mesh.configure", values={"improve_mesh": True})
+    assert [line.split()[0] for line in _lines(duct)][1:] == ["improve", "multiply"]
+    assert _lines(duct)[-1] == "multiply . --levels 1 --ascii"
+    after = estimate(_snap(duct))
+    assert after["high"] == pytest.approx(8 * before["high"], abs=8)
+    assert "times 8 for the splits" in after["method"]
+    twice = duct.execute("mesh.edit_add", kind="split", count=2)
+    assert estimate(_snap(duct))["high"] == pytest.approx(512 * before["high"], abs=512)
+    duct.execute("parameter.set", node=twice["id"], name="count", value=4)
+    with pytest.raises(StokesError, match="1 to 3 times over"):
+        _snap(duct)
+
+
+def test_a_host_that_cannot_split_says_what_it_takes(duct: Session) -> None:
+    from stokes.mesh.service import MeshService
+
+    duct.execute("mesh.edit_add", kind="split")
+    host = {"default_install_id": "a", "installs": [{"id": "a", "mesh_split": False}]}
+    service = MeshService.of(duct)
+    with pytest.raises(StokesError, match=r"win\.25 or later"):
+        service._case_for(_snap(duct), "of14", host)
+    host["installs"][0]["mesh_split"] = True  # type: ignore[index]
+    assert service._case_for(_snap(duct), "of14", host)
+
+
 def test_a_recipe_names_both_boundaries_of_a_reassignment(duct: Session) -> None:
     from stokes.mesh.recipe import recipe_of
 

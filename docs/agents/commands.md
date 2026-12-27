@@ -1344,7 +1344,7 @@ Change the mesh after it is made: a thin `plate` inside the flow, copies (`repea
 
 | Parameter | Type | Required | Meaning |
 |---|---|---|---|
-| `kind` | string | yes | One of plate, repeat, mirror, extrude, shift, reassign, mend, join, collapse, nudge, place, mark, open. |
+| `kind` | string | yes | One of plate, repeat, mirror, extrude, shift, reassign, mend, join, collapse, nudge, place, split, mark, open. |
 | `name` | string | no | Its name; default: its kind. |
 | `axis` | string | no | x, y or z: across a plate or mirror plane, or the axis copies turn about. |
 | `centre` | array | no | Three lengths: the middle of a plate, mend or box; a point of the plane or axis; the place of a join, collapse or nudge. |
@@ -1352,7 +1352,7 @@ Change the mesh after it is made: a thin `plate` inside the flow, copies (`repea
 | `step` | array | no | Repeat: from copy to copy. Shift, nudge: how far. |
 | `angle` | value | no | Repeat, shift: the turn, '45 [deg]'. |
 | `scale` | number | no | Shift: larger or smaller, from centre. |
-| `count` | integer | no | Repeat: how many in all. |
+| `count` | integer | no | Repeat: how many in all. Split: times over, 1 to 3; default 1. |
 | `tag` | string | no | Extrude, shift, reassign, mark: the boundary. Plate, open: the wall it belongs to. |
 | `body` | string | no | Place: the part, a small volume of fluid round the thing itself. |
 | `marked` | string | no | Open: the change that marked them. |
@@ -1593,6 +1593,7 @@ The current mesh's cells at the plane normal to `axis` at `offset`.
 |---|---|---|---|
 | `axis` | string | yes | The plane's normal: 'x', 'y' or 'z'. |
 | `offset` | value | yes | Where along the axis, as a length: '2 [mm]', or a bare number in metres. |
+| `by_type` | boolean | no | Also what each cell is: its shape, its boundary layer and its size. |
 
 ### `mesh.settings`
 
