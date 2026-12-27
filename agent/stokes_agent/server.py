@@ -725,13 +725,17 @@ class AgentServer:
 
         return await asyncio.to_thread(work)
 
-    async def _mesh_cut(self, job: str, plane: dict[str, Any]) -> dict[str, Any]:
+    async def _mesh_cut(
+        self, job: str, plane: dict[str, Any], by_type: bool = False
+    ) -> dict[str, Any]:
         """The finished mesh's cells where a plane cuts them, by region (`meshcut.cut_mesh`).
 
         For the Mesh stage's section. Any finished job with a mesh will do, a mesh job or a run; the
-        plane is checked by the same `_slice_plane` the results slice uses.
+        plane is checked by the same `_slice_plane` the results slice uses. `by_type` adds what each
+        cell is (its shape, boundary layer and size).
         """
         from stokes_agent import meshcut
+        from stokes_agent.fluent_mesh import FluentMeshError
 
         wanted = _slice_plane(plane)
 
@@ -748,8 +752,9 @@ class AgentServer:
                     store.job_dir(job),
                     [float(v) for v in wanted["origin"]],
                     [float(v) for v in wanted["normal"]],
+                    by_type=bool(by_type),
                 )
-            except ValueError as exc:
+            except (ValueError, FluentMeshError) as exc:
                 raise AgentBadParams(str(exc), details={"job": job}) from exc
 
         return await asyncio.to_thread(work)

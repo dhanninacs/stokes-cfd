@@ -82,6 +82,7 @@ export default function MeshEdits({ disabled }: { disabled: boolean }) {
     ...(rows.some((r) => r.kind === "mark") ? [{ id: "open", label: "Open marked faces", description: "They become a wall", onSelect: () => void add({ kind: "open" }) }] : []),
     { id: "repeat", label: "Copies", description: "In a row, or round an axis, joined where they touch", onSelect: () => void add({ kind: "repeat" }) },
     { id: "mirror", label: "Other half", description: "The mesh and its mirror image, joined on the plane", onSelect: () => void add({ kind: "mirror" }) },
+    { id: "split", label: "Split every cell", description: "Each into eight; the shape stays as it is", onSelect: () => void add({ kind: "split" }) },
     ...sides.filter((s) => s.opening).map(({ tag, name }) => ({
       id: `extrude-${tag}`,
       label: `Extend ${name}`,

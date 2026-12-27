@@ -83,3 +83,29 @@ def test_a_malformed_reply_is_refused() -> None:
         section._answer(bad, "z", 0.0)
     with pytest.raises(ValueError, match="positions"):
         section._answer({**_reply(), "positions": b"\x00" * 5}, "z", 0.0)
+
+
+def test_the_types_of_the_cells_are_asked_for_apart() -> None:
+    typed = {
+        "shapes": bytes([4, 1]),
+        "layers": bytes([2, 0]),
+        "sizes": np.array([0.1, 0.2], dtype="<f4").tobytes(),
+        "counts": {"layer": 5, "tetrahedron": 7},
+    }
+    runner = _Runner({**_reply(), **typed})
+    sections = section.MeshSections()
+    assert sections.section(runner, "j_1", "z", 0.002, by_type=True)["state"] == "cutting"
+    for _ in range(200):
+        found = sections.section(runner, "j_1", "z", 0.002, by_type=True)
+        if found["state"] != "cutting":
+            break
+        time.sleep(0.01)
+    assert runner.calls[0]["by_type"] is True
+    assert found["counts"] == typed["counts"] and found["layers"] == section._b64(bytes([2, 0]))
+    _wait_ready(sections, runner)
+    assert "by_type" not in runner.calls[1], "an older agent is not told of it"
+
+    short = section._answer({**_reply(), **typed}, "z", 0.0)
+    assert short["state"] == "ready"
+    with pytest.raises(ValueError, match="shapes count"):
+        section._answer({**_reply(), **typed, "shapes": b""}, "z", 0.0)

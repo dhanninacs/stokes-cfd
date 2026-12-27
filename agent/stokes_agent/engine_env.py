@@ -552,6 +552,11 @@ def has_mesh_insert(env: EngineEnv) -> bool:
     return "insert" in stokesmesh_commands(env)
 
 
+def has_mesh_split(env: EngineEnv) -> bool:
+    """Whether it divides every cell of a mesh at its corners (`stokesmesh multiply`)."""
+    return "multiply" in stokesmesh_commands(env)
+
+
 def has_mesh_fill_square(env: EngineEnv) -> bool:
     """Whether its cubes go right up to a square outer box (`fill --square`)."""
     return {"fill", "--square"} <= stokesmesh_commands(env)
@@ -908,6 +913,7 @@ def _install_record(bashrc: Path, refresh: bool) -> dict[str, Any]:
         "mesh_fill_bodies": has_mesh_fill_bodies(env),
         "mesh_fill_square": has_mesh_fill_square(env),
         "mesh_insert": has_mesh_insert(env),
+        "mesh_split": has_mesh_split(env),
         # What the install can run (ADR-0029, T-304): solver modules, applications, libraries and
         # etc files, listed from its captured FOAM_* folders. Nested so it does not collide with
         # `utilities` above, which maps the allow-listed tools to their paths.

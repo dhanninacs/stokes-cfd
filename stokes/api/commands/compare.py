@@ -147,7 +147,10 @@ def _mesh_side(
     if not job:
         raise CompareInvalid("this mesh is not on its host any more; generate it again")
     runner = HostRegistry.of(ctx.session).runner(str(node.params.get("host") or "local"))
-    answer = MeshSections.of(ctx.session).section(runner, job, axis, offset)
+    sections = MeshSections.of(ctx.session)
+    answer = sections.section(runner, job, axis, offset, by_type=True)
+    if answer.get("state") == "failed":  # an older agent, or a mesh it cannot tell the types of
+        answer = sections.section(runner, job, axis, offset)
     if answer.get("state") == "cutting":
         return None
     if answer.get("state") != "ready":
@@ -210,10 +213,13 @@ def compare_cut(
     """One mesh or run where a plane cuts it, flat, for drawing beside another.
 
     `{state: "cutting"}` while its host cuts (ask again), or `{state: "ready", axis, offset, id,
-    label, note, cells, units, range, names, kinds, points, triangles, edges, values, regions}`:
-    base64 of little-endian float32 (two per point, metres: y z for x, x z for y, x y for z), uint32
+    label, note, cells, units, range, names, kinds, fills, points, triangles, edges, values,
+    regions}`: base64 of little-endian float32 (two per point, metres: y z for x, x z for y, x y
+    for z), uint32
     (three points a triangle, two an edge), float32 (the field's value at each point) and uint8
-    (each triangle's region, for a mesh of several). Codes: `compare.unknown`, `compare.no_cut`,
+    (each triangle's region, for a mesh of several; for a mesh of one, what its cell is: 0
+    polyhedron, 1 tetrahedron, 2 pyramid, 3 prism, 4 hexahedron, more a boundary layer, with a
+    colour for each number in `fills`). Codes: `compare.unknown`, `compare.no_cut`,
     `compare.invalid`.
     """
     from stokes.post.side_by_side import payload, value_range

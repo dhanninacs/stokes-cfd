@@ -6,6 +6,8 @@ Changelog; versions follow semantic versioning.
 ## Unreleased
 
 ### Added
+- **Cells coloured by what they are**: where a section cuts the mesh, boundary layers are red to amber from the wall up, cubes blue, polyhedra green and tetrahedra violet, darker or lighter with their size, and a legend says how many there are of each. Section > Cells changes to the regions, which a mesh of several still opens with. Side by side colours meshes the same way. (`mesh.section` has `by_type`.)
+- **Split every cell** (`mesh.edit_add` with `split`): the finished mesh made finer, each cell into eight, up to three times over, without meshing again. Layers and boundaries stay. Needs FoamWin win.25 or later.
 - **Side by side** (Mesh and Results panels, or the command palette; `compare.cut`): two meshes or two runs cut by the same plane, moved and zoomed together, on one colour scale. Point at a place to read both values and their difference. **Save as a page** (`compare.page`) writes them as one file that opens in any browser, without Stokes, to send to somebody.
 - **Place a body in the mesh** (`mesh.edit_add` with `place`): a wing or a sensor is meshed once with its own sizes and layers, then put into the flow's mesh, turned and moved, as often as you like. A new place or angle does not mesh it again. Needs FoamWin win.24 or later.
 - **Cubes right up to a square outer box** (`outer_box`, with the mesher `filled`): for the flow round a body in a large box, only the space near the body is filled with other cells. By itself where the box is square and nothing touches it. Needs FoamWin win.24 or later.

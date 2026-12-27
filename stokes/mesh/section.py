@@ -36,6 +36,10 @@ def plane_of(axis: str, offset: float) -> dict[str, list[float]]:
     return {"origin": [offset * c for c in normal], "normal": list(normal)}
 
 
+#: The job, the axis, the offset, and whether the cells' types were asked for.
+_Key = tuple[str, str, float, bool]
+
+
 class MeshSections:
     """One session's mesh cuts: the cache, and at most one cut in flight at a time."""
 
@@ -43,9 +47,9 @@ class MeshSections:
     _by_session: dict[int, MeshSections] = {}
 
     def __init__(self) -> None:
-        self._held: OrderedDict[tuple[str, str, float], dict[str, Any]] = OrderedDict()
-        self._errors: dict[tuple[str, str, float], str] = {}
-        self._busy: set[tuple[str, str, float]] = set()
+        self._held: OrderedDict[_Key, dict[str, Any]] = OrderedDict()
+        self._errors: dict[_Key, str] = {}
+        self._busy: set[_Key] = set()
         self._guard = threading.Lock()
 
     @classmethod
@@ -57,9 +61,11 @@ class MeshSections:
                 found = cls._by_session[id(session)] = cls()
             return found
 
-    def section(self, runner: Any, job: str, axis: str, offset: float) -> dict[str, Any]:
+    def section(
+        self, runner: Any, job: str, axis: str, offset: float, by_type: bool = False
+    ) -> dict[str, Any]:
         """The cut if held; otherwise start it and answer `{"state": "cutting"}`."""
-        key = (job, axis, round(offset, 9))
+        key = (job, axis, round(offset, 9), by_type)
         with self._guard:
             held = self._held.get(key)
             if held is not None:
@@ -75,12 +81,13 @@ class MeshSections:
                 ).start()
         return {"state": "cutting", "axis": axis, "offset": offset}
 
-    def _cut(self, runner: Any, key: tuple[str, str, float]) -> None:
-        job, axis, offset = key
+    def _cut(self, runner: Any, key: _Key) -> None:
+        job, axis, offset, by_type = key
+        # Left out unless wanted, so that an older agent still cuts
+        wanted = {"by_type": True} if by_type else {}
         try:
-            reply = runner.call(
-                "mesh.cut", job=job, plane=plane_of(axis, offset), timeout=CUT_TIMEOUT_S
-            )
+            plane = plane_of(axis, offset)
+            reply = runner.call("mesh.cut", job=job, plane=plane, timeout=CUT_TIMEOUT_S, **wanted)
             answer = _answer(reply, axis, offset)
         except Exception as exc:  # logged, and answered as the cut's failure
             log.warning("a mesh section failed", extra=fields(job=job), exc_info=True)
@@ -116,7 +123,14 @@ def _answer(reply: Any, axis: str, offset: float) -> dict[str, Any]:
     if len(bytes(reply.get("regions") or b"")) != triangles:
         raise ValueError("the host's mesh cut has a region count unlike its triangle count")
     names = reply.get("names")
-    return {
+    typed: dict[str, Any] = {}
+    if "counts" in reply:
+        for name, size in {"shapes": 1, "layers": 1, "sizes": 4}.items():
+            if len(bytes(reply.get(name) or b"")) != size * triangles:
+                raise ValueError(f"the host's mesh cut has a {name} count unlike its triangles")
+            typed[name] = _b64(reply.get(name))
+        typed["counts"] = {str(k): int(v) for k, v in dict(reply["counts"]).items()}
+    return typed | {
         "state": "ready",
         "axis": axis,
         "offset": offset,

@@ -25,14 +25,21 @@ import { useEffect, useRef, useState } from "react";
 import { FlipHorizontal } from "lucide-react";
 
 import { Popover, type CloseReason } from "../components/Menu";
+import { Segmented } from "../components/ui";
 import { startingPosition } from "../state/slicePlane";
-import { useStore, type SectionAxis } from "../state/store";
+import { useStore, type CellColours, type SectionAxis } from "../state/store";
 import { sliderFill } from "../util/slider";
+import { wantedCut } from "../viewport/meshCut";
 
 const AXES: { id: SectionAxis; label: string }[] = [
   { id: "x", label: "X" },
   { id: "y", label: "Y" },
   { id: "z", label: "Z" },
+];
+
+const CELL_COLOURS: { value: CellColours; label: string }[] = [
+  { value: "type", label: "Type" },
+  { value: "region", label: "Region" },
 ];
 
 /** A round step for the slider, so the readout is a figure someone can type back. */
@@ -52,6 +59,9 @@ export function SectionPopover({ open, anchor, range, onClose }: SectionPopoverP
   const putSectionAt = useStore((s) => s.putSectionAt);
   const setSectionPlane = useStore((s) => s.setSectionPlane);
   const setSectionInvert = useStore((s) => s.setSectionInvert);
+  const cellColours = useStore((s) => s.cellColours ?? (s.cellCounts === null ? "region" : "type"));
+  const setCellColours = useStore((s) => s.setCellColours);
+  const cutsMesh = useStore((s) => wantedCut(s) !== null);
   const [axis, setAxis] = useState<SectionAxis>(section?.axis ?? "z");
   const [offsetMm, setOffsetMm] = useState(0);
   const [text, setText] = useState("0");
@@ -227,6 +237,12 @@ export function SectionPopover({ open, anchor, range, onClose }: SectionPopoverP
           <span aria-hidden="true">mm</span>
         </span>
       </div>
+      {cutsMesh && (
+        <div className="sp-row">
+          <span className="sp-label">Cells</span>
+          <Segmented label="Colour the cells by" value={cellColours} options={CELL_COLOURS} onChange={setCellColours} />
+        </div>
+      )}
       <div className="sp-row sp-foot">
         <button
           type="button"

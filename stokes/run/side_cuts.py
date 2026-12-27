@@ -174,10 +174,33 @@ def field_units(record: Any, loaded: Any, field: str) -> str:
     return str((header.get("units") or {}).get(field, ""))
 
 
+#: The colours of a mesh of one region, by what its cells are: the five shapes in the host's order
+#: (`stokes_agent.cell_kinds.SHAPES`), then the boundary layers from the wall up. The Mesh stage's
+#: own (`web/src/viewport/cellTypes.ts`), without the shades for size.
+SHAPE_FILLS = ("#2fb7a5", "#9a82dc", "#b99aa8", "#d77fa8", "#3f7fd0")
+LAYER_FILLS = (
+    "#d7263d", "#df3a3b", "#e64d39", "#ee5f37", "#f46f36", "#f67f37",
+    "#f78f39", "#f99f3a", "#faa83b", "#fbad3c", "#fbb13c",
+)  # fmt: skip
+
+
+def _by_type(shapes: Any, layers: Any) -> tuple[Any, tuple[str, ...]]:  # Any: numpy arrays
+    """A number per triangle for what its cell is, and a colour for each number."""
+    import numpy as np
+
+    most = max(int(layers.max(initial=0)), 1)
+    last = len(LAYER_FILLS) - 1
+    # As many steps as there are layers, from the wall's red to the top's amber
+    step = np.rint((layers.astype("int64") - 1) * last / max(most - 1, 1)).astype("int64")
+    numbers = np.where(layers > 0, len(SHAPE_FILLS) + step, np.minimum(shapes, 4))
+    return numbers.astype("uint8"), SHAPE_FILLS + LAYER_FILLS
+
+
 def mesh_side(
     node: Node, answer: dict[str, Any], axis: str, kinds: list[str], about: tuple[str, str]
 ) -> Side:
-    """A mesh's cut (`MeshSections.section`'s answer) as a side, its triangles by region."""
+    """A mesh's cut (`MeshSections.section`'s answer) as a side, its triangles by region, or by what
+    the cells are where there is one region and the host said it."""
     import numpy as np
 
     from stokes.post.side_by_side import Side
@@ -186,6 +209,10 @@ def mesh_side(
         return np.frombuffer(base64.b64decode(str(answer.get(name) or "")), dtype=kind)
 
     names = tuple(str(n) for n in answer.get("names") or [])
+    regions = read("regions", "|u1") if len(names) > 1 else None
+    fills: tuple[str, ...] = ()
+    if regions is None and "counts" in answer:
+        regions, fills = _by_type(read("shapes", "|u1"), read("layers", "|u1"))
     return Side(
         id=str(node.id),
         label=about[0],
@@ -194,7 +221,8 @@ def mesh_side(
         triangles=read("triangles", "<u4"),
         edges=read("edges", "<u4"),
         cells=int(answer.get("cells") or 0),
-        regions=read("regions", "|u1") if len(names) > 1 else None,
+        regions=regions,
+        fills=fills,
         names=names,
         kinds=tuple(kinds),
     )

@@ -228,3 +228,17 @@ def test_colours_are_checked() -> None:
     for bad in (["#000000"], "#000000", ["#000000", "url(x)"]):
         with pytest.raises(ValidationError):
             check_stops(bad)
+
+
+def test_a_mesh_of_one_region_is_coloured_by_what_its_cells_are() -> None:
+    from stokes.run.side_cuts import LAYER_FILLS, SHAPE_FILLS, _by_type
+
+    shapes, layers = (np.array(v, dtype="uint8") for v in ([4, 4, 4, 1, 0], [1, 2, 3, 0, 0]))
+    numbers, fills = _by_type(shapes, layers)
+    assert [fills[n] for n in numbers] == [
+        LAYER_FILLS[0], LAYER_FILLS[5], LAYER_FILLS[-1], SHAPE_FILLS[1], SHAPE_FILLS[0],
+    ]  # fmt: skip
+    # The drawing has room for sixteen
+    assert len(fills) == 16
+    alone, _ = _by_type(np.array([4], dtype="uint8"), np.array([1], dtype="uint8"))
+    assert alone.tolist() == [len(SHAPE_FILLS)]
