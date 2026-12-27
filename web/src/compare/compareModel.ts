@@ -28,6 +28,8 @@ export interface Cut extends FlatSide {
   /** The mesh's regions, and whether each is "fluid" or "solid" where the project says. */
   names: string[];
   kinds: string[];
+  /** A colour for each of `regions`' numbers, where they stand for types of cells; else empty. */
+  colours: string[];
 }
 
 const text = (v: unknown): string => (typeof v === "string" ? v : "");
@@ -66,7 +68,7 @@ export function readCut(raw: unknown): Cut | null {
   const inside = (list: Uint32Array) => list.every((n) => n < count);
   if (!inside(triangles) || !inside(edges) || (values !== null && values.length !== count) || (regions !== null && regions.length * 3 !== triangles.length)) throw new Error("The cut is damaged");
   const range = Array.isArray(r.range) && r.range.length === 2 ? (r.range as [number, number]) : null;
-  return { points, triangles, edges, values, regions, note: text(r.note), units: text(r.units), range, names: strings(r.names), kinds: strings(r.kinds) };
+  return { points, triangles, edges, values, regions, note: text(r.note), units: text(r.units), range, names: strings(r.names), kinds: strings(r.kinds), colours: strings(r.fills).filter((c) => /^#[0-9a-f]{6}$/i.test(c)) };
 }
 
 /** The pair to open on: the ones asked for, then two of one kind, runs before meshes, else whatever there is. */

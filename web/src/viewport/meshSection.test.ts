@@ -44,4 +44,32 @@ describe("the mesh section's requests", () => {
     expect(call).toHaveBeenLastCalledWith("mesh.section", { axis: "z", offset: 0.1 });
     controller.dispose();
   });
+
+  it("asks for the cells' types after the plain cut, but not for several regions until told", async () => {
+    const array = (a: ArrayBufferView): string => btoa(String.fromCharCode(...new Uint8Array(a.buffer)));
+    const plain = {
+      state: "ready", axis: "z", offset: 0.1, cells: 1, names: [], kinds: [],
+      positions: array(new Float32Array(9)), triangles: array(new Uint32Array([0, 1, 2])), edges: array(new Uint32Array([0, 1])), regions: array(new Uint8Array(1)),
+    };
+    const typed = { ...plain, shapes: array(new Uint8Array([4])), layers: array(new Uint8Array(1)), sizes: array(new Float32Array([1])), counts: { hexahedron: 7 } };
+    let names: string[] = [];
+    const call = vi.fn((_: string, p: { by_type?: boolean }) => Promise.resolve({ ...(p.by_type ? typed : plain), names }));
+    const setMeshCut = vi.fn();
+    useStore.setState({ stage: "Mesh", tree: treeWith("j_1", "done"), section: { axis: "z", offset: 0.1 } as never, cellColours: null });
+    const controller = new MeshSectionController({ call } as unknown as StokesClient, { setMeshCut });
+    await vi.advanceTimersByTimeAsync(300);
+    expect(call.mock.calls.map((c) => c[1].by_type === true)).toEqual([false, true]);
+    expect(setMeshCut).toHaveBeenCalledTimes(2);
+    expect(useStore.getState().cellCounts).toEqual({ hexahedron: 7 });
+
+    names = ["water", "plate"];
+    useStore.setState({ tree: treeWith("j_2", "done") });
+    await vi.advanceTimersByTimeAsync(300);
+    expect(call).toHaveBeenCalledTimes(3);
+    expect(useStore.getState().cellCounts).toBeNull();
+    useStore.getState().setCellColours("type");
+    await vi.advanceTimersByTimeAsync(300);
+    expect(call.mock.lastCall![1].by_type).toBe(true);
+    controller.dispose();
+  });
 });

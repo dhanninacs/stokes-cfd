@@ -3722,6 +3722,22 @@ def record_file(job_dir: Path) -> Path:
     return job_dir.parent / RECORDS_DIR / f"{job_dir.name}.json"
 
 
+#: Seconds between tries at a record that something else has open: about a second and a half in all.
+#: A reader lets go in a millisecond, a virus scanner in tenths of a second (2026-12-28: 0.04 s was
+#: not enough, and a job that had finished was marked failed).
+RECORD_WAITS = (0.01, 0.02, 0.05, 0.1, 0.2, 0.4, 0.7)
+
+
+def _while_open_elsewhere[T](act: Callable[[], T]) -> T:
+    """`act`, tried again while Windows refuses it because the file is open somewhere."""
+    for wait in RECORD_WAITS:
+        try:
+            return act()
+        except PermissionError:
+            time.sleep(wait)
+    return act()
+
+
 def read_record(path: Path) -> Any:
     """The JSON in a record file. A reader that races the atomic replace retries.
 
@@ -3730,14 +3746,8 @@ def read_record(path: Path) -> Any:
     """
     import json
 
-    for attempt in range(5):
-        try:
-            return json.loads(path.read_text(encoding="utf-8"))
-        except PermissionError:
-            if attempt == 4:
-                raise
-            time.sleep(0.01)
-    raise AssertionError("unreachable")
+    text = _while_open_elsewhere(lambda: path.read_text(encoding="utf-8"))
+    return json.loads(text)
 
 
 def write_state(job_dir: Path, state: dict[str, Any]) -> None:
@@ -3761,14 +3771,7 @@ def write_state(job_dir: Path, state: dict[str, Any]) -> None:
     temp.write_text(json.dumps(state, indent=1, sort_keys=True), encoding="utf-8")
     with contextlib.suppress(OSError):
         temp.chmod(0o600)
-    for attempt in range(5):
-        try:
-            temp.replace(target)
-            return
-        except PermissionError:
-            if attempt == 4:
-                raise
-            time.sleep(0.01)
+    _while_open_elsewhere(lambda: temp.replace(target))
 
 
 def iter_states() -> Iterable[str]:

@@ -36,3 +36,18 @@ pages have, for meshes and for results: two flat cuts, dragged and zoomed togeth
 - The page holds the geometry of the cut. Sending it to somebody sends that.
 - A run is shown at its last time, and a mesh of several regions is coloured by region.
 - Up to 400,000 cells on a plane, the limit `mesh.cut` already has.
+
+## Addendum, 2026-12-28: cells coloured by what they are
+
+Asked for by the owner, after the pictures on the website. Where a section cuts a mesh, and in Side by side, a mesh of one
+region was one flat colour. Now each cell has the colour of its kind: boundary layers red to amber from the wall up, hexahedra
+blue, polyhedra green, tetrahedra violet, prisms and pyramids rose; darker or lighter with its size in the Mesh stage. A
+legend gives the whole mesh's count of each. Section > Cells changes between kinds and regions; a mesh of several regions
+opens with its region colours, and keeps them in Side by side.
+
+- **Worked out by the mesh's host** (`stokes_agent.cell_kinds`), once for each mesh, when first asked (`by_type`): about 25 s for
+  two million cells, most of it reading. The plain cut is drawn meanwhile, and stays if the host cannot say the kinds:
+  an older agent, or a mesh written in binary.
+- **A layer is found by walking off the walls**, since no OpenFOAM file says which cells are in one: prisms, flat against the
+  wall, each up to twice as high as the one below. On four meshes with layers it found the layers asked for. Layers whose
+  cells are as high as they are wide are not told from the cells above them.

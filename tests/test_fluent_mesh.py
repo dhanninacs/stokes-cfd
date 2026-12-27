@@ -194,7 +194,7 @@ def test_every_shape_of_cell_is_told_by_its_faces() -> None:
             patches=[],
             cells=1,
         )
-        return int(fluent_mesh._shapes(mesh)[0])
+        return int(fluent_mesh.cell_shapes(mesh)[0])
 
     assert shape(3, 3, 3, 3) == 2 and shape(4, 4, 4, 4, 4, 4) == 4
     assert shape(3, 3, 3, 3, 4) == 5 and shape(3, 3, 4, 4, 4) == 6

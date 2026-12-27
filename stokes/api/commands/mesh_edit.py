@@ -198,7 +198,12 @@ def _entry(node: Any) -> dict[str, Any]:  # Any: Node
         ParamDef(
             "scale", "number", required=False, description="Shift: larger or smaller, from centre."
         ),
-        ParamDef("count", "integer", required=False, description="Repeat: how many in all."),
+        ParamDef(
+            "count",
+            "integer",
+            required=False,
+            description="Repeat: how many in all. Split: times over, 1 to 3; default 1.",
+        ),
         ParamDef(
             "tag",
             "string",
@@ -245,6 +250,10 @@ def mesh_edit_add(
     name) goes away. Turned by `angle` about `axis` at `centre`, then moved by `step`; placed more
     than once it is meshed once, and a new place alone does not mesh it again.
 
+    `split` divides every cell at its corners, a cube into eight, `count` times over: the same mesh
+    twice as fine every way, its layers too, in seconds. The walls keep the shape they had, so give
+    curves enough cells first. The way to a very large mesh, and to a second one to compare with.
+
     `mark` names faces as a face zone: a rectangle through the flow, whose cells are cut to lie on
     it, or the faces of the boundary in `tag`. `open` makes a marked rectangle a wall.
 
@@ -265,7 +274,7 @@ def mesh_edit_add(
             f"a {kind} has no {', '.join(unused)}; it takes {', '.join(USED[kind])}",
             details={"code": "mesh.invalid", "parameters": unused},
         )
-    params = _placed(ctx, kind, given)
+    params = {"count": 1, **given} if kind == "split" else _placed(ctx, kind, given)
     taken = {n.name for n in edit_nodes(project)}
     if name is not None and name in taken:
         raise MeshInvalid(f"there is already a change named {name!r}")

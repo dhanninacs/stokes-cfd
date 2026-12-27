@@ -58,6 +58,7 @@ from stokes.log import fields, get_logger
 from stokes.mesh.basis import changed_tasks, mesh_basis, mesh_basis_parts
 from stokes.mesh.controls import CHECK_STEP, with_check, with_finish
 from stokes.mesh.drivers import driver_for
+from stokes.mesh.edits import split_factor
 from stokes.mesh.errors import NO_INSTALL_ADVICE, MeshBusy, MeshInvalid
 from stokes.mesh.model import MESHERS, SETTINGS_PATH
 from stokes.mesh.periodic import paired_types
@@ -1049,6 +1050,13 @@ class MeshService:
                 "this host's StokesMesh cannot put a body into a mesh yet. That takes FoamWin "
                 "win.24 or later, or StokesMesh's own repository for Linux",
                 details={"code": "mesh.program_missing", "settings": ["place"]},
+            )
+        edits = (getattr(snap, "controls", None) or {}).get("edits", [])
+        if split_factor(edits) > 1 and not _host_says(says, "mesh_split"):
+            raise MeshInvalid(
+                "this host's StokesMesh cannot split every cell yet. That takes FoamWin "
+                "win.25 or later, or StokesMesh's own repository for Linux",
+                details={"code": "mesh.program_missing", "settings": ["split"]},
             )
         if getattr(snap, "outer_box", ()) and not _host_says(says, "mesh_fill_square"):
             snap = changed(snap, outer_box=())  # made the longer way, as a surface like any other

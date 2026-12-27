@@ -277,6 +277,9 @@ export interface SolidSketchSession {
   combine?: Combine;
 }
 
+/** What colours the cells where a section cuts the mesh. */
+export type CellColours = "type" | "region";
+
 export interface StokesState {
   config: ClientConfig | null;
   client: StokesClient | null;
@@ -497,6 +500,10 @@ export interface StokesState {
    * edges. View state like `viewMode`: nothing is written to the project and nothing is undone.
    */
   meshDisplay: MeshDisplay;
+  /** What the cells of the cut mesh are coloured by. Null until chosen: their type, or for several regions the region. */
+  cellColours: CellColours | null;
+  /** The mesh's cells of each type while they colour the cut, for the legend; null otherwise. */
+  cellCounts: Partial<Record<string, number>> | null;
   /** The mouse scheme (ADR-0021 3.4), from the Modes island's Navigation menu. View state only. */
   navMode: NavMode;
   /**
@@ -615,6 +622,7 @@ export interface StokesState {
 
   setViewMode(mode: ViewMode): void;
   setMeshDisplay(display: MeshDisplay): void;
+  setCellColours(colours: CellColours): void;
   setNavMode(mode: NavMode): void;
   setOrbitMode(on: boolean): void;
   setOrthographic(on: boolean): void;
@@ -1072,6 +1080,8 @@ export const useStore = create<StokesState>((set, get) => ({
   sectionRequest: 0,
   viewMode: "shaded",
   meshDisplay: "surface",
+  cellColours: null,
+  cellCounts: null,
   navMode: "paraview",
   orbitMode: false,
   orthographic: false,
@@ -1126,6 +1136,7 @@ export const useStore = create<StokesState>((set, get) => ({
 
   setViewMode: (viewMode) => set({ viewMode }),
   setMeshDisplay: (meshDisplay) => set({ meshDisplay }),
+  setCellColours: (cellColours) => set({ cellColours }),
   setNavMode: (navMode) => set({ navMode, orbitMode: false }),
   setOrbitMode: (orbitMode) => set({ orbitMode }),
   setOrthographic: (orthographic) => set({ orthographic }),
