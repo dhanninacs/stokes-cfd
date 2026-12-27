@@ -55,7 +55,7 @@ class Step:
 
 
 GATES = (
-    Step("install", ('python -m pip install -e ".[dev,agent]"',)),
+    Step("install", ('python -m pip install -e ".[dev,agent,ui,extract,cad]"',)),
     Step("lint", ("ruff check .", "ruff format --check .")),
     Step("types", ("mypy",)),
     Step("tests", ("pytest -q",)),
