@@ -33,6 +33,7 @@ flow rate of
 
 from __future__ import annotations
 
+import contextlib
 import threading
 from typing import TYPE_CHECKING, Any
 
@@ -47,6 +48,8 @@ from stokes.compile.of14 import viscosity as viscosity_writer
 from stokes.compile.of14 import vof as free_surface_writer
 from stokes.compile.of14 import write as solve_write
 from stokes.compile.of14 import zones as zone_writer
+from stokes.compile.time_limits import for_cells
+from stokes.compile.two_phase import ENGINES as FREE_SURFACE_ENGINES
 from stokes.log import fields, get_logger
 from stokes.run import staging
 from stokes.run.errors import SolveInvalid
@@ -55,6 +58,8 @@ from stokes.run.phase_volume import fluid_names
 from stokes.run.records import FINAL_STATES
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
+    from collections.abc import Callable
+
     from stokes.api.session import Session
     from stokes.compile.snapshot import SolveSnapshot
     from stokes.run.records import RunRecord
@@ -507,6 +512,7 @@ def _read_monitors(runner: Any, job: str, snap: SolveSnapshot | None) -> dict[st
         if region.fluid is not None
         for name in region.fluid.monitor_patches
     }
+    read = _function_reader(runner, job)
     for patch in snap.monitor_patches:
         entry: dict[str, Any] = {}
         region = region_of.get(patch)
@@ -521,21 +527,15 @@ def _read_monitors(runner: Any, job: str, snap: SolveSnapshot | None) -> dict[st
             # and check 3 reported SKIPPED. Found by listing the job tree of a real solve.
             (averaged, "patchAverage", f"patch={patch},fields=({fields})"),
         ):
-            for time_dir in _time_dirs():
-                path = f"{folder}/{function}({args}{tail})/{time_dir}/surfaceFieldValue.dat"
-                values = _last_values(runner, job, path, len(keys))
-                if values is not None:
-                    entry.update(zip(keys, values, strict=True))
-                    break
+            values = read(f"{folder}/{function}({args}{tail})", len(keys))
+            if values is not None:
+                entry.update(zip(keys, values, strict=True))
         if snap.energy:
             from stokes.compile.of14.fluid import bulk_temperature_name
 
-            for time_dir in _time_dirs():
-                path = f"{folder}/{bulk_temperature_name(patch)}/{time_dir}/surfaceFieldValue.dat"
-                values = _last_values(runner, job, path, 1)
-                if values is not None:
-                    entry["T_bulk"] = values[0]
-                    break
+            values = read(f"{folder}/{bulk_temperature_name(patch)}", 1)
+            if values is not None:
+                entry["T_bulk"] = values[0]
         if entry:
             found[str(patch)] = entry
     return found
@@ -571,15 +571,38 @@ def user_series(
     return series(record, [text for text in texts if text is not None])
 
 
-def _time_dirs() -> tuple[str, ...]:
-    """The time directories to try, newest-looking first.
+def _function_reader(runner: Any, job: str) -> Callable[[str, int], list[float] | None]:
+    """Reads a function's last values, wherever its run started writing.
 
-    `write_interval` decides how many there are, and the LAST one holds the value a user
-    wants. Trying
-    a bounded set of candidates costs one refused call per miss, which is cheaper than a protocol
-    addition — and a steady run's final time is its iteration count, so `0` is tried last.
-    """
-    return ("0",)
+    A solver writes its functions' files under the time it started at, `0`. **`foamPostProcess`
+    after the solve writes them under the final one** (`-latestTime`; the coupled engine with
+    several regions, measured 2026-12-26: `postProcessing/water/bulkT_inlet/11/...`), and that
+    number is not known here, so the job is asked for its files, once, when `0` has none."""
+    listed: list[str] | None = None
+
+    def read(folder: str, count: int) -> list[float] | None:
+        nonlocal listed
+        values = _last_values(runner, job, f"{folder}/0/surfaceFieldValue.dat", count)
+        if values is not None:
+            return values
+        if listed is None:
+            try:
+                listed = output_paths(runner, job)
+            except Exception as exc:
+                # An agent from before `job.outputs`, or one that is gone: the figure is left out
+                log.info(
+                    "could not list a run's files", extra=fields(job=job, error=str(exc)[:200])
+                )
+                listed = []
+        times: list[tuple[float, str]] = []
+        for path in listed:
+            words = path.removeprefix(f"{folder}/").split("/")
+            if path.startswith(f"{folder}/") and words[1:] == ["surfaceFieldValue.dat"]:
+                with contextlib.suppress(ValueError):
+                    times.append((float(words[0]), path))
+        return _last_values(runner, job, max(times)[1], count) if times else None
+
+    return read
 
 
 def _last_values(runner: Any, job: str, path: str, count: int) -> list[float] | None:
@@ -654,7 +677,8 @@ def case_for(snap: SolveSnapshot) -> tuple[dict[str, str], list[dict[str, Any]]]
     from stokes.compile import monitors
 
     case = zone_writer.whole_zone_case(snap, _engine_case(monitors.for_writer(snap)))
-    return monitors.finish_case(snap, *case)
+    files, steps = monitors.finish_case(snap, *case)
+    return files, for_cells(steps, snap.cells)
 
 
 def _engine_case(  # noqa: PLR0911 - one return per writer
@@ -675,11 +699,11 @@ def _engine_case(  # noqa: PLR0911 - one return per writer
         return multi_region.write(snap), multi_region.steps(snap, snap.region_order)
     if snap.engine in fluid_writer.ENGINES:
         return fluid_writer.write(snap), fluid_writer.steps(snap)
-    if snap.engine == adjoint_writer.ENGINE:
+    if snap.engine in adjoint_writer.ENGINES:
         return adjoint_writer.write_adjoint(snap), adjoint_writer.adjoint_steps(snap)
     if snap.engine in coupled_writer.ENGINES:
         return coupled_writer.write(snap), coupled_writer.steps(snap)
-    if snap.engine == free_surface_writer.ENGINE:
+    if snap.engine in FREE_SURFACE_ENGINES:
         return free_surface_writer.write(snap), free_surface_writer.steps(snap)
     return solve_write(snap), solve_steps(snap)
 
@@ -697,6 +721,16 @@ EXECUTORS: dict[str, type[FoamRunExecutor]] = {
     coupled_writer.GPU_ENGINE: FoamRunExecutor,
     # ADR-0054: gpuSimpleFoam runs the incompressible writer's case (`case_for`).
     "gpu.simple": FoamRunExecutor,
+    # ADR-0061: gpuPimpleFoam runs the incompressible writer's transient case.
+    "gpu.pimple": FoamRunExecutor,
+    # ADR-0062 M4: gpuFluidFoam runs the fluid writer's closed Boussinesq case, gpuVoFFoam the
+    # free-surface writer's.
+    "gpu.fluid": FoamRunExecutor,
+    "gpu.vof": FoamRunExecutor,
+    # ADR-0062 M4b: gpuSpeciesFoam runs the species writer's inert case, gpuAdjointFoam the
+    # adjoint writer's pressure-loss case.
+    "gpu.species": FoamRunExecutor,
+    "gpu.adjoint": FoamRunExecutor,
     # ADR-0038: the adjoint case runs like any other; only its writer differs (`case_for`).
     "of14.adjoint": FoamRunExecutor,
 }

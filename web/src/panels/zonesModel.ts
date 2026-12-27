@@ -5,15 +5,16 @@
 import type { NodeSummary } from "../api/types";
 import { outlineOf } from "./refineModel";
 
-export type ZoneKind = "heat_source" | "porous_zone" | "rotating_zone";
+export type ZoneKind = "heat_source" | "porous_zone" | "rotating_zone" | "heat_exchanger";
 
 export const ZONE_KINDS: readonly { kind: ZoneKind; label: string; tip: string }[] = [
   { kind: "heat_source", label: "Heat", tip: "Heat made in the body: a chip, a heater, a battery" },
   { kind: "porous_zone", label: "Porous", tip: "A resistance to the flow: a filter, a core, a bed" },
+  { kind: "heat_exchanger", label: "Exchanger", tip: "A core that heats or cools the flow: a radiator, a condenser" },
   { kind: "rotating_zone", label: "Rotating", tip: "The flow solved turning with the walls inside: a fan, a pump" },
 ];
 
-const KIND_LABEL: Readonly<Record<ZoneKind, string>> = { heat_source: "Heat", porous_zone: "Porous", rotating_zone: "Rotating" };
+const KIND_LABEL: Readonly<Record<ZoneKind, string>> = { heat_source: "Heat", porous_zone: "Porous", rotating_zone: "Rotating", heat_exchanger: "Exchanger" };
 
 export function isZoneType(type: string): type is ZoneKind {
   return type in KIND_LABEL;

@@ -53,7 +53,7 @@ EXPORT = ParamDef(
     "export", "string", required=False, description="The export's id; default: the newest."
 )
 TIMES = ("none", "latest", "all")
-MESH_FORMATS = ("polymesh", "stl", "vtk")
+MESH_FORMATS = ("polymesh", "stl", "vtk", "cgns", "su2", "fluent", "fire")
 #: How long `wait` waits: the host's own packing limit, twice over for the transfer.
 WAIT_LIMIT_S = 7200.0
 
@@ -288,7 +288,9 @@ def _export_imported_case(ctx: CommandContext, case: str, target: Path) -> Expor
             "array",
             required=False,
             description="Any of polymesh (constant/polyMesh), stl (one file per boundary patch, "
-            "metres) and vtk (the mesh for ParaView). Default: polymesh.",
+            "metres), vtk (the mesh for ParaView), fluent (an Ansys Fluent .msh, each domain and "
+            "boundary under its own name), fire (AVL FIRE, one region), cgns and su2 (these three "
+            "need StokesMesh on the mesh's host). Default: polymesh.",
         ),
         WAIT,
     ),
@@ -308,6 +310,8 @@ def mesh_export(
     """
     from stokes.run.export_case import fetch, readme, write_readme
     from stokes.run.exporter import ExportService
+    from stokes.run.fluent_zones import facts as fluent_facts
+    from stokes.run.fluent_zones import fluent_zones
 
     _wait_allowed(ctx, wait)
     wanted = list(dict.fromkeys(formats or ["polymesh"]))
@@ -327,12 +331,20 @@ def mesh_export(
         facts.append("boundary holds one STL per boundary patch.")
     if "vtk" in wanted:
         facts.append("Open VTK/results.pvd in ParaView.")
+    if "cgns" in wanted:
+        facts.append("mesh.cgns holds polyhedral cells (NGON_n, NFACE_n), CGNS 4.0 on HDF5.")
+    if "su2" in wanted:
+        facts.append("mesh.su2: any polyhedra were cut into tetrahedra and pyramids for SU2.")
+    if "fire" in wanted:
+        facts.append("mesh.fpma is for AVL FIRE: every boundary is a named selection.")
     name = ctx.session.require_project().name
-    include = [part for item, part in (("polymesh", "mesh"), ("vtk", "vtk")) if item in wanted]
+    zones = fluent_zones(ctx.session, status) if "fluent" in wanted else None
+    include = [{"polymesh": "mesh"}.get(item, item) for item in wanted if item != "stl"]
 
     def work(export: Export) -> None:
         if include:
-            fetch(export, source, include, "none", 0.85)
+            reply = fetch(export, source, include, "none", 0.85, zones)
+            facts.extend(fluent_facts(reply.get("formats") or {}))
         if surfaces is not None:
             _write_boundary(export, *surfaces)
         write_readme(export, readme(f"{name}: mesh", facts))

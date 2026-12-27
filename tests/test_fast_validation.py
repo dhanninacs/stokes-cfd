@@ -236,17 +236,18 @@ def test_the_turbulent_pipe_with_spalart_allmaras_is_pinned() -> None:
 
 @pytest.mark.gpu
 @pytest.mark.slow
-def test_a_long_turbulent_start_is_failed_by_the_runaway_rule_as_found() -> None:
-    """**A finding, pinned as found** (2026-11-25, plan FAST-TURB-1), for one configuration only:
+def test_a_long_turbulent_start_that_rings_is_not_taken_for_a_runaway() -> None:
+    """**A finding of 2026-11-25** (plan FAST-TURB-1), fixed 2026-12-24, for one configuration:
     air, pipe 40 diameters long, Re 5,000, fidelity 2 (cell Reynolds number 156), no warm start.
     The start-up rings acoustically: with the rule lifted the outflow overshoots the inflow by
     67 % (``imbalance_overshoot_max``) with the guard idle, then settles to a 0.2 % rms balance
-    in the read window. As shipped, ADR-0047 addendum 5's rule counts those frames as a runaway
-    (``settling`` deliberately treats a swing through balance as an oscillating runaway), the
-    lattice restarts at half the speed twice and the run fails with ``fast.unstable``. The test
-    states what the rule does to this start-up, not that the rule is wrong; invert it if the rule
-    comes to tell the two apart."""
+    in the read window. The rule counted those frames as a runaway and failed the run. Its peaks
+    fall by half each period, which ``health.ringing`` now tells from an oscillation that lasts.
+    **The wall function must still be in force**: a rule that only waited longer let the run finish
+    with it dropped, at twice the friction (0.12 against 0.059)."""
     row = measure(Spec("pipe", 5000.0, "auto", 2, "air", warm=2.0, window=0.2, lift_health=False))
-    assert row["error"]["code"] == "fast.unstable"
-    assert row["error"]["details"]["reason"] == "imbalance"
-    assert row["error"]["details"]["restarts"] == 2
+    assert "error" not in row, row
+    assert row["unstable_frames"] == 0 and row["guard_max"] == 0
+    assert row["imbalance_overshoot_max"] > 0.5  # it did ring
+    assert row["imbalance_rms"] < 0.05
+    assert row["f"] == pytest.approx(0.059, rel=0.12)  # 0.0590 with the rule lifted

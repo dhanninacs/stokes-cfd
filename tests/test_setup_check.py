@@ -568,8 +568,11 @@ def test_a_tag_whose_part_was_read_again(tmp_path: Path) -> None:
     result = check(session)
     stale = findings(result, "setup.stale_tag")
     assert result["state"] == "stale" and len(stale) >= 3
-    assert all(one["suggestion"] == "run tag.rematch" for one in stale)
-    assert result["next"] == "run tag.rematch"
+    assert all(one["suggestion"] == "match the pick to the part again" for one in stale)
+    assert all(one["fix"]["command"] == "tag.rematch" for one in stale), (
+        "agents read the command here"
+    )
+    assert result["next"] == "match the pick to the part again"
     inlet = [one for one in stale if one["nodes"] == [boundary_id(session, "inlet")]]
     assert len(inlet) == 1
     assert inlet[0]["fix"] == {

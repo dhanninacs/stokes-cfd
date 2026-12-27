@@ -25,7 +25,8 @@ system/<fluid>/monitors`: the solvers solve one stream's flow to the end before 
 monitor of the second stream cannot run during the solve), then the merge of the regions' fields
 onto the whole mesh, as the multi-region writer does.
 
-Refused by name: a transient run (the coupled engines are steady here), an ideal-gas fluid (the
+Refused by name: a transient run (the multi-region case is written steady for now, though
+coupledSimpleFoam runs several fluids in time from FoamWin win.20), an ideal-gas fluid (the
 coupled solvers take constant-density fluids), and everything the multi-region writer refuses. The
 agent refuses an install without the solver it needs: win.19 for coupledSimpleFoam's regions,
 win.18 for gpuSimpleFoam's (`stokes_agent.jobs.required_release`).
@@ -247,8 +248,8 @@ def _validate(snap: SolveSnapshot) -> None:
         )
     if snap.transient:
         raise CompileUnsupported(
-            "the coupled engines solve a multi-region case to its steady state; turn Transient "
-            "off, or use the of14.multiRegion engine (foamMultiRun) for a transient run",
+            "a multi-region case is written steady for now, on every engine; turn Transient off "
+            "(a single-region case runs in time on coupled.simple)",
             details={"code": "compile.unsupported", "engine": snap.engine, "transient": True},
         )
     for region in snap.regions:

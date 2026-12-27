@@ -19,7 +19,7 @@ import { Button } from "../../components/ui";
 import type { NodeSummary, SetupCheck } from "../../api/types";
 import { StatusDot } from "../../components/ui";
 import { messageOf } from "../commands";
-import { FREE_SURFACE_ENGINE } from "../../panels/freeSurfaceModel";
+import { isFreeSurfaceEngine } from "../../panels/freeSurfaceModel";
 import { Note } from "../controls";
 import type { ActionState } from "../useAction";
 import { fixSwitchesTo, readWriteSuggestion, saveEveryNote, saveEveryProblem, secondsInput, stepProblem, timeFindings, type WriteSuggestion } from "./runTimeModel";
@@ -154,7 +154,7 @@ export default function RunTime({ settings, setup, active, action }: { settings:
   // The switch is offered where the check's fix says the run can go that way (not to transient on a conjugate case).
   const towards = fixSwitchesTo(steady);
   // Two fluids with a free surface have no steady run to switch to.
-  const offerSwitch = (transient || towards !== false) && !(transient && settings?.params.engine === FREE_SURFACE_ENGINE);
+  const offerSwitch = (transient || towards !== false) && !(transient && isFreeSurfaceEngine(settings?.params.engine));
   const set = (values: Record<string, unknown>) =>
     void action.run(async () => {
       if (settings === null) await configureSolve({});

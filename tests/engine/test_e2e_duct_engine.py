@@ -168,9 +168,10 @@ def test_checkpoint_b_the_fields_are_fetched_and_listed(solved: dict) -> None:
     for entry in listing["fields"]:
         assert entry["units"], f"{entry['name']} has no units"
         assert entry["max"] >= entry["min"], entry
-    # **`p` is KINEMATIC** (m2/s2, `p/rho`), never Pa.
+    # The solver's `p` is kinematic (m2/s2, `p/rho`); a one-fluid run keeps its density, so the
+    # listing gives it in Pa (`stokes.run.pressure`).
     pressure = next(entry for entry in listing["fields"] if entry["name"] == "p")
-    assert pressure["units"] == "m2/s2"
+    assert pressure["units"] == "Pa"
     # The run's own wall time came through the fetch collector too.
     assert solved["status"]["state"] == "done"
     assert solved["status"]["timings"].get("seconds", 0) > 0

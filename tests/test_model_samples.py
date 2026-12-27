@@ -8,6 +8,7 @@ for a running project to create a copy."
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -305,3 +306,60 @@ def test_every_tag_lands_when_the_sample_opens_while_the_server_serves(home: Pat
     assert set(names) >= {"fluid", "inlet", "outlet", "walls", "solid_walls"}, (
         f"the sample opened but is incomplete: tags = {names}"
     )
+
+
+def test_a_sample_copy_reopens_with_what_the_sample_holds(home: Path) -> None:
+    """A copy closed untouched must not come back empty.
+
+    `project.new` writes the empty project before the builder fills it, so without a save after the
+    build the folder in Recent held no geometry, no regions and no boundaries.
+    """
+    session = Session()
+    session.execute("project.sample_open", sample="pipe")
+    built = session.require_project()
+    before = sorted(node.name for node in built.root.walk())
+    folder = session.project_path
+    assert folder is not None
+
+    again = Session()
+    again.execute("project.open", path=str(folder))
+    assert sorted(node.name for node in again.require_project().root.walk()) == before
+
+
+def test_the_copy_is_saved_again_once_the_import_has_been_tagged(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """While the server serves, the bodies and boundaries come after `project.sample_open` answered.
+
+    Without a second save the folder held a part with no region and no boundary, and closing the
+    example untouched lost them.
+    """
+    from stokes.app import demo
+
+    session = Session()
+    session.execute("project.new", name="copy", path=str(home / "copy.stokes"))
+    folder = session.project_path
+
+    def tag(target: Session, run: Any, store: Any) -> None:  # Any: Session.execute, a store
+        run("parameter.define", name="tagged", dimension="length", value="1 [m]")
+
+    monkeypatch.setattr(demo, "_tag_the_pipe", tag)
+    demo._tag_and_save(session, session.execute, None, folder)
+    assert session.execute("project.info")["dirty"] is False
+    again = Session()
+    again.execute("project.open", path=str(folder))
+    assert [p["name"] for p in again.execute("parameter.list")] == ["tagged"]
+
+
+def test_a_late_import_leaves_another_project_alone(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from stokes.app import demo
+
+    session = Session()
+    session.execute("project.new", name="first", path=str(home / "first.stokes"))
+    first = session.project_path
+    session.execute("project.save")
+    session.execute("project.new", name="second", path=str(home / "second.stokes"))
+    monkeypatch.setattr(demo, "_tag_the_pipe", lambda *_: pytest.fail("tagged another project"))
+    demo._tag_and_save(session, session.execute, None, first)

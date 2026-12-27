@@ -136,6 +136,34 @@ export function worstFaces(
   return all.filter((face) => face.metric === metric).slice(0, 10);
 }
 
+/** One thing wrong with the mesh and where (`mesh_result.meta.problems`), with the call that mends it when it is one place. */
+export interface MeshProblem {
+  what: string;
+  fails_check: boolean;
+  count: number;
+  at: [number, number, number];
+  near: string;
+  do?: { command: string; params: Record<string, unknown> };
+}
+
+/** The problems of a result, those that fail the check first; anything malformed is left out. */
+export function problemsOf(meta: unknown): MeshProblem[] {
+  const list = typeof meta === "object" && meta !== null ? (meta as { problems?: unknown }).problems : undefined;
+  if (!Array.isArray(list)) return [];
+  const good = list.filter((p: unknown): p is MeshProblem => {
+    if (typeof p !== "object" || p === null) return false;
+    const { what, count, at } = p as Record<string, unknown>;
+    return typeof what === "string" && typeof count === "number" && Array.isArray(at) && at.length === 3 && at.every((x) => typeof x === "number");
+  });
+  return [...good].sort((a, b) => Number(b.fails_check === true) - Number(a.fails_check === true));
+}
+
+/** Where a problem is, in millimetres and by the nearest boundary. */
+export function problemPlace(problem: MeshProblem): string {
+  const at = problem.at.map((x) => String(parseFloat((1000 * x).toPrecision(4)))).join(", ");
+  return `(${at}) mm${problem.near ? `, near ${problem.near}` : ""}`;
+}
+
 /** The worst face's value, trimmed for the table. */
 export function worstValue(value: number, unit: string): string {
   if (unit === "deg") return `${parseFloat(value.toFixed(2))}°`;

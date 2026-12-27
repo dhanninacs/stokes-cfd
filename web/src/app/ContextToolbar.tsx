@@ -30,6 +30,8 @@ const GAP = 12;
 const MARGIN = 8;
 /** The island row at the bottom of the viewport. */
 const BOTTOM_INSET = 56;
+/** Lower than this, the build ribbon may be in the way (it is measured only then). */
+const RIBBON_ZONE = 230;
 
 interface ContextToolbarProps {
   /** Free space left of the toolbar's range: the tree panel's right edge plus a margin. */
@@ -153,7 +155,10 @@ export default function ContextToolbar({ leftInset, rightInset, topInset = 0 }: 
     let y = anchor.y - GAP - h;
     const top = MARGIN + insets.current.topInset;
     if (y < top) y = (anchor.bottom ?? anchor.y) + GAP; // no room above the bounds: flip below them
-    y = clamp(y, top, Math.max(top, height - BOTTOM_INSET - h));
+    // The build ribbon, while it is open, takes the row above the islands: the toolbar stays off its tools.
+    const ribbon = y + h > height - RIBBON_ZONE ? document.querySelector<HTMLElement>(".build-ribbon-dock") : null;
+    const floor = ribbon === null ? BOTTOM_INSET : Math.max(BOTTOM_INSET, parent.getBoundingClientRect().bottom - ribbon.getBoundingClientRect().top + MARGIN);
+    y = clamp(y, top, Math.max(top, height - floor - h));
     // Low on the screen the right-hand corner is the view buttons' and the axes': the toolbar sat
     // on "Front Back Left Right" when a tall body pushed it down there. It stops short of them.
     if (y + h > height - CUBE_ZONE.height) maxX = Math.min(maxX, width - CUBE_ZONE.width - w);

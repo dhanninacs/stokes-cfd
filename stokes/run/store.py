@@ -58,7 +58,14 @@ from stokes.mesh.errors import MeshInvalid
 from stokes.model.ids import new_id
 from stokes.run.diagnose import lost
 from stokes.run.errors import RunError
-from stokes.run.fields import SLICE, SLICE_INDEX, RunFieldsInvalid, field_array, read_header
+from stokes.run.fields import (
+    SLICE,
+    SLICE_INDEX,
+    RunFieldsInvalid,
+    field_array,
+    read_header,
+    turn_of,
+)
 from stokes.run.pace import FIT_WINDOW, pace
 from stokes.run.planes import MAX_CONCURRENT_CUTS
 from stokes.run.pressure import (
@@ -288,6 +295,10 @@ class RunStore:
         #: Keyed by `(run id, plane key)` because that is the question being asked: the answer for
         #: one plane of one run says nothing about any other.
         self._slice_errors: dict[tuple[str, str], str] = {}
+        #: The model's case as the last `solve.check` found it: `(settings id, basis)`, the basis ""
+        #: when the set-up cannot become a case now. None until a check has run this session, so a
+        #: record is not called out of date before anything was compared (`stale_ids`).
+        self._case: tuple[str, str] | None = None
         #: At most `MAX_CONCURRENT_CUTS` cuts run at once across the server (the contract's rule).
         #: A cut reads a solved case with VTK, so two already saturate a small machine and more
         #: would only queue inside VTK where nothing can report progress or honour a limit.
@@ -338,6 +349,40 @@ class RunStore:
 
     # ------------------------------------------------------------------ reading
 
+    def note_case(self, settings_id: str, basis: str) -> list[str]:
+        """Remember the model's case as `solve.check` just found it; the runs now out of date.
+
+        **A finished run is out of date when the case it solved is not the model's any more**
+        (`RunRecord`'s basis, ADR-0024 4.4): the set-up, the mesh or the engine moved since. A
+        `basis` of "" says the set-up cannot become a case now (a stale mesh, a boundary with no
+        faces), which no finished run matches either. Only runs of these solver settings are
+        compared: an imported case's runs have their own basis and no settings id.
+        """
+        with self._lock:
+            self._case = (settings_id, basis)
+            return [
+                run_id for run_id in reversed(self._order) if self._stale(self._records[run_id])
+            ]
+
+    def _stale(self, record: RunRecord) -> bool:
+        case = self._case
+        if (
+            case is None
+            or record.kind == "mesh"
+            or record.state not in ("done", "done_unconverged")
+        ):
+            return False
+        settings_id, basis = case
+        if record.basis == "" or record.settings_id == "" or record.settings_id != settings_id:
+            return False
+        return record.basis != basis
+
+    def _marked(self, record: RunRecord) -> dict[str, Any]:
+        """`_shown`, with `stale` as the last check found it rather than as the file says."""
+        data = _shown(record)
+        data["stale"] = bool(data.get("stale")) or self._stale(record)
+        return data
+
     def all_records(self) -> list[dict[str, Any]]:
         """Every record, newest first.
 
@@ -347,7 +392,7 @@ class RunStore:
         name; this is the store's own method and the call site reads better for the rename.
         """
         with self._lock:
-            return [_shown(self._records[run_id]) for run_id in reversed(self._order)]
+            return [self._marked(self._records[run_id]) for run_id in reversed(self._order)]
 
     #: The brief's spelling, kept working for callers that use it.
     def list(self) -> list[dict[str, Any]]:
@@ -385,7 +430,7 @@ class RunStore:
                 end_time=found.end_time,
                 transient=found.transient,
             )
-        return {**_shown(found), **extra}
+        return {**self._marked(found), **extra}
 
     def residuals(self, run_id: str | None = None, since: int = 0) -> dict[str, Any]:
         """The residual history from the block after `since`.
@@ -1088,6 +1133,8 @@ class RunStore:
         mesher = "snappy" if "snappyHexMesh" in utilities else "blockmesh"
         if "cartesianMesh" in utilities:
             mesher = "polyhex" if "polyDualMesh" in utilities else "cfmesh"
+        elif "cartesian2DMesh" in utilities:
+            mesher = "swept"
         elif "tetMesh" in utilities:
             mesher = "cfmesh_tet"
         elif "pMesh" in utilities:
@@ -2205,6 +2252,7 @@ class RunStore:
         return {
             "run": found.id,
             "time": time_value,
+            **({"turn": turn} if (turn := turn_of(header)) is not None else {}),
             "times": times,
             "time_ranges": "ready" if cached is not None else time_ranges.status(self, found.id),
             "fields": entries,

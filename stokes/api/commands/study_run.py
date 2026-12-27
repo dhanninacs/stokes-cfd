@@ -18,6 +18,8 @@ from stokes.api.registry import CommandContext, ParamDef, command
 from stokes.errors import StokesError, ValidationError
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from stokes.api.session import Session
     from stokes.explore.definition import StudyDefinition
     from stokes.explore.study_table import StudyTable
@@ -58,48 +60,123 @@ def study_inputs(ctx: CommandContext) -> dict[str, Any]:
     Create). ``parameter`` is what `study.add_variable` takes; ``group`` is parameter, flow,
     material, shape, mesh or solver."""
     project = ctx.session.require_project()
-    found = [entry for node in project.nodes() for entry in _quantities(project, node)]
+    unread = _unread(project)
+    found = [
+        entry
+        for node in project.nodes()
+        for entry in _quantities(project, node)
+        if entry["parameter"] not in unread(node)
+    ]
     order = [group for _, group in _PLACES]
     found.sort(key=lambda e: order.index(e["group"]))  # stable: tree order within a group
     return {"inputs": found}
 
 
 def _quantities(project: Project, node: Node) -> list[dict[str, Any]]:  # Any: JSON
+    from stokes.api.commands.parameter_table import modelling_units
     from stokes.explore.definition import quantity_dimension, si_quantity
-    from stokes.geometry.model import is_implicit_operation
+    from stokes.geometry.model import is_rebuildable
+    from stokes.geometry.solid_params import unread
     from stokes.model.nodes import QuantityValue
     from stokes.units import format_quantity
 
     group = next((g for prefix, g in _PLACES if f"{node.path}/".startswith(prefix)), None)
-    if group is None or (group == "shape" and not is_implicit_operation(node.type)):
+    if group is None or (group == "shape" and not is_rebuildable(node.type)):
         return []
     used = _used_by_kind(node)
+    idle = unread(node.type, node.params) if group == "shape" else frozenset()
     out = []
     for name, value in node.params.items():
         if not isinstance(value, QuantityValue) or (used is not None and name not in used):
             continue
+        if name.partition(".")[0] in idle:
+            continue  # a circle reads no width: varying it changes nothing
         if used is None and not value.expr and value.value == 0.0 and group != "parameter":
             continue  # zero stands for "not set" in the mesh and the material nodes
+        if group == "material" and not _material_input(node, name):
+            continue
         spec = project.spec_of(node).param(name.split(".")[0])
         dim = quantity_dimension(project, node, name)
+        shown = project.display_units
+        if group in ("shape", "mesh", "parameter"):
+            shown = modelling_units(project, dim.name)
         what = " ".join(filter(None, (str(spec.label or spec.name), name.partition(".")[2])))
         out.append(
             {
                 "parameter": node.name if group == "parameter" else f"{node.path}.{name}",
-                "label": node.name if group == "parameter" else f"{node.name}: {what}",
+                "label": node.name if group == "parameter" else _label(project, node, name, what),
                 "group": group,
                 "dimension": dim.name,
                 "unit": dim.si_unit,
-                "display_unit": dim.unit_for(project.display_units),
+                "display_unit": dim.unit_for(shown),
                 "value": float(value.value),
                 "display": format_quantity(
                     si_quantity(float(value.value), dim),
-                    dim.unit_for(project.display_units) or None,
+                    dim.unit_for(shown) or None,
                 ),
                 "expression": value.expr or None,
             }
         )
     return out
+
+
+def _unread(project: Project) -> Callable[[Node], set[str]]:
+    """The quantities this case's solver settings leave unread, by node: a steady run reads no time
+    step, a laminar one no starting turbulence, a run without energy no temperature at a boundary
+    and, with a constant density, no molar mass or operating pressure. Offering them made a study
+    that changes nothing."""
+    from stokes.engines.model import SETTINGS_PATH
+
+    settings = project.find(SETTINGS_PATH)
+    params = settings.params if settings is not None else {}
+    energy = bool(params.get("energy"))
+    skip: set[str] = set()
+    if not params.get("transient"):
+        skip |= {"delta_t", "end_time", "write_time", "average_start"}
+    if str(params.get("turbulence") or "laminar") == "laminar":
+        skip |= {"initial_velocity", "initial_length_scale"}
+    if not energy and str(params.get("density_model") or "constant") == "constant":
+        skip |= {"molar_mass", "operating_pressure"}
+
+    def unread(node: Node) -> set[str]:
+        if settings is not None and node.id == settings.id:
+            return {f"{node.path}.{name}" for name in skip}
+        if node.type == "boundary" and not energy:
+            return {f"{node.path}.{name}" for name in node.params if "temperature" in name}
+        return set()
+
+    return unread
+
+
+#: A material's bookkeeping, not its behaviour: the temperatures its data is valid between.
+#: Varying one changes no case, so a study is not offered it.
+_MATERIAL_BOOKKEEPING = frozenset({"T_min", "T_max", "valid_min", "valid_max"})
+
+
+def _material_input(node: Node, name: str) -> bool:
+    """Whether a material's quantity changes the case it is in.
+
+    A property's reference temperature is read only by a law that expands about it (an expansion
+    coefficient set); for every other law it is the temperature the value was quoted at.
+    """
+    if name in _MATERIAL_BOOKKEEPING:
+        return False
+    if node.type == "property" and name == "reference_temperature":
+        slope = node.params.get("expansion_coefficient")
+        return bool(getattr(slope, "value", 0.0)) or bool(getattr(slope, "expr", ""))
+    return True
+
+
+def _label(project: Project, node: Node, name: str, what: str) -> str:
+    """How a quantity is named in a list: ``inlet: Velocity``, and a material property by its
+    material and its words, ``air: specific heat`` (its value) or ``air: density, Reference
+    temperature``, not by the node's snake_case name."""
+    if node.type != "property":
+        return f"{node.name}: {what}"
+    parent = project.find(node.path.rpartition("/")[0])
+    owner = parent.name if parent is not None else ""
+    words = str(node.params.get("kind") or node.name).replace("_", " ")
+    return f"{owner}: {words}" if name == "value" else f"{owner}: {words}, {what}"
 
 
 def _used_by_kind(node: Node) -> set[str] | None:

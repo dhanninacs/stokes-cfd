@@ -8,8 +8,8 @@ interface DialogProps {
   onClose: () => void;
   /** Wider than the prompt (440 px), for text areas. Same as `size="wide"`. */
   wide?: boolean;
-  /** `settings` is the two-column Settings dialog (760 px, as tall as the window allows). */
-  size?: "default" | "wide" | "settings";
+  /** `settings` is the two-column Settings dialog (760 px, as tall as the window allows); `stage` fills the window, for pictures. */
+  size?: "default" | "wide" | "settings" | "stage";
   /** Selector of the element that takes the focus on open; the first field otherwise. */
   focus?: string;
   children: ReactNode;
@@ -94,12 +94,12 @@ function Frame({ title, onClose, wide, size, focus, children, actions }: DialogP
 
   return createPortal(
     <div
-      className={kind === "settings" ? "scrim scrim-settings" : "scrim"}
+      className={kind === "default" || kind === "wide" ? "scrim" : `scrim scrim-${kind}`}
       onPointerDown={(e) => {
         if (e.target === e.currentTarget && isTop()) onClose();
       }}
     >
-      <div ref={ref} className={`dialog glass ${kind === "wide" ? "dialog-wide" : kind === "settings" ? "dialog-settings" : ""}`} role="dialog" aria-modal="true" aria-labelledby={titleId} onKeyDown={trap}>
+      <div ref={ref} className={`dialog glass ${kind === "default" ? "" : `dialog-${kind}`}`} role="dialog" aria-modal="true" aria-labelledby={titleId} onKeyDown={trap}>
         <h2 id={titleId} className="mb-3 text-[15px] font-semibold">
           {title}
         </h2>

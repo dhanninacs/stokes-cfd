@@ -13,28 +13,35 @@ CPU solves with SciPy, which is fine for small grids and slow above ``CPU_MAX_UN
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import os
+import queue
+import shutil
 import subprocess
 import sys
 import tempfile
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 import numpy as np
 from numpy.typing import NDArray
 
+from stokes import workspace_root
 from stokes.fast.case import FastCase
 from stokes.fast.errors import FastError, FastInvalid
 from stokes.fast.grid import Grid
 from stokes.fast.ports import INLET, OUTLET, WALL_FLUX, WALL_TEMPERATURE
 from stokes.fast.wgsl import SOLID_BIT, THERMAL_PLANE_TOLERANCE, VOID
 from stokes.fast.zones import reference_temperature
+from stokes.log import fields, get_logger
+
+log = get_logger(__name__)
 
 #: The Python with CuPy and nvmath-python (cuDSS) that runs the GPU solve; unset: the CPU.
 GPU_PYTHON_ENV = "STOKES_CONFIRM_GPU_PYTHON"
@@ -51,6 +58,11 @@ TOLERANCE = 1e-5
 FACING = 0.5
 #: Seconds a solve may take before it is stopped.
 TIMEOUT = 3600.0
+#: How often the solve's loop looks at the stop and the timeout while the solver is silent, and
+#: how long the solver may take to exit once its output has ended (or once it is killed).
+_POLL_SECONDS = 0.2
+_EXIT_SECONDS = 30.0
+_REMOVE_SECONDS = 10.0
 
 SOLVER = Path(__file__).with_name("confirm_solver.py")
 #: What the worker's environment keeps: the system's paths, and the profile folders CuPy keeps its
@@ -345,7 +357,7 @@ def run(
             f"the GPU solve needs a Python with CuPy and nvmath-python named by {GPU_PYTHON_ENV}",
             details={"backend": backend},
         )
-    with tempfile.TemporaryDirectory(prefix="stokes-confirm-") as folder:
+    with _scratch() as folder:
         source, target = Path(folder) / "in.npz", Path(folder) / "out.npz"
         np.savez(source, **problem.arrays)  # type: ignore[arg-type]  # numpy's stub reads a key as allow_pickle
         argv = [python, str(SOLVER), str(source), str(target), backend]
@@ -354,24 +366,44 @@ def run(
             argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=folder, env=env
         )
         errors: list[str] = []
+        lines: queue.Queue[str | None] = queue.Queue()
+        # Both pipes are read on threads, so the loop below wakes every _POLL_SECONDS whether or
+        # not the solver writes: a step can take minutes, and a stop or the timeout must not wait
+        # for its line (a stopped Confirm left the solver, all cores and gigabytes of LU, running).
         reader = threading.Thread(target=lambda: errors.extend(process.stderr or []), daemon=True)
         reader.start()
+        threading.Thread(target=_pump, args=(process.stdout, lines), daemon=True).start()
         started = time.monotonic()
-        assert process.stdout is not None
-        for line in process.stdout:
-            if cancel is not None and cancel.is_set():
-                process.kill()
-                raise FastConfirmFailed("Confirm was stopped", details={"stopped": True})
-            if time.monotonic() - started > TIMEOUT:
-                process.kill()
-                raise FastConfirmFailed(f"Confirm took longer than {TIMEOUT:.0f} s and was stopped")
+        try:
+            while True:
+                if cancel is not None and cancel.is_set():
+                    raise FastConfirmFailed("Confirm was stopped", details={"stopped": True})
+                if time.monotonic() - started > TIMEOUT:
+                    raise FastConfirmFailed(
+                        f"Confirm took longer than {TIMEOUT:.0f} s and was stopped"
+                    )
+                try:
+                    line = lines.get(timeout=_POLL_SECONDS)
+                except queue.Empty:
+                    continue
+                if line is None:
+                    break
+                try:
+                    message = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if progress is not None and isinstance(message, dict) and "progress" in message:
+                    progress(message["progress"])
             try:
-                message = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if progress is not None and isinstance(message, dict) and "progress" in message:
-                progress(message["progress"])
-        code = process.wait()
+                code = process.wait(timeout=_EXIT_SECONDS)
+            except subprocess.TimeoutExpired as exc:
+                raise FastConfirmFailed(
+                    "the solve closed its output but did not exit", details={"backend": backend}
+                ) from exc
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=_EXIT_SECONDS)
         reader.join(timeout=5.0)
         if code != 0 or not target.is_file():
             tail = "".join(errors)[-1500:]
@@ -385,6 +417,38 @@ def run(
             target.with_name("out.npz.json").read_text(encoding="utf-8")
         )  # Any: JSON
     return arrays, meta
+
+
+@contextlib.contextmanager
+def _scratch() -> Iterator[str]:
+    """A folder of the solve's own, removed afterwards. On Windows a virtual environment's Python
+    is a launcher: the solver itself ends a moment after the launcher that was stopped, and holds
+    its folder until then, so removing it is tried again rather than hiding why the solve ended."""
+    folder = str(workspace_root.scratch("stokes-confirm-"))
+    try:
+        yield folder
+    finally:
+        until = time.monotonic() + _REMOVE_SECONDS
+        while True:
+            try:
+                shutil.rmtree(folder)
+                break
+            except OSError as error:
+                if time.monotonic() > until:
+                    log.warning("a Confirm folder was left", extra=fields(error=str(error)))
+                    break
+                time.sleep(0.1)
+
+
+def _pump(stream: IO[str] | None, lines: queue.Queue[str | None]) -> None:
+    """Every line of ``stream`` onto ``lines``, then None once it ends (or fails)."""
+    try:
+        for line in stream or ():
+            lines.put(line)
+    except (OSError, ValueError):  # the pipe closed under the reader: the process was killed
+        pass
+    finally:
+        lines.put(None)
 
 
 # ------------------------------------------------------------------ the figures

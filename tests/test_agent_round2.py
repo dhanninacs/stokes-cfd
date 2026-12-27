@@ -18,7 +18,6 @@ import pytest
 from stokes.api import Session
 from stokes.api.commands.digest import compact
 from stokes.errors import ValidationError
-from stokes.license import Features
 from stokes.mcp.server import StokesTools
 
 
@@ -27,7 +26,7 @@ def _payload(result: dict[str, Any]) -> Any:  # Any: JSON
 
 
 def test_wait_returns_the_first_job_end_after_it_was_called() -> None:
-    session = Session(features=Features({"assistant"}))
+    session = Session()
     tools = StokesTools(session)
     session.emit("mesh.done", node_id="old", path="/x", seconds=1.0)  # before the wait: not it
 
@@ -44,7 +43,7 @@ def test_wait_returns_the_first_job_end_after_it_was_called() -> None:
 
 
 def test_wait_times_out_and_takes_named_events() -> None:
-    session = Session(features=Features({"assistant"}))
+    session = Session()
     tools = StokesTools(session)
     assert _payload(tools.wait({"timeout_s": 1}))["timed_out"] is True
     threading.Timer(0.1, lambda: session.emit("custom.ping", n=1)).start()
@@ -55,11 +54,22 @@ def test_the_digest_is_the_whole_case_in_one_reply(tmp_path: Path) -> None:
     session = Session()
     session.execute("project.new", path=str(tmp_path / "d.stokes"), name="d")
     digest = session.execute("project.digest")
-    for key in ("project", "parts", "regions", "materials", "boundaries", "checks", "mesh", "run"):
+    for key in (
+        "project",
+        "parts",
+        "regions",
+        "materials",
+        "boundaries",
+        "checks",
+        "mesh",
+        "solve",
+        "run",
+    ):
         assert key in digest, key
     assert digest["project"]["name"] == "d"
     assert digest["run"]["state"] == "none"
     assert digest["sources"]["mesh"] == "mesh.status"
+    assert digest["solve"]["state"] == "not_ready", "no mesh yet: it cannot run"
 
 
 def test_compact_cuts_lists_text_and_face_ids() -> None:

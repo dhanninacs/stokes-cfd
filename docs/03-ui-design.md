@@ -162,11 +162,11 @@ which carry the node summaries, applied in one update per animation frame.
 ## 5. Visual tokens
 
 Defined once in `web/src/styles.css`: Inter at 13 px; 8 px spacing unit;
-12 px panel radius, 8 px inputs, pills for chips; glass panels
-(`backdrop-filter` blur, 1 px border, soft shadow); dark background `#0b0d10`
-with a radial viewport gradient, light `#eef1f5`, Cupertino `#e8e8ed`
+12 px panel radius, 8 px inputs, pills for chips; opaque panels
+(1 px border, soft shadow; Cupertino's are translucent); dark background `#1a1b1d`
+with a studio-grey viewport gradient (ADR-0064), light `#eef1f5`, Cupertino `#e8e8ed`
 (light) and `#1c1c1e` (dark), Ubuntu `#fafafa` (light) and `#2c2c2c` (dark);
-accent `#19c0a8` (dark) / `#0f9d8a` (light) /
+accent `#2cb5dc` (dark) / `#0c87ac` (light) /
 `#0071e3` and `#0a84ff` (Cupertino light and dark) / `#e95420` (Ubuntu both
 appearances); motion
 160 ms ease-out with `prefers-reduced-motion` respected. Full token values

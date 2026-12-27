@@ -11,7 +11,7 @@ Import rules: the compile layer only. Headless.
 from __future__ import annotations
 
 from stokes.compile.of14.gpu_simple import RELAX_EQUATIONS, RELAX_PRESSURE
-from stokes.engines.catalogue import COUPLED_ENGINES, ENERGY_ENGINE, GPU_SIMPLE_ENGINE
+from stokes.engines.catalogue import COUPLED_ENGINES, GPU_SIMPLE_ENGINE, THERMAL_ENGINES
 from stokes.engines.catalogue import SPECIES_ENGINE as _SPECIES
 
 #: The incompressible writer's SIMPLEC (`of14._steady_relaxation`): pressure is not relaxed.
@@ -46,7 +46,7 @@ def defaults(
         if energy:
             out["relax_energy"] = NONE
         return out
-    if engine in (ENERGY_ENGINE, _SPECIES):
+    if engine in (*THERMAL_ENGINES, _SPECIES):
         pressure, equations = FLUID_NON_ORTHOGONAL if non_orthogonal else FLUID
     elif engine == GPU_SIMPLE_ENGINE:
         pressure, equations = RELAX_PRESSURE, RELAX_EQUATIONS

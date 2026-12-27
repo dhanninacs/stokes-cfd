@@ -59,7 +59,7 @@ export default function ZoneForm({ zone, disabled = false }: { zone: Zone; disab
           {zone.problem}
         </p>
       )}
-      {zone.inside && <Note tip={`${zone.bodyName} only marks a volume of the fluid: the flow passes through its faces. It needs snappyHexMesh.`}>A volume inside the flow</Note>}
+      {zone.inside && <Note tip={`${zone.bodyName} only marks a volume of the fluid: the flow passes through its faces. It needs snappyHexMesh, or structured blocks when both are square.`}>A volume inside the flow</Note>}
       <SchemaFields properties={fields} values={node.params} displays={node.displays} status={node.status} onCommit={commit} onEdit={(name) => setErrors((e) => ({ ...e, [name]: "" }))} disabled={disabled} errors={errors} optionLabel={optionLabel} />
       {zone.uses.includes("curve") && <CurveField stored={node.params.curve} disabled={disabled} error={errors.curve ?? ""} onCommit={(points) => quietly("curve", points)} />}
       {zone.fit !== null && <FitReadout zone={zone} />}

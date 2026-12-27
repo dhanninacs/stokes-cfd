@@ -134,9 +134,15 @@ export function speedRangeOf(
  * What to draw: the lines coloured by the field the view shows when they carry it (temperature on a heat
  * exchanger's lines, so the lines and the legend agree), else as they are. A colouring chosen on purpose
  * (`colorBy` set, the Full panel's chips) is kept. The speed fields colour by the speed.
+ *
+ * `field` names what the colours are when they follow the view, so the caller can take the legend's range and
+ * map for it: over the lines' own slowest and fastest, a line at the speed the bar calls yellow came out green.
+ * Null when they have a scale of their own (a chosen colouring, or no field shown).
  */
-export function linesForField(state: StreamlineState, field: string | null): { lines: readonly TracedLine[]; range: StreamlineState["range"] } {
-  if (state.colorBy !== undefined || field === null || field === "" || field === "U" || field === "U_mag") return { lines: state.lines, range: state.range };
+export function linesForField(state: StreamlineState, field: string | null): { lines: readonly TracedLine[]; range: StreamlineState["range"]; field: string | null } {
+  const own = { lines: state.lines, range: state.range };
+  if (state.colorBy !== undefined || field === null || field === "") return { ...own, field: null };
+  if (field === "U" || field === "U_mag") return { ...own, field: "U_mag" };
   const again = coloredBy(state.traced ?? state.lines, field);
-  return again === null ? { lines: state.lines, range: state.range } : { lines: again, range: speedRangeOf(again) };
+  return again === null ? { ...own, field: "U_mag" } : { lines: again, range: speedRangeOf(again), field };
 }

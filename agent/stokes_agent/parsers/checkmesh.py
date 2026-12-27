@@ -78,6 +78,7 @@ _VOLUME = re.compile(r"^\s*Min volume\s*=\s*([-\d.eE+]*\d)\.\s*Max volume\s*=\s*
 # Verified in the
 # install's own source (`src/meshCheck/primitiveMeshCheck/primitiveMeshCheck.C:845`):
 #
+_TOTAL_VOLUME = re.compile(r"Total volume\s*=\s*([-\d.eE+]*\d)")
 #     " ***Zero or negative cell volume detected.  " << "Minimum negative volume: " << minVolume  # noqa: ERA001 - quoted from the install's source, as evidence
 #
 # A non-positive cell volume is the worst thing a mesh can contain, and it was the one case that
@@ -142,6 +143,7 @@ def parse_checkmesh(text: str) -> dict[str, Any]:  # noqa: PLR0912, PLR0915
         "max_aspect_ratio": None,
         "min_volume": None,
         "max_volume": None,
+        "total_volume": None,
         "negative_volume_cells": None,
         # Pieces of the mesh no face joins (1 is whole), and points no face uses; None when the
         # log does not say.
@@ -215,6 +217,9 @@ def parse_checkmesh(text: str) -> dict[str, Any]:  # noqa: PLR0912, PLR0915
         if match is not None:
             found["min_volume"] = _number(match.group(1))
             found["max_volume"] = _number(match.group(2))
+            total = _TOTAL_VOLUME.search(line)
+            if total is not None:
+                found["total_volume"] = _number(total.group(1))
             continue
         match = _NEGATIVE_VOLUME.match(line)
         if match is not None:

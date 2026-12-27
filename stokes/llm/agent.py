@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
 from stokes.api import Session
+from stokes.api.caller import ON_DEVICE_ASSISTANT
 from stokes.llm import provider
 from stokes.llm.guard import Guard, repair
 from stokes.llm.runtime import Endpoint
@@ -151,10 +152,9 @@ def _bind(handler: Callable[[dict[str, Any]], Any], args: dict[str, Any]) -> Cal
 
 
 class LocalTools(StokesTools):
-    """The MCP tools for the on-device assistant: no licence gate (ADR-0056 decision 4)."""
+    """The MCP tools for the on-device assistant, which runs its commands as itself."""
 
-    def _guard(self) -> None:
-        return None
+    caller = ON_DEVICE_ASSISTANT
 
 
 @dataclass

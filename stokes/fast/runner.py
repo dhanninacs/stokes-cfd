@@ -19,6 +19,7 @@ thread's state: split, each part would reach into the others' locals.
 
 from __future__ import annotations
 
+import gc
 import math
 import threading
 import time
@@ -34,7 +35,15 @@ from stokes.fast.case import FastCase
 from stokes.fast.errors import FastInvalid, FastTooFast, FastUnstable
 from stokes.fast.following import Following, follow
 from stokes.fast.grid import FIDELITY_DEFAULT, Grid, grid_for
-from stokes.fast.health import Health, guard_response, instability, sa_fallback, wall_fallback
+from stokes.fast.health import (
+    IMBALANCE_MAX,
+    Health,
+    acoustic_period,
+    guard_response,
+    instability,
+    sa_fallback,
+    wall_fallback,
+)
 from stokes.fast.lattice import (
     SPALART_ALLMARAS,
     SPEED,
@@ -496,6 +505,7 @@ class FastRunner:
         from stokes.fast.device import open_device
 
         lattice: Any = None  # Any: stokes.fast.device.Lattice, imported with wgpu
+        device: Any = None  # Any: a wgpu GPUDevice
         try:
             device, adapter = open_device(self._device)
             with self._lock:
@@ -521,6 +531,19 @@ class FastRunner:
         finally:
             if lattice is not None:
                 lattice.destroy()
+            if device is not None:
+                # Destroyed here, on the thread that used it, rather than whenever the garbage
+                # collector reaches it: an open device keeps a wgpu poll thread and its GPU memory,
+                # and a process that runs many previews (the test suite) piled them up.
+                try:
+                    device.destroy()
+                except Exception:  # a lost device may refuse; it is being let go either way
+                    log.debug("the Fast device did not destroy cleanly", exc_info=True)
+                # **Destroying it is not enough**: wgpu's device is part of a reference cycle, and
+                # about 340 MB stayed with it until Python's collector happened to run (measured
+                # on an Intel UHD: twelve runs held 4 GB, and the next found no memory left).
+                lattice = device = None
+                gc.collect()
             with self._lock:
                 if self._state != "failed":
                     self._state = "stopped"
@@ -544,6 +567,7 @@ class FastRunner:
         settled_from = time.monotonic()
         steps = 0
         ramp_start = 0
+        changed_at = 0  # the step of the last change to the case, which sends pressure waves too
         swinging = 0
         guarding = 0
         geometry_version = 0
@@ -612,6 +636,7 @@ class FastRunner:
                     flowing.clear()
                     health = Health()
                     settled_from = time.monotonic() + SETTLE_SECONDS
+                    changed_at = steps
                     if rebuilt:
                         # A lattice started from another one's solution has its inflow already.
                         ramp_start = steps - RAMP_STEPS if self._warmed else steps
@@ -657,6 +682,15 @@ class FastRunner:
             # (ADR-0047 addendum 5); NaN at any time. A frame with a sign of a runaway is not
             # valid: it says so, and it is never part of a steady window.
             judged = (now >= settled_from and steps - ramp_start >= RAMP_STEPS) or nan
+            # **A start's pressure wave is no runaway while it dies away**, told by its peaks over
+            # periods counted in steps: a shared or slow GPU makes few steps in the settling time.
+            grid = lattice.grid
+            rings = health.rings(
+                steps,
+                frame.imbalance,
+                max(ramp_start + RAMP_STEPS, changed_at),
+                acoustic_period(grid.nx, grid.ny, grid.nz),
+            )
             case_reacts = self._case is not None and self._case.reacting is not None
             cell_steps = float(max(steps - sampled_at, 1)) * max(self._fluid_cells, 1)
             sampled_at = steps
@@ -676,6 +710,7 @@ class FastRunner:
                     nan,
                     before=list(health.imbalances),
                     reynolds=self._scaling.reynolds,
+                    rings=rings,
                 )
                 if judged
                 else ""
@@ -963,8 +998,10 @@ class FastRunner:
             history.append(Sample(now, steps, frame.dp, frame.flow_out, heat))
             flowing.append(Sample(now, steps, frame.dp, frame.flow_out))
             settled = steady(flowing, settle_steps(lattice.grid, self._scaling))
-            frame.steady = not frame.unstable and steady(
-                history, settle_steps(lattice.grid, self._scaling)
+            frame.steady = (
+                not frame.unstable
+                and (case_reacts or not (rings and abs(frame.imbalance) > IMBALANCE_MAX))
+                and steady(history, settle_steps(lattice.grid, self._scaling))
             )
             if frame.steady or now >= self._warmed_until:
                 with self._lock:

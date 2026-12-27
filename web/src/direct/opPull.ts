@@ -5,6 +5,7 @@
  */
 import type { NodeSummary, ParamValue } from "../api/types";
 import { isQuantity } from "../api/types";
+import { isSketchOperation } from "../state/implicitFields";
 import { parseStored } from "../sketch/bindings";
 import { isPlane, originOf, type PlaneId, type Vec3 } from "./plane";
 import { drawnLoops, namedLoops, type Loop } from "./profile";
@@ -14,8 +15,10 @@ export interface PullInfo {
   opId: string;
   plane: PlaneId;
   origin: Vec3;
-  /** Millimetres. */
+  /** Millimetres, above 0. */
   depth: number;
+  /** -1 when it is pulled against the plane's normal (a solid's pocket): the stored depth is below 0. */
+  sign: 1 | -1;
   symmetric: boolean;
   /** The profile's loops (mm), or null when they cannot be drawn here (a bound coordinate, an open profile). */
   loops: Loop[] | null;
@@ -35,12 +38,13 @@ const PLAIN = /^\s*[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?\s*(\[\s*[a-zA-Zµ]+\s*\
 
 /** The pull of `op`, or null when it is not an extrude of a sketch. */
 export function pullOf(op: NodeSummary | null): PullInfo | null {
-  if (op === null || op.type !== "implicit_sketch") return null;
+  if (op === null || !isSketchOperation(op.type)) return null;
   const p = op.params;
-  if (p.method === "revolve") return null;
+  if (p.method === "revolve" || p.combine === "imprint") return null;
   const plane = isPlane(p.plane) ? p.plane : "xy";
-  const depth = si(p.depth, 0.01) * 1000;
-  if (!(depth > 0)) return null;
+  const signed = si(p.depth, 0.01) * 1000;
+  if (signed === 0 || !Number.isFinite(signed)) return null;
+  const depth = Math.abs(signed);
   const raw = p.depth;
   const expr = isQuantity(raw as ParamValue) ? ((raw as { expr?: string }).expr ?? null) : null;
   let loops: Loop[] | null;
@@ -64,6 +68,7 @@ export function pullOf(op: NodeSummary | null): PullInfo | null {
     plane,
     origin: originOf(p.origin),
     depth,
+    sign: signed < 0 ? -1 : 1,
     symmetric: p.symmetric === true,
     loops,
     expression: expr !== null && !PLAIN.test(expr) ? expr : null,
@@ -79,4 +84,10 @@ export function boxLoop(plane: PlaneId, origin: Vec3, box: { min: readonly numbe
   const v0 = (box.min[b] - origin[b]) * 1000;
   const v1 = (box.max[b] - origin[b]) * 1000;
   return [[[u0, v0], [u1, v0], [u1, v1], [u0, v1]]];
+}
+
+/** A typed or dragged depth as the parameter's text, against the normal for a pull that goes that way. */
+export function signedDepth(text: string, sign: 1 | -1): string {
+  if (sign > 0) return text;
+  return /^\s*[\d.]/.test(text) && PLAIN.test(text) ? `-${text.trim()}` : `-(${text})`;
 }

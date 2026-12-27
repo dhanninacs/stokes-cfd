@@ -1,8 +1,8 @@
 """Two immiscible fluids and how they start, as plain immutable records (ADR-0059).
 
-`SolveSnapshot.two_phase` carries one `TwoPhaseCase` for the `of14.incompressibleVoF` engine and
-None for every other, and then it is out of the run basis. `stokes.run.two_phase` builds it from
-the model; `stokes.compile.of14.vof` writes it.
+`SolveSnapshot.two_phase` carries one `TwoPhaseCase` for the `of14.incompressibleVoF` engine (and
+its GPU twin, `gpu.vof`) and None for every other, and then it is out of the run basis.
+`stokes.run.two_phase` builds it from the model; `stokes.compile.of14.vof` writes it.
 
 **The heavier fluid is OpenFOAM's first phase**, always named `heavy`, and the lighter one `light`:
 the names are the writer's, so the phase fraction field is `alpha.heavy` whatever the materials are
@@ -20,6 +20,10 @@ Vec = tuple[float, float, float]
 
 #: The engine that solves them: `foamRun -solver incompressibleVoF`.
 ENGINE = "of14.incompressibleVoF"
+#: The same case run by gpuVoFFoam on one GPU (ADR-0062 M4; `stokes.compile.of14.gpu_vof`).
+GPU_ENGINE = "gpu.vof"
+#: The engines that solve two fluids: every one takes a `TwoPhaseCase`.
+ENGINES: tuple[str, ...] = (ENGINE, GPU_ENGINE)
 #: The condition kinds the writer has. Not here, so refused by name: a mass-flow outlet and the
 #: device pair (`flowRateOutletVelocity` fixes a flow of the mixture, whose density at the opening
 #: is part of the answer).
@@ -36,6 +40,10 @@ KINDS: tuple[str, ...] = (
     "empty",
     "wedge",
 )
+
+#: The kinds gpuVoFFoam has conditions for (`stokes.compile.of14.gpu_vof`): walls, openings, and
+#: a 2D case's front and back.
+GPU_KINDS: tuple[str, ...] = ("pressure_outlet", "pressure_inlet", "wall", "unassigned", "empty")
 
 #: The phases as OpenFOAM names them, the heavier first (`alpha1` is its fraction).
 HEAVY = "heavy"

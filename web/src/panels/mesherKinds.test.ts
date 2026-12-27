@@ -34,6 +34,8 @@ describe("mesher kinds (ADR-0032)", () => {
   it("Gmsh follows the shape and takes the layer, size and feature-angle controls (ADR-0043)", () => {
     expect(followsShape("gmsh")).toBe(true);
     expect(isCfMesh("gmsh")).toBe(false);
+    expect(followsShape("filled")).toBe(true);
+    expect(coresDescription("filled", "threads")).toContain("cores");
     expect(coresDescription("gmsh", "serial")).toBe("Gmsh runs serially. Choose snappyHexMesh or a cfMesh type to mesh with several cores.");
     const ctx = { mesher: "gmsh", domain: "part", layerMode: "final_ratio" };
     for (const name of ["layers", "surface_size", "expansion_ratio", "final_ratio", "feature_angle"]) expect(meshSettingIncluded(name, ctx)).toBe(true);

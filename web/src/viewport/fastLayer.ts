@@ -22,7 +22,8 @@
 import type { StokesClient } from "../api/client";
 import { FAST_SOURCE, readFrame, readStatus } from "../fast/fastModel";
 import { useFastStore } from "../fast/fastStore";
-import { SMOOTH, patchTint } from "../panels/fieldsModel";
+import { patchTint } from "../panels/fieldsModel";
+import { legendOf } from "../panels/legendModel";
 import { FADED_WALL_OPACITY } from "../panels/sliceModel";
 import { parseField } from "../state/fieldCodec";
 import { useStore } from "../state/store";
@@ -117,8 +118,8 @@ export class FastLayer {
     }
     // The colour map, its direction and its bands are the Results looks' own (Display > colour map),
     // so a preview and a solved case are read in one palette.
-    const view = useStore.getState().results.view;
-    const tint = patchTint(decoded, { min: decoded.min, max: decoded.max }, this.vertices, view.bands ?? SMOOTH, view.map, view.reverse === true);
+    const look = legendOf(useStore.getState().results.view, field);
+    const tint = patchTint(decoded, { min: decoded.min, max: decoded.max }, this.vertices, look.bands, look.map, look.reverse);
     this.scene.setSourceVertexTint(FAST_SOURCE, tint);
     useFastStore.getState().setRange({ field, min: decoded.min, max: decoded.max });
     this.fadeBodies();

@@ -35,6 +35,9 @@ KINEMATIC_ENGINES: frozenset[str] = frozenset(
         "coupled.simple",
         "coupled.gpu",
         "gpu.simple",
+        "gpu.pimple",
+        # ADR-0062 M4b: the adjoint's case is the incompressible one on the GPU too.
+        "gpu.adjoint",
     }
 )
 

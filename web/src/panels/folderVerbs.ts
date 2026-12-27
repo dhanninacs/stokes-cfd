@@ -42,7 +42,7 @@ export interface FolderVerb {
 }
 
 const VERBS: Record<string, FolderEntry> = {
-  "/physics/materials": { command: "material.create", label: "Add from library…", placeholder: "material" },
+  "/physics/materials": { command: "material.create", label: "New material…", placeholder: "material" },
   "/regions": { command: "region.create", label: "New region…", params: { kind: "fluid" }, placeholder: "region" },
   // **`/scenes` gets NO verb**, and this is the mistake I nearly shipped: I wrote
   // `scene.create` before checking, and **there are no scene commands at all** - `Fields`, `Slice`,

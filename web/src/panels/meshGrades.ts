@@ -5,6 +5,7 @@
  *
  * Import rule: no React, no store, no DOM.
  */
+import { readNext, type NextStep } from "./meshAdviceModel";
 import type { QualityRow } from "./meshPanelModel";
 
 export type Grade = "good" | "acceptable" | "poor" | "unknown";
@@ -30,6 +31,8 @@ export interface MeshGrades {
   /** What to do about cells of negative volume; "" when there are none. */
   fix: string;
   advice: string;
+  /** What to change before solving, each with its reason; empty when the mesh needs nothing. */
+  next: NextStep[];
 }
 
 export const GRADE_WORDS: Record<Grade, string> = { good: "good", acceptable: "acceptable", poor: "poor", unknown: "not measured" };
@@ -58,7 +61,7 @@ export function readGrades(raw: unknown): MeshGrades | null {
       advice: text(m.advice),
     });
   }
-  return { result: text(raw.result), overall: gradeOf(raw.grades.overall), metrics, fix: text(raw.grades.fix), advice: text(raw.grades.advice) };
+  return { result: text(raw.result), overall: gradeOf(raw.grades.overall), metrics, fix: text(raw.grades.fix), advice: text(raw.grades.advice), next: readNext(raw) };
 }
 
 const ROW_OF: Record<string, QualityRow["key"]> = { non_ortho: "maxNonOrtho", skewness: "maxSkewness", aspect_ratio: "maxAspectRatio" };

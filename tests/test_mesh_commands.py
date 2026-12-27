@@ -52,10 +52,15 @@ def test_meshers_needs_no_project() -> None:
         "cfmesh_tet",
         "cfmesh_poly",
         "polyhex",
+        "swept",
+        "structured",
         "gmsh",
+        "filled",
+        "file",
     ]
-    # **All seven are built** (ADR-0032 added the four cfMesh fills, ADR-0043 the Gmsh driver).
-    assert [item["built"] for item in reply["meshers"]] == [True] * 7
+    # **All eleven are built** (ADR-0032 added four cfMesh fills, ADR-0043 Gmsh, ADR-0070 swept,
+    # structured and the mesh a file brought, ADR-0072 the fill from a surface mesh).
+    assert [item["built"] for item in reply["meshers"]] == [True] * 11
     assert all(item["why"] for item in reply["meshers"]), "every mesher must say why"
     assert "properties" in reply["schema"]
 
@@ -355,6 +360,8 @@ def test_the_commands_do_not_include_the_ones_the_briefs_exclude(session: Sessio
 
     names = {name for name in registry.names() if name.startswith("mesh.")}
     assert names == {
+        # Where to start: what suits this part, why, and the call that sets it (ADR-0071).
+        "mesh.advise",
         "mesh.meshers",
         "mesh.configure",
         "mesh.list",
@@ -382,6 +389,25 @@ def test_the_commands_do_not_include_the_ones_the_briefs_exclude(session: Sessio
         "mesh.use",
         # The mesh as a file the user keeps: writes outside the project, changes no node.
         "mesh.export",
+        # Changes to the finished mesh: a plate, copies, a mirror half, a longer opening (ADR-0070).
+        "mesh.adapt",
+        "mesh.use_zones",
+        "mesh.edit_add",
+        "mesh.edit_list",
+        "mesh.edit_move",
+        "mesh.recipe",
+        "mesh.apply_recipe",
+        "mesh.edit_remove",
+        # Steering the mesh (#53): what each setting does, set-ups tried on copies and compared, one
+        # of them taken as one undo step, and every size scaled for a cell count.
+        "mesh.settings",
+        "mesh.try",
+        "mesh.trials",
+        "mesh.try_use",
+        "mesh.try_cancel",
+        "mesh.fit_cells",
+        # First layer heights from a finished run's wall shear (#54), one undo step.
+        "mesh.fit_layers",
         # The volume mesh at the section plane, by region (2026-11-20): read-only, cut by the host.
         "mesh.section",
         # Refinement volumes and near-face refinement: each edit is one undo step.
@@ -410,3 +436,24 @@ def test_invalid_core_count_does_not_change_other_mesh_settings(
     with pytest.raises(StokesError):
         session.execute("mesh.configure", values={"cores": cores, "max_cells": 2000})
     assert _params(session) == before
+
+
+def test_a_cell_size_may_be_a_formula_and_stays_one(session: Session) -> None:
+    """The cells follow the bore: found by an agent building a part from its parameters."""
+    session.execute("parameter.define", name="D", value="12 [mm]")
+    session.execute("mesh.configure", values={"base_size": "D / 12"})
+
+    def base() -> dict[str, Any]:
+        node = session.execute("node.get", node="/mesh/settings")
+        held: dict[str, Any] = node["params"]["base_size"]
+        return held
+
+    assert base()["value"] == pytest.approx(1e-3)
+    assert base()["expr"] == "D / 12"
+    session.execute("parameter.set", node="/physics/parameters/D", name="value", value="24 [mm]")
+    assert base()["value"] == pytest.approx(2e-3)
+    with pytest.raises(StokesError):
+        session.execute("mesh.configure", values={"base_size": "0 * D"})
+    with pytest.raises(StokesError):
+        session.execute("mesh.configure", values={"base_size": "nothing / 2"})
+    assert base()["value"] == pytest.approx(2e-3)

@@ -282,3 +282,19 @@ def test_wait_raises_the_cancel(session: Session, host: AgentHost, tmp_path: Pat
     threading.Thread(target=stop, daemon=True).start()
     with pytest.raises(ExportCancelled):
         session.execute("mesh.export", path="m", folder=str(tmp_path), wait=True)
+
+
+def test_a_fluent_mesh_needs_nothing_on_the_host_and_has_the_model_s_names(
+    session: Session,  # noqa: F811
+    host: AgentHost,
+    tmp_path: Path,
+) -> None:
+    node = session.require_project().find("n_mesh")
+    assert node is not None
+    node.meta["patch_types"] = {"a": "patch", "b": "wall"}
+    session.execute("mesh.export", path="f", folder=str(tmp_path), formats=["fluent"], wait=True)
+    text = (tmp_path / "f" / "mesh.msh").read_text()
+    assert "(12 (2 1 1 1 4))" in text and "fluid" in text
+    said = (tmp_path / "f" / "README.txt").read_text()
+    assert "Ansys Fluent mesh" in said and "Cell zones: " in said and "b (wall)" in said
+    assert not list((host.case / "artifacts").glob("export-*"))

@@ -36,6 +36,7 @@ import { Button } from "../components/ui";
 import { assignCommand, assignTarget } from "./assignTarget";
 import { droppedOf, toastChange } from "./droppedProfiles";
 import { groupKinds, defaultName, enterMayCommit, nameToSend, targetLine } from "./conditionPanelLogic";
+import { optionWords } from "./boundaryTogether";
 import { defaultValues, formFields, moreFields, submittedValues } from "./conditions";
 // The `.tsx` is REQUIRED: `./SchemaFields` would case-match the helpers' `schemaFields.ts` on Windows
 // and macOS, where the two names are one. The same trap renamed the logic module above. This comment
@@ -252,6 +253,7 @@ export default function ConditionPanel({ kind, anchor, onClose }: ConditionPanel
             nodes={tree}
             disabled={busy}
             errors={error === "" ? undefined : { [fields[0]]: error }}
+            optionLabel={optionWords}
           />
         )}
         {moreNames.length > 0 && (
@@ -268,6 +270,7 @@ export default function ConditionPanel({ kind, anchor, onClose }: ConditionPanel
                 onEdit={() => setError("")}
                 nodes={tree}
                 disabled={busy}
+                optionLabel={optionWords}
               />
             </div>
           </details>

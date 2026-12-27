@@ -37,7 +37,7 @@ if TYPE_CHECKING:
     from stokes.physics.materials.exchange import Parsed
 
 #: A property's provenance, carried by a duplicate: it is the same fit of the same library.
-_PROVENANCE: tuple[str, ...] = ("library", "fit", "signature", "detached", "missing")
+_PROVENANCE: tuple[str, ...] = ("library", "fit", "signature", "detached", "missing", "data")
 
 
 def add_parsed(

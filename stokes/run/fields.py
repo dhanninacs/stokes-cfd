@@ -44,6 +44,7 @@ from __future__ import annotations
 import json
 import math
 import struct
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from stokes.geometry.errors import MeshFormatError
@@ -412,3 +413,40 @@ def field_range(
 def finite(value: Any) -> bool:
     """Whether a header number is one a client can plot. A NaN range would blank a legend."""
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def turn_of(header: Mapping[str, Any]) -> dict[str, Any] | None:  # Any: JSON
+    """How far a sliding mesh had turned (`turn` in the header), checked; None when it stands."""
+    found = header.get("turn")
+    if not isinstance(found, Mapping):
+        return None
+    given = [*(found.get("origin") or ()), *(found.get("axis") or ()), found.get("angle")]
+    numbers = [
+        float(v)
+        for v in given
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+    ]
+    if len(given) != 7 or len(numbers) != 7:
+        raise MeshFormatError("the fields file has a turn that is not seven numbers")
+    return {
+        "origin": numbers[:3],
+        "axis": numbers[3:6],
+        "angle": numbers[6],
+        "patches": [str(p) for p in found.get("patches") or ()],
+    }
+
+
+def turned(positions: Any, patch: str, header: Mapping[str, Any]) -> Any:  # Any: numpy arrays
+    """A patch's points where its mesh had turned to (Rodrigues' formula); as they are when the
+    patch stands still."""
+    turn = turn_of(header)
+    if turn is None or patch not in turn["patches"]:
+        return positions
+    import numpy as np
+
+    origin, axis = np.asarray(turn["origin"]), np.asarray(turn["axis"])
+    cos, sin = math.cos(turn["angle"]), math.sin(turn["angle"])
+    p = np.asarray(positions, dtype="float64").reshape(-1, 3) - origin
+    along = (p @ axis)[:, None] * axis
+    spun = along + cos * (p - along) + sin * np.cross(axis, p) + origin
+    return spun.astype(np.asarray(positions).dtype).reshape(np.asarray(positions).shape)

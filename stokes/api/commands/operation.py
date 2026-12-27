@@ -7,7 +7,7 @@ an operation again, ``operation.cancel`` stops a run, ``operation.delete`` remov
 with or without its outputs, and ``operation.list``, ``operation.info`` and ``operation.types``
 answer questions (the last one gives the cards their schemas). Changing an operation's
 parameter or input (``parameter.set``, undo, a re-imported part) makes it stale and, with
-``auto_run``, runs it again 300 ms later (:mod:`stokes.geometry.opstore`).
+``auto_run``, runs it again 150 ms later (:mod:`stokes.geometry.opstore`).
 
 ``create`` and ``run`` are journaled; a replay runs the operations again and waits for each before
 the next record (``Session.settle``), so a journal needs no mesh and rebuilds the same ids.
@@ -136,28 +136,25 @@ def _named_part(project: Project, ref: str) -> Node | None:
 
 
 def _refuse_mesh_only(project: Project, op_type: str, parts: list[str]) -> None:
-    """ADR-0021 decision 1.3: a mesh-only part has no B-rep for an operation to read. ADR-0035
-    decision 7: an implicit operation reads implicit parts only, and a B-rep operation refuses
-    them."""
+    """ADR-0021 decision 1.3: a mesh-only part has no B-rep for an operation to read. A solid and an
+    implicit body made here are each read by the other's operations (ADR-0065 decision 10); an
+    implicit operation cannot read an imported body."""
     from stokes.geometry.errors import MeshOnly, OperationInvalid
-    from stokes.geometry.model import is_implicit_operation
+    from stokes.geometry.model import is_implicit_operation, rebuilt_by
 
     for part in parts:
         node = project.get(part)
         family = node.params.get("family")
+        if family == "implicit":
+            continue
         if is_implicit_operation(op_type):
-            if family != "implicit":
+            if family == "mesh" or not rebuilt_by(project, node):
                 raise OperationInvalid(
-                    f"{node.path} is not an implicit part: {op_type} combines implicit parts only",
+                    f"{node.path} was not made with the tools here: an imported body has no "
+                    f"implicit form for {op_type} to read",
                     details={"part": part},
                 )
             continue
-        if family == "implicit":
-            raise MeshOnly(
-                f"{node.path} is an implicit part (no B-rep): {op_type} needs a B-rep part; "
-                "use the implicit operations on it",
-                details={"part": part},
-            )
         if family == "mesh" and op_type == "transform":
             raise MeshOnly(
                 f"{node.path} is a mesh-only part (STL or OBJ, no B-rep): transform moves B-rep "
@@ -200,6 +197,7 @@ def _info(service: OperationStore, node: Node) -> dict[str, Any]:  # Any: JSON
 
 @command(
     "operation.create",
+    primary=True,  # a step a case is built from
     params=(
         ParamDef(
             "type",
@@ -232,7 +230,7 @@ def _info(service: OperationStore, node: Node) -> dict[str, Any]:  # Any: JSON
             "boolean",
             required=False,
             default=True,
-            description="Run again 300 ms after a parameter or an input changes.",
+            description="Run again 150 ms after a parameter or an input changes.",
         ),
         WAIT,
         ParamDef("node_id", "string", required=False, description="Reuse an id (journals)."),
@@ -314,6 +312,15 @@ def operation_create(
     if wait:
         service.wait(node.id)
     return _info(service, node)
+
+
+@command("operation.warm", params=(), mutates=False)
+def operation_warm(ctx: CommandContext) -> dict[str, Any]:  # Any: JSON
+    """Load the CAD kernel ahead, so the first feature does not wait for it (one to two seconds).
+    The window calls it when the build tools open."""
+    from stokes.geometry import worker
+
+    return {"ready": worker.prewarm(1)}
 
 
 @command("operation.run", params=(OP, WAIT))
@@ -418,7 +425,7 @@ def operation_info(ctx: CommandContext, op: str) -> dict[str, Any]:
     return _info(_service(ctx), node)
 
 
-@command("operation.types", mutates=False, requires_project=False)
+@command("operation.types", mutates=False, requires_project=False, primary=True)
 def operation_types(ctx: CommandContext) -> dict[str, Any]:
     """The operation types with their parameter schemas, for the operation cards (ADR-0021
     decision 7): ``built`` is false for a type whose module comes in a later task."""

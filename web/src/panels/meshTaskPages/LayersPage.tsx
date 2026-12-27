@@ -8,6 +8,7 @@
  * has measured the coverage (M-504's 80 % rule) — before that the line says "requested".
  */
 import { useEffect, useMemo, useRef, useState } from "react";
+import { activeResultOf } from "../../state/meshPatches";
 import { useStore } from "../../state/store";
 import SchemaFields from "../SchemaFields.tsx";
 import { useMeshContext } from "../meshRun";
@@ -19,6 +20,7 @@ import {
   addThreeLayersPayload,
   coverageView,
   helperLine,
+  isLayerMode,
   nonWallLine,
   requestedWords,
   wallViews,
@@ -26,6 +28,9 @@ import {
   type LayerSettings,
   type WallRow,
 } from "../layersModel";
+import { meshOptionLabel } from "../meshControls";
+import { isCfMesh } from "../mesherKinds";
+import { SavedSizeInput, savedSizeText } from "./SavedSizeInput";
 import { Note } from "../../components/Note";
 
 interface LayerEntry {
@@ -45,7 +50,6 @@ export default function LayersPage() {
   const busy = useMeshContext((s) => s.busy);
   // Empty until the server answers `mesh.meshers`; a missing list must not break the page.
   const meshers = useMeshContext((s) => s.meshers) ?? [];
-  const resultNode = useStore((s) => s.tree);
   const [error, setError] = useState("");
   const [helper, setHelper] = useState<LayerEntry | null>(null);
   const [helperOpen, setHelperOpen] = useState(false);
@@ -63,7 +67,7 @@ export default function LayersPage() {
         : typeof p[name] === "number"
           ? p[name]
           : fallback;
-    const mode = p.layer_mode === "first_height" ? "first_height" : "final_ratio";
+    const mode = isLayerMode(p.layer_mode) ? p.layer_mode : "final_ratio";
     return {
       layers: typeof p.layers === "number" ? p.layers : 0,
       layer_mode: mode,
@@ -82,6 +86,7 @@ export default function LayersPage() {
       type: string;
       name: string;
       params: Record<string, unknown>;
+      displays?: Record<string, string>;
       children?: unknown[];
     }): void => {
       if (node.type === "boundary") {
@@ -89,7 +94,11 @@ export default function LayersPage() {
         const raw = node.params.layers;
         const override = typeof raw === "number" && !Number.isNaN(raw) ? raw : null;
         if (kind === "wall") {
-          wallsOut.push({ name: node.name, override });
+          wallsOut.push({
+            name: node.name,
+            override,
+            height: savedSizeText(node.params.layer_first_height, node.displays?.layer_first_height),
+          });
         } else if (kind !== "") {
           nonWallsOut.push(node.name);
         }
@@ -104,11 +113,9 @@ export default function LayersPage() {
 
   /** The meshed coverage, from the result's `meta.layers` (M-504's table). */
   const coverage: Coverage[] | null = useMemo(() => {
-    const results = resultNode?.children?.find((c) => c.path === "/mesh/results");
-    const result = results?.children?.[0];
-    const table = result?.meta?.layers;
+    const table = activeResultOf(tree)?.meta?.layers;
     return Array.isArray(table) && table.length > 0 ? (table as Coverage[]) : null;
-  }, [resultNode]);
+  }, [tree]);
 
   const configure = async (name: string, value: unknown) => {
     setError("");
@@ -140,6 +147,8 @@ export default function LayersPage() {
   const bodyHasLayers = false; // the domain body's layers field is read on the body page
   const views = wallViews(walls, settings, bodyHasLayers);
   const mesherId = typeof settingsNode?.params?.mesher === "string" ? settingsNode.params.mesher : "blockmesh";
+  // Only the cfMesh types can give each wall its own heights (ADR-0070).
+  const ownHeights = isCfMesh(mesherId);
   const noLayers = layersNotice(meshers.find((m) => m.id === mesherId), settings.layers);
   const coverage0 = coverage;
 
@@ -174,9 +183,12 @@ export default function LayersPage() {
         <SchemaFields
           key={`${settingsNode.id}:layers`}
           properties={Object.fromEntries(
-            ["layers", "layer_mode", "expansion_ratio", "final_ratio", "first_layer_height", "min_thickness_ratio"]
+            ["layers", "layer_mode", "expansion_ratio", "final_ratio", "first_layer_height", "total_layer_thickness", "layer_aspect_ratio", "min_thickness_ratio"]
               .filter((name) => name !== "final_ratio" || settings.layer_mode === "final_ratio")
-              .filter((name) => name !== "first_layer_height" || settings.layer_mode === "first_height")
+              .filter((name) => name !== "first_layer_height" || ["first_height", "first_and_total"].includes(settings.layer_mode))
+              .filter((name) => name !== "total_layer_thickness" || ["total", "first_and_total"].includes(settings.layer_mode))
+              .filter((name) => name !== "layer_aspect_ratio" || settings.layer_mode === "aspect_ratio")
+              .filter((name) => name !== "expansion_ratio" || settings.layer_mode !== "first_and_total")
               .filter((name) => nodeTypes.mesh_settings.properties[name] !== undefined)
               .map((name) => [name, nodeTypes.mesh_settings.properties[name]]),
           )}
@@ -184,6 +196,7 @@ export default function LayersPage() {
           displays={settingsNode.displays}
           status={settingsNode.status}
           disabled={locked}
+          optionLabel={meshOptionLabel}
           errors={fieldErrors}
           onEdit={(name) => setFieldErrors((current) => ({ ...current, [name]: "" }))}
           onCommit={configure}
@@ -202,6 +215,7 @@ export default function LayersPage() {
               <tr>
                 <th scope="col">Wall</th>
                 <th scope="col">Count</th>
+                {ownHeights && <th scope="col">First height</th>}
                 <th scope="col">Coverage</th>
               </tr>
             </thead>
@@ -224,11 +238,26 @@ export default function LayersPage() {
                           }}
                         />
                     </td>
+                    {ownHeights && (
+                      <td>
+                        <SavedSizeInput
+                          value={row.height}
+                          placeholder="as the mesh"
+                          label={`First layer height on ${row.name}`}
+                          disabled={locked}
+                          onCommit={async (value) => {
+                            const boundary = findBoundaryId(tree, row.name);
+                            if (boundary === null) return;
+                            await execute("parameter.set", { node: boundary, name: "layer_first_height", value });
+                          }}
+                        />
+                      </td>
+                    )}
                     <td>
                       {cov === null ? (
                         <span className="muted">—</span>
                       ) : (
-                        <span className={cov.warning ? "task-warning-text" : ""}>{cov.text}</span>
+                        <span className={cov.warning ? "task-warning-text" : ""} title={cov.tip}>{cov.text}</span>
                       )}
                     </td>
                   </tr>

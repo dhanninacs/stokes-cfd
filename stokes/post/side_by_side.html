@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<meta name="referrer" content="no-referrer">
+<title>%TITLE%</title>
+<style>
+:root { color-scheme: light dark; --page: light-dark(#f4f5f6, #16181b); --card: light-dark(#fff, #1f2226); --ink: light-dark(#1b1f24, #e9ebee); --soft: light-dark(#59616b, #a3abb5); --line: light-dark(#d5d9de, #383d44); --accent: light-dark(#0e7490, #22b8cf); }
+* { box-sizing: border-box; min-width: 0; }
+body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; gap: 14px; padding: 18px clamp(14px, 2.4vw, 32px); background: var(--page); color: var(--ink); font: 15px/1.45 system-ui, "Segoe UI", sans-serif; }
+header { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 24px; }
+h1 { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -.01em; }
+header p { margin: 0; color: var(--soft); }
+.tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+button, select { min-height: 36px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--ink); font: inherit; cursor: pointer; }
+button:hover { border-color: var(--soft); }
+button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pair { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.side { display: flex; flex-direction: column; gap: 8px; }
+.side select { width: 100%; }
+.frame { position: relative; flex: 1; min-height: 260px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); overflow: hidden; }
+canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+canvas:active { cursor: grabbing; }
+.cross { position: absolute; width: 13px; height: 13px; margin: -7px 0 0 -7px; border: 1.5px solid var(--ink); border-radius: 50%; pointer-events: none; }
+.scale { position: absolute; left: 12px; bottom: 10px; padding: 2px 6px 5px; background: var(--card); border-radius: 4px; font-size: 13px; pointer-events: none; }
+.scale i { display: block; height: 2px; margin-top: 2px; background: var(--ink); }
+.note { margin: 0; color: var(--soft); font-size: 14px; }
+footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 22px; color: var(--soft); font-variant-numeric: tabular-nums; }
+.legend { display: flex; align-items: center; gap: 10px; }
+.legend i { width: clamp(120px, 22vw, 260px); height: 12px; border-radius: 3px; }
+#read { min-height: 1.5em; color: var(--ink); }
+@media (max-width: 640px) { .pair { grid-template-columns: 1fr; } .frame { min-height: 240px; } .tools { margin-left: 0; } }
+</style>
+</head>
+<body>
+<header>
+  <div><h1 id="title"></h1><p id="plane"></p></div>
+  <div class="tools">
+    <button id="lines" type="button" aria-pressed="true">Cell edges</button>
+    <button id="colour" type="button" aria-pressed="true" hidden>Colours</button>
+    <button id="in" type="button" aria-label="Zoom in">+</button>
+    <button id="out" type="button" aria-label="Zoom out">&minus;</button>
+    <button id="fit" type="button">Fit</button>
+  </div>
+</header>
+<main class="pair">
+  <section class="side"><select aria-label="Left"></select><div class="frame"><canvas tabindex="0" role="img"></canvas><i class="cross" hidden></i><span class="scale"></span></div><p class="note"></p></section>
+  <section class="side"><select aria-label="Right"></select><div class="frame"><canvas tabindex="0" role="img"></canvas><i class="cross" hidden></i><span class="scale"></span></div><p class="note"></p></section>
+</main>
+<footer>
+  <span class="legend" id="legend" hidden><span id="low"></span><i></i><span id="high"></span><span id="field"></span></span>
+  <span id="read" role="status">Drag to move, scroll to zoom. Both sides move together.</span>
+</footer>
+<script type="application/json" id="data">%DATA%</script>
+<script type="module">
+%DRAWING%
+const data = JSON.parse(document.getElementById("data").textContent);
+const $ = (id) => document.getElementById(id);
+const all = (q) => [...document.querySelectorAll(q)];
+const view = (text, Kind) => {
+  const raw = atob(text);
+  const bytes = Uint8Array.from(raw, (c) => c.charCodeAt(0));
+  return new Kind(bytes.buffer);
+};
+const FILLS = [[91, 143, 217], [224, 121, 91], [111, 179, 143], [227, 181, 92], [155, 130, 201], [91, 191, 199]];
+// Solids are grey, hot is warm, cold is cool, other fluids take the rest in turn: the app's own rule.
+const fillsOf = (s) => {
+  let fluid = 0;
+  return s.names.map((n, i) => {
+    if (s.kinds[i] === "solid") return [180, 186, 194];
+    if (/hot|warm/i.test(n)) return FILLS[1];
+    if (/cold|cool/i.test(n)) return FILLS[0];
+    return FILLS[fluid++ % FILLS.length];
+  });
+};
+const read = new Map();
+const side = (id) => {
+  if (!read.has(id)) {
+    const s = data.sides.find((x) => x.id === id);
+    read.set(id, { about: s, points: view(s.points, Float32Array), triangles: view(s.triangles, Uint32Array), edges: view(s.edges, Uint32Array), values: s.values ? view(s.values, Float32Array) : null, regions: s.regions ? view(s.regions, Uint8Array) : null, fills: s.names.length > 1 ? fillsOf(s) : undefined });
+  }
+  return read.get(id);
+};
+const dark = matchMedia("(prefers-color-scheme: dark)");
+const say = (v) => (v === null ? "no value" : `${Number(v.toPrecision(4))}${data.units ? ` ${data.units}` : ""}`);
+const length = (m) => (m >= 1 ? `${Number(m.toPrecision(3))} m` : m >= 1e-3 ? `${Number((m * 1e3).toPrecision(3))} mm` : `${Number((m * 1e6).toPrecision(3))} µm`);
+const canvases = all("canvas"), picks = all("select"), notes = all(".note"), crosses = all(".cross"), scales = all(".scale");
+$("title").textContent = data.title;
+$("plane").textContent = data.plane;
+let pair;
+const scale = () => canvases.forEach((c, i) => {
+  const perPixel = pair.view().wide / c.clientWidth, l = niceLength(perPixel * Math.min(130, c.clientWidth * 0.4));
+  scales[i].textContent = length(l);
+  const bar = document.createElement("i");
+  bar.style.width = `${l / perPixel}px`;
+  scales[i].append(bar);
+});
+const probe = (at) => {
+  crosses.forEach((x, i) => {
+    x.hidden = at === null;
+    if (at === null) return;
+    const c = canvases[i], v = pair.view();
+    x.style.left = `${((at.u - v.u) / v.wide + 0.5) * c.clientWidth}px`;
+    x.style.top = `${c.clientHeight / 2 - ((at.v - v.v) / v.wide) * c.clientWidth}px`;
+  });
+  if (at === null || !data.field) return;
+  const [a, b] = at.values;
+  $("read").textContent = a === null && b === null ? "" : `Left ${say(a)}, right ${say(b)}${a !== null && b !== null ? `, difference ${say(b - a)}` : ""}`;
+};
+try {
+  pair = createPair(canvases, { changed: () => pair && scale(), probed: probe });
+  const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const stops = data.stops.map(rgb), table = new Uint8Array(1024);
+  for (let i = 0; i < 256; i++) {
+    const at = (i / 255) * (stops.length - 1), k = Math.min(stops.length - 2, Math.floor(at)), f = at - k;
+    table.set([0, 1, 2].map((c) => Math.round(stops[k][c] * (1 - f) + stops[k + 1][c] * f)).concat(255), i * 4);
+  }
+  const theme = () => pair.look({ ink: dark.matches ? [12, 14, 17] : [29, 36, 48] });
+  theme();
+  dark.addEventListener("change", theme);
+  pair.look({ table, low: data.low, high: data.high, field: !!data.field });
+  const show = (i) => {
+    const s = side(picks[i].value);
+    pair.set(i, s);
+    notes[i].textContent = s.about.note;
+    canvases[i].setAttribute("aria-label", `${s.about.label}. Arrow keys move, plus and minus zoom, 0 fits.`);
+    scale();
+  };
+  picks.forEach((p, i) => {
+    data.sides.forEach((s) => p.add(new Option(s.label, s.id)));
+    p.selectedIndex = Math.min(i, data.sides.length - 1);
+    p.onchange = () => show(i);
+    show(i);
+  });
+  pair.fit();
+  const press = (b, key) => (b.onclick = () => {
+    const on = b.getAttribute("aria-pressed") !== "true";
+    b.setAttribute("aria-pressed", on);
+    pair.look({ [key]: on });
+  });
+  press($("lines"), "lines");
+  press($("colour"), "field");
+  $("colour").hidden = $("legend").hidden = !data.field;
+  $("in").onclick = () => pair.zoom(0.7);
+  $("out").onclick = () => pair.zoom(1 / 0.7);
+  $("fit").onclick = () => pair.fit();
+  $("low").textContent = Number(data.low.toPrecision(4));
+  $("high").textContent = Number(data.high.toPrecision(4));
+  $("field").textContent = `${data.field}${data.units ? ` (${data.units})` : ""}`;
+  document.querySelector(".legend i").style.background = `linear-gradient(90deg, ${data.stops.join(",")})`;
+  addEventListener("resize", scale);
+} catch (e) {
+  $("read").textContent = `The pictures could not be drawn: ${e.message}`;
+}
+</script>
+</body>
+</html>

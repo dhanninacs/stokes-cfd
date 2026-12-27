@@ -5,6 +5,7 @@ import { parseField } from "../state/fieldCodec";
 import { writeField } from "../state/fieldCodecSupport";
 import type { RunFields } from "./resultsApi";
 import type { RunSummary } from "./runApi";
+import { decodeTint } from "../state/fieldLut";
 import { NO_RESULTS, chooseField, dropped, effectiveRange, failed, fetchOrder, fieldKey, fieldLabel, fieldRange, fieldTitle, fieldUnits, formatTick, isLocked, legendTicks, loaded, loadedLine, pressureLabel, lockRange, parseRangeInput, patchTint, resultsShown, runToShow, scalarFields, setLockEnd, setSlice, shouldAutoLoad, shouldDrop, slicePlaneText, unlockRange, type ResultsView, MAX_BANDS, SMOOTH, bandCount, bandEdges, bandedValue, componentOf, componentRange, derivedComponentOf, componentRangeOrNull, rangeScopeOf } from "./fieldsModel";
 
 const DATA: RunFields = {
@@ -139,8 +140,9 @@ describe("tints", () => {
   it("a patch with values is coloured from the map; the fastest value is the last stop", () => {
     const tint = patchTint(field([0, 0.157]), { min: 0, max: 0.157 }, 2);
     expect(tint?.length).toBe(8);
-    expect(Array.from((tint as Uint8Array).subarray(0, 4))).toEqual([...COLORMAP[0], 255]);
-    expect(Array.from((tint as Uint8Array).subarray(4, 8))).toEqual([...COLORMAP[31], 255]);
+    // What the shader draws for each vertex: the table's colour at its place.
+    expect(decodeTint(tint!, 0)).toEqual([...COLORMAP[0], 255]);
+    expect(decodeTint(tint!, 1)).toEqual([...COLORMAP[31], 255]);
   });
 
   it("a patch the server had no field for (404 or 400) keeps the neutral colour, never zeros", () => {

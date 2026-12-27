@@ -71,7 +71,7 @@ export function formFields(kind: ConditionKind, values: Record<string, unknown>)
 }
 
 /** Values that mean "none" at zero (a smooth wall, no swirl): a row leads with one only when it is given. */
-const OFF_AT_ZERO: ReadonlySet<string> = new Set(["roughness_height", "swirl_speed", "radiation_temperature"]);
+const OFF_AT_ZERO: ReadonlySet<string> = new Set(["roughness_height", "swirl_speed", "radiation_temperature", "contact_angle"]);
 
 /** False for a value that says nothing on a row: one of `OFF_AT_ZERO` left at zero. */
 export function saysSomething(name: string, value: unknown): boolean {
@@ -130,14 +130,20 @@ export function hiddenByPhysics(name: string, physics: PhysicsContext | undefine
   return false;
 }
 
+/** What only a wall can set about the mesh: its layers, and the places along it narrower than a cell. */
+const WALL_ONLY: ReadonlySet<string> = new Set(["layers", "layer_first_height", "layer_total_thickness", "layer_growth", "thin_places", "sharp_edges", "align_cells", "auto_sizes"]);
+
+/** Where the cfMesh types grow layers too when asked to, so the count is folded there. */
+const OPENING_LAYERS = /inlet|outlet|^symmetry$/;
+
 /**
- * The layer override is a wall's: the snapshot refuses it on any other kind ("layers need a wall"). It shows
- * for a wall, and for a boundary that already holds one, so a stale value can still be seen and cleared.
+ * A wall-only setting shows for a wall, and for a boundary that already holds one (the snapshot refuses a
+ * layer count on any other kind), so a stale value can still be seen and cleared.
  */
-function layersShown(kindId: string | null, values: Record<string, unknown>): boolean {
+function wallOnlyShown(name: string, kindId: string | null, values: Record<string, unknown>): boolean {
   if (kindId === "wall") return true;
-  const held = values.layers;
-  return held !== undefined && held !== null && held !== "";
+  const held = values[name];
+  return held !== undefined && held !== null && held !== "" && held !== "follow";
 }
 
 /**
@@ -145,7 +151,7 @@ function layersShown(kindId: string | null, values: Record<string, unknown>): bo
  * `names` are the node type's parameters. A parameter that some kind of the catalogue uses is hidden unless
  * this boundary's own kind uses it with its current values (a pressure outlet shows no velocity, mass flow
  * or direction); a parameter no kind names (the node's own bookkeeping) stays in the main part, except the
- * walls-only `layers`. With `physics`, the temperature family is dropped while the energy equation is off and
+ * wall-only ones. With `physics`, the temperature family is dropped while the energy equation is off and
  * the turbulence family on a laminar run: hidden, never cleared, so the stored values stand. With no
  * catalogue or an unknown kind nothing else is hidden or folded.
  */
@@ -157,14 +163,15 @@ export function boundaryFieldSplit(
   physics?: PhysicsContext,
 ): { shown: Set<string>; more: Set<string> } {
   const own = kindId === null ? undefined : kinds.find((k) => k.id === kindId);
-  const keep = (name: string): boolean => !hiddenByPhysics(name, physics) && (name !== "layers" || layersShown(kindId, values));
+  const keep = (name: string): boolean => !hiddenByPhysics(name, physics) && (!WALL_ONLY.has(name) || wallOnlyShown(name, kindId, values));
   if (own === undefined) return { shown: new Set(names.filter(keep)), more: new Set() };
+  const folded = OPENING_LAYERS.test(own.id) && names.includes("layers") && !keep("layers");
   const conditional = new Set<string>();
   for (const k of kinds) for (const p of k.params) conditional.add(p.name);
   const lead = new Set(formFields(own, values).map((p) => p.name));
   const rest = new Set(moreFields(own, values).map((p) => p.name));
   const shown = new Set<string>();
-  const more = new Set<string>();
+  const more = new Set<string>(folded ? ["layers"] : []);
   for (const name of names) {
     if (!keep(name)) continue;
     if (!conditional.has(name) || lead.has(name)) shown.add(name);

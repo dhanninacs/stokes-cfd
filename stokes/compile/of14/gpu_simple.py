@@ -6,13 +6,16 @@ iteration on the GPU. It reads the case `foamRun` reads, so the incompressible w
 with three differences measured on Stokes' own duct (2026-12-11, kEpsilon and realizableKE, 40k
 cells: the converged fields matched `foamRun`'s to 0.07 % in U and 0.4 % in p, in 3 s against 15 s):
 
-1. **SIMPLE, not SIMPLEC.** gpuSimpleFoam refuses `consistent yes`, so the case relaxes the
-   pressure (0.3) and the equations (0.7), the steady tutorial's SIMPLE factors; the user's
-   `relax_*` replace them (ADR-0045).
+1. **SIMPLE, not SIMPLEC.** Every FoamWin release up to win.21 has a gpuSimpleFoam that refuses
+   `consistent yes`, so the case relaxes the pressure (0.3) and the equations (0.7), the steady
+   tutorial's SIMPLE factors; the user's `relax_*` replace them (ADR-0045). gpuSimpleFoam's `main`
+   reads SIMPLEC since 2026-12-20 (checked against foamRun to 1e-11 on pitzDailySteady); the case
+   moves to it once a FoamWin release carries it and the agent can tell the two builds apart.
 2. **`inletOutlet` at a pressure outlet** for U, in place of `pressureInletOutletVelocity`, which
    gpuSimpleFoam does not implement. The two are the same while no flow comes back in.
-3. **The pressure solver** is AmgX unless the user picks gpuAMG (`pressure_solver: gpu_amg`), which
-   writes `gpuAMG yes;` in the `p` dictionary (FoamWin v14.0.0-win.17).
+3. **The pressure solver** is AmgX unless the user picks gpuAMG (`pressure_solver: gpu_amg`; FoamWin
+   v14.0.0-win.17). `gpuAMG yes;` or `gpuAMG no;` is always written in the `p` dictionary: the
+   programs' own default differs between builds, and must not replace what the case asks for.
 
 Everything gpuSimpleFoam does not implement is refused here by name rather than left to stop the
 solver at start-up: a transient run, more than one core, energy, a model other than laminar,
@@ -60,14 +63,23 @@ def on_gpu_simple(snap: SolveSnapshot) -> bool:
     return snap.engine == ENGINE
 
 
+def gpu_amg(snap: SolveSnapshot) -> Entry:
+    """`gpuAMG yes|no;` in a pressure solver's dictionary, for this engine and `gpu.pimple`: AmgX
+    unless gpuAMG is asked for (ADR-0054 decision 4). Always written: gpuPimpleFoam's own default
+    became gpuAMG on 2026-12-20 and gpuSimpleFoam's is to follow, which would have replaced a
+    chosen AmgX without a word."""
+    return Entry("gpuAMG", Word("yes" if snap.pressure_solver == "gpu_amg" else "no"))
+
+
 def _refuse(
     message: str,
     alternative: str = "choose the OpenFOAM 14 incompressible engine",
     engine: str = ENGINE,
+    program: str = APPLICATION,
     **details: object,
 ) -> CompileUnsupported:
     return CompileUnsupported(
-        f"gpuSimpleFoam {message}; {alternative}",
+        f"{program} {message}; {alternative}",
         details={"code": "compile.unsupported", "engine": engine, **details},
     )
 
@@ -78,11 +90,14 @@ def validate_patches(
     engine: str = ENGINE,
     coupled: bool = False,
     initial: InitialFields | None = None,
+    program: str = APPLICATION,
+    time_varying: bool = False,
 ) -> None:
     """Refuse a boundary gpuSimpleFoam cannot read, in either of its modes (SIMPLE, or coupled
     for the `coupled.gpu` engine, ADR-0055): its condition kinds, its patch types, an inlet that
-    faces several ways, and values that vary in time."""
-    refuse_openfoam_only(patches, initial, "gpuSimpleFoam", alternative, engine)
+    faces several ways, and values that vary in time. gpuPimpleFoam (`time_varying`, ADR-0061)
+    reads the same, and an inlet velocity or outlet pressure that varies in time besides."""
+    refuse_openfoam_only(patches, initial, program, alternative, engine)
     kinds = COUPLED_KINDS if coupled else KINDS
     patch_types = COUPLED_PATCH_TYPES if coupled else PATCH_TYPES
     for c in patches:
@@ -91,6 +106,7 @@ def validate_patches(
                 f"has no condition for the {c.kind} boundary {c.name!r}",
                 alternative,
                 engine,
+                program,
                 patch=c.name,
             )
         if c.patch_type not in patch_types:
@@ -98,6 +114,7 @@ def validate_patches(
                 f"does not read {c.patch_type} patches ({c.name!r})",
                 alternative,
                 engine,
+                program,
                 patch=c.name,
             )
         if c.kind == "velocity_inlet" and c.normal_speed is not None:
@@ -105,13 +122,16 @@ def validate_patches(
                 f"takes an inlet velocity as one vector; {c.name!r} faces several ways",
                 alternative,
                 engine,
+                program,
                 patch=c.name,
             )
-        if c.velocity_profile is not None or c.pressure_profile is not None:
+        varies = c.velocity_profile is not None or c.pressure_profile is not None
+        if varies and not time_varying:
             raise _refuse(
                 f"takes constant boundary values; {c.name!r} varies in time",
                 alternative,
                 engine,
+                program,
                 patch=c.name,
             )
 

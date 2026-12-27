@@ -22,6 +22,8 @@ import { setBodyRole } from "../commands";
 import type { GuidedStep } from "../guidedModel";
 import { defaultFluidBody, readBodies, readCase } from "../guidedTree";
 import { useAction } from "../useAction";
+import GeometryCheck from "./GeometryCheck";
+import SmallDetails from "./SmallDetails";
 
 const ROLES: readonly Choice<"fluid" | "solid" | "left_out">[] = [
   { value: "fluid", label: "Fluid" },
@@ -45,14 +47,15 @@ export default function GeometryCard({ step }: { step: GuidedStep }) {
 
   // The default choice, made once per set of bodies and not while the file is still being read.
   const guess = useMemo(() => defaultFluidBody(bodies), [bodies]);
-  const { run } = action;
   useEffect(() => {
     if (guess === null || importing) return;
     const key = `${projectKey}|${bodies.map((b) => b.id).join(",")}`;
     if (guessed.has(key)) return;
     guessed.add(key);
-    void run(() => setBodyRole(guess.id, "fluid"));
-  }, [guess, importing, projectKey, bodies, run]);
+    // Not through `action`: the user pressed nothing, so a refusal is not theirs to read. A part still being
+    // split into its solids refuses, and as the card's one action it also held back the guess on the solids.
+    void setBodyRole(guess.id, "fluid", "mesh.invalid").catch(() => guessed.delete(key));
+  }, [guess, importing, projectKey, bodies]);
 
   if (foamCase !== null) {
     // An imported OpenFOAM case: nothing to import or to mark; its files are edited in the tree.
@@ -101,6 +104,8 @@ export default function GeometryCard({ step }: { step: GuidedStep }) {
         </ul>
       )}
       {bodies.length > 0 && step.state === "attention" && <Note tip="The flow fills the Fluid body; Solid bodies stay out of the mesh.">Mark the fluid body</Note>}
+      {bodies.length > 0 && <GeometryCheck bodies={bodies.map((b) => b.id).join(",")} disabled={importing} />}
+      <SmallDetails bodies={bodies.filter((b) => b.role !== "left_out")} disabled={importing} />
       {bodies.length > 0 && <TemplateOffer projectKey={projectKey} busy={importing} />}
       <ErrorLine text={action.error} />
     </GuidedCard>

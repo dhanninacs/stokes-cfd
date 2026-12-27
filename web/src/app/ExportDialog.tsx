@@ -144,6 +144,10 @@ export default function ExportDialog({ kind, context, onBrowse, onSubmit, onCanc
             <Tick checked={form.polymesh} onChange={(polymesh) => change({ polymesh })} tip="The mesh files an OpenFOAM case reads.">OpenFOAM polyMesh</Tick>
             <Tick checked={form.stl} onChange={(stl) => change({ stl })} tip="One STL file per boundary patch, in metres.">Boundary as STL</Tick>
             <Tick checked={form.vtk} onChange={(vtk) => change({ vtk })} tip="Every cell, for ParaView.">VTK for ParaView</Tick>
+            <Tick checked={form.cgns} onChange={(cgns) => change({ cgns })} tip="For solvers and viewers that read CGNS 4. Needs StokesMesh on the mesh's host.">CGNS</Tick>
+            <Tick checked={form.su2} onChange={(su2) => change({ su2 })} tip="For SU2. Polyhedra are cut into tetrahedra and pyramids. Needs StokesMesh.">SU2</Tick>
+            <Tick checked={form.fluent} onChange={(fluent) => change({ fluent })} tip="An Ansys Fluent mesh (.msh). Every domain and boundary keeps its name and type.">Ansys Fluent</Tick>
+            <Tick checked={form.fire} onChange={(fire) => change({ fire })} tip="An AVL FIRE mesh (.fpma), its boundaries as named selections. Needs StokesMesh.">AVL FIRE</Tick>
           </fieldset>
         )}
 

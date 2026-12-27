@@ -1,0 +1,48 @@
+Mesh stats
+    points:           720
+    faces:            1703
+    internal faces:   1321
+    cells:            504
+    faces per cell:   6
+    boundary patches: 1
+    face zones:       0
+    cell zones:       0
+
+Overall number of cells of each type:
+    hexahedra:     504
+    prisms:        0
+    wedges:        0
+    pyramids:      0
+    tet wedges:    0
+    tetrahedra:    0
+    polyhedra:     0
+
+Checking topology...
+    Boundary definition OK.
+    Cell to face addressing OK.
+    Point usage OK.
+    Upper triangular ordering OK.
+    Face vertices OK.
+    Number of regions: 1 (OK).
+
+Checking patch topology for multiply connected surfaces...
+    Patch               Faces    Points   Surface topology
+    walls               382      384      ok (closed singly connected)
+
+Checking geometry...
+    Overall domain bounding box (-0.119733 -0.118269 -0.119952) (1.11983 1.11998 1.11995)
+    Mesh has 3 geometric (non-empty/wedge) directions (1 1 1)
+    Mesh has 3 solution (non-empty) directions (1 1 1)
+    Boundary openness (-1.32813e-17 -5.66422e-17 -8.88505e-18) OK.
+ ***High aspect ratio cells found, Max aspect ratio: 1.1121e+101, number of cells 161
+    Minimum face area = 0.00365652. Maximum face area = 0.0568273.  Face area magnitudes OK.
+ ***Zero or negative cell volume detected.  Minimum negative volume: -0.00189674, Number of negative volume cells: 161
+    Mesh non-orthogonality Max: 131.417 average: 65.9358
+   *Number of severely non-orthogonal (> 70 degrees) faces: 78.
+ ***Number of non-orthogonality errors: 371.
+ ***Error in face pyramids: 967 faces are incorrectly oriented.
+ ***Max skewness = 27916.5, 101 highly skew faces detected which may impair the quality of the results
+    Coupled point location match (average 0) OK.
+
+Failed 5 mesh checks.
+

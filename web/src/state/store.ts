@@ -46,6 +46,7 @@ import {
   type OperationEvent,
   type OperationProgress,
   type OperationTypeInfo,
+  type PickedEdges,
 } from "./operations";
 import { applyMeshEvent, NO_LIVE as NO_MESH_LIVE, readMeshEvent, type MeshLive } from "../panels/meshPanelModel";
 import type { TasksReply } from "../panels/meshTasks";
@@ -182,6 +183,8 @@ export interface OperationDraft {
   parts: string[];
   /** The picked faces as tag members, when the pick held faces. */
   faces: Array<{ part: string; faces: "all" | Array<number | [number, number]> }> | null;
+  /** The picked edges as tag members, when the pick held edges (a fillet, a chamfer). */
+  edges: PickedEdges | null;
   /** The node `operation.create` made, once Run answered. */
   nodeId: string | null;
   /** The message of the run's last failure, shown in the card's error line. */
@@ -257,6 +260,21 @@ export interface SketchSession {
    * over its place in the 3D view (ADR-0039). Absent: the world origin.
    */
   origin?: [number, number, number];
+  /** The modeller a NEW sketch makes its body with (ADR-0065); absent is the implicit one. */
+  solid?: SolidSketchSession;
+}
+
+/** What Finish does with a solid sketch and the picked bodies (`solid_sketch`'s `combine`). */
+export type Combine = "new" | "join" | "cut" | "intersect" | "imprint";
+
+/** What a new solid sketch is drawn on, and so what it can be joined to or cut from. */
+export interface SolidSketchSession {
+  /** The bodies picked when the sketch was started. */
+  bodies: string[];
+  /** Which way out of the picked face is, along the plane's normal; 0 when no face was picked. */
+  outward: 1 | -1 | 0;
+  /** What Finish starts out set to; absent: join on a face, else a new body. */
+  combine?: Combine;
 }
 
 export interface StokesState {
@@ -646,7 +664,8 @@ export interface StokesState {
    */
   refreshSetup(): void;
   /** `expected` is a refusal's code the caller asks in order to learn (a run with no openings): it still throws, but is not logged as an error. */
-  execute(method: string, params?: Record<string, unknown>, options?: { silent?: boolean; expected?: string }): Promise<unknown>;
+  /** `silent`: no console lines and no toast. `quiet`: no console lines for a success (UI bookkeeping), a failure still logged and shown. */
+  execute(method: string, params?: Record<string, unknown>, options?: { silent?: boolean; quiet?: boolean; expected?: string }): Promise<unknown>;
   /**
    * Select a tree node (null: none). The pick follows the node (a part is a body pick, a tag picks its
    * members, anything else empties it) unless `keepPick` asks to leave the pick as it is.
@@ -999,6 +1018,16 @@ export function patchesNow(s: StokesState): string[] {
   return patchesInPlay({ picked: s.picked, rows: s.selection.ids, selectedPatch: s.selectedPatch, geometry: s.geometry, tree: s.tree });
 }
 
+/** The longest list the Console writes out in a command's line. */
+const LONG_LIST = 12;
+
+/** A command's parameters for its Console line: a long list (the fifty seed points of the streamlines) as its length. */
+export function shortParams(value: unknown): unknown {
+  if (Array.isArray(value)) return value.length > LONG_LIST ? `[${value.length} items]` : value.map(shortParams);
+  if (value !== null && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, shortParams(v)]));
+  return value;
+}
+
 export const useStore = create<StokesState>((set, get) => ({
   config: null,
   client: null,
@@ -1272,10 +1301,11 @@ export const useStore = create<StokesState>((set, get) => ({
     const client = get().client;
     if (!client) throw new Error("not connected");
     const secret = touchesSecret(params);
-    if (!options.silent) get().log("command", `${method} ${JSON.stringify(secret ? redactParams(params) : params)}`);
+    const loud = !options.silent && !options.quiet;
+    if (loud) get().log("command", `${method} ${JSON.stringify(secret ? redactParams(params) : shortParams(params))}`);
     try {
       const result = await client.call(method, params);
-      if (!options.silent) get().log("result", secret ? "(withheld: the parameter name suggests a secret)" : JSON.stringify(result));
+      if (loud) get().log("result", secret ? "(withheld: the parameter name suggests a secret)" : JSON.stringify(result));
       if (method === "geometry.import" || method === "geometry.import_step") noteImportStarted(result, params);
       // Every command may have changed the set-up (ADR-0022 §11.1): ask for a fresh readiness report,
       // debounced, so a burst of edits costs one check. `setup.check` itself is excluded, or the
@@ -1717,7 +1747,8 @@ export const useStore = create<StokesState>((set, get) => ({
     const s = get();
     const faces = pickAsMembers(s.picked, "face");
     const bodies = pickAsMembers(s.picked, "body");
-    const parts = faces !== null ? faces.members.map((m) => m.part) : (bodies?.members.map((m) => m.part) ?? []);
+    const edges = s.pickMode === "edge" ? pickAsMembers(s.picked, "edge") : null;
+    const parts = edges !== null ? edges.members.map((m) => m.part) : faces !== null ? faces.members.map((m) => m.part) : (bodies?.members.map((m) => m.part) ?? []);
     set({
       operationCard: {
         id: ++cardId,
@@ -1734,6 +1765,7 @@ export const useStore = create<StokesState>((set, get) => ({
                   "faces" in m,
               )
             : null,
+        edges: edges === null ? null : edges.members.filter((m): m is PickedEdges[number] => "edges" in m),
         nodeId: null,
         error: "",
         cancelled: false,

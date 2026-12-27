@@ -29,6 +29,10 @@ export interface ExportForm {
   polymesh: boolean;
   stl: boolean;
   vtk: boolean;
+  cgns: boolean;
+  su2: boolean;
+  fluent: boolean;
+  fire: boolean;
   tables: boolean;
   points: boolean;
 }
@@ -88,6 +92,10 @@ export function initialForm(kind: ExportKind, ctx: ExportContext): ExportForm {
     polymesh: true,
     stl: false,
     vtk: false,
+    cgns: false,
+    su2: false,
+    fluent: false,
+    fire: false,
     tables: true,
     points: false,
   };
@@ -96,6 +104,11 @@ export function initialForm(kind: ExportKind, ctx: ExportContext): ExportForm {
 /** Characters no file name may hold on one of the systems Stokes runs on, control characters among them. */
 // eslint-disable-next-line no-control-regex
 const BAD_NAME = /[<>:"/\\|?*\x00-\x1f]/;
+
+/** The formats ticked, in the server's words (`MESH_FORMATS` in `stokes/api/commands/export.py`). */
+function meshFormats(form: ExportForm): string[] {
+  return (["polymesh", "stl", "vtk", "cgns", "su2", "fluent", "fire"] as const).filter((name) => form[name]);
+}
 
 /** Why the form cannot be sent yet, or null. */
 export function formProblem(kind: ExportKind, form: ExportForm): string | null {
@@ -108,7 +121,7 @@ export function formProblem(kind: ExportKind, form: ExportForm): string | null {
     return "Use a plain file name, without slashes or special characters.";
   }
   if (form.folder.trim() === "") return "Choose a folder.";
-  if (kind === "mesh" && !form.polymesh && !form.stl && !form.vtk) return "Choose at least one format.";
+  if (kind === "mesh" && meshFormats(form).length === 0) return "Choose at least one format.";
   if (kind === "results" && !form.tables && !form.points && form.times === "none") return "Choose what to export.";
   return null;
 }
@@ -135,8 +148,7 @@ export function exportRequest(kind: ExportKind, form: ExportForm, ctx: ExportCon
     return { command: kind === "stl" ? "geometry.export_stl" : "geometry.export_step", params: { ...where, parts: [...parts] }, background: false };
   }
   if (kind === "mesh") {
-    const formats = [form.polymesh && "polymesh", form.stl && "stl", form.vtk && "vtk"].filter((f): f is string => f !== false);
-    return { command: "mesh.export", params: { ...where, formats }, background: true };
+    return { command: "mesh.export", params: { ...where, formats: meshFormats(form) }, background: true };
   }
   if (kind === "results") {
     return { command: "results.export", params: { ...where, run: ctx.run, tables: form.tables, points: form.points, fields: form.times }, background: true };

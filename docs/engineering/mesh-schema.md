@@ -42,6 +42,7 @@ arrays are SI numbers.
 | `speed` | enum `balanced, fast` | `balanced` | snappy only: fast uses two cells between levels and shorter snap/layer loops (ADR-0048) |
 | `max_non_ortho` | number | `70.0` | checkMesh threshold, degrees (T-146) |
 | `max_skewness` | number | `4.0` | checkMesh threshold (T-146) |
+| `mesh_check` | enum `fast, openfoam` | `fast` | what checks the finished mesh: `stokesmesh check` on the `cores` set here, or OpenFOAM's `checkMesh`. A host whose StokesMesh has no `check` uses `checkMesh`. Not in the basis: it does not change the mesh (ADR-0070) |
 | `accept_unassigned` | bool | `false` | faces without a boundary become a wall instead of refusing |
 | `layers` | int `0..10` | `0` | default boundary-layer count on every wall; 0 off (Q4: off) |
 | `layer_mode` | enum `final_ratio, first_height` | `final_ratio` | how thickness is given. **One mode per project**: snappy's `relativeSizes` is a single bool, so relative and absolute cannot be mixed per patch |
@@ -463,7 +464,7 @@ Every mesh job runs **two steps**: `blockMesh`, then `checkMesh`. The agent pars
 `cells`, `points`, `faces`, `internal_faces`, `boundary_patches`, `max_non_ortho`, `avg_non_ortho`,
 `severe_non_ortho_faces`, `max_skewness`, `max_aspect_ratio`, `min_volume`, `max_volume`,
 `negative_volume_cells`, `failed_checks`, `mesh_ok`, and `thresholds` (the settings' `max_non_ortho` and
-`max_skewness`). The patch table is **not** in `quality` — it is a list, not a number.
+`max_skewness`), and `checked_by` (`stokesmesh` or `checkMesh`). The patch table is **not** in `quality` — it is a list, not a number.
 
 **A key the log did not carry is `null`, never a default.** The one exception is `failed_checks`, which is
 `0` when no `Failed n mesh checks.` line appears: checkMesh prints that line only on failure, so its

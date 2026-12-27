@@ -59,6 +59,26 @@ const READS: Record<string, { by: string; kinds: Record<string, readonly string[
     },
   },
   // A lattice reads its wall thickness as a sheet and its bias as a network.
+  pattern_solid: {
+    by: "kind",
+    kinds: {
+      linear: ["axis", "count", "pitch", "merge"],
+      polar: ["axis", "count", "centre", "angle", "merge"],
+      grid: ["axis", "count", "pitch", "rows", "row_axis", "row_pitch", "staggered", "merge"],
+    },
+  },
+  pipe: {
+    by: "section",
+    kinds: { circle: ["diameter"], rectangle: ["width", "height"] },
+  },
+  hole: {
+    by: "kind",
+    kinds: {
+      simple: [],
+      counterbore: ["head_diameter", "head_depth"],
+      countersink: ["head_diameter", "head_angle"],
+    },
+  },
   implicit_lattice: {
     by: "form",
     kinds: {
@@ -69,6 +89,19 @@ const READS: Record<string, { by: string; kinds: Record<string, readonly string[
     },
   },
 };
+
+/** The solid modeller's operations (ADR-0065), which share the modeller's forms, words and millimetres. */
+const SOLID_OPERATIONS: ReadonlySet<string> = new Set(["solid_sketch", "pipe", "transition", "coil", "edge_blend", "hollow", "thicken", "push_pull", "hole", "split_solid", "pattern_solid"]);
+
+/** Whether `type` is one of the modeller's operations, implicit or solid (or the transform both share). */
+export function isModellingOperation(type: string): boolean {
+  return isImplicitOperation(type) || SOLID_OPERATIONS.has(type) || type === "transform" || type === "boolean" || type === "flow_volume" || type === "defeature" || type === "to_solid";
+}
+
+/** The operations that hold a sketch: the sketcher, the pull handle and "Edit sketch" work on both. */
+export function isSketchOperation(type: string): boolean {
+  return type === "implicit_sketch" || type === "solid_sketch";
+}
 
 /**
  * A sketch reads parameters by two choices: its profile (the 2D shape) and its method (pull or
@@ -86,6 +119,7 @@ const SKETCH: { by: string; kinds: Record<string, readonly string[]> }[] = [
       polygon: ["radius", "sides"],
       // A drawn profile (the sketcher's entities) reads none of the named profiles' sizes.
       custom: ["dimensions"],
+      airfoil: ["naca", "chord", "attack"],
     },
   },
   {
@@ -104,7 +138,18 @@ const SKETCH: { by: string; kinds: Record<string, readonly string[]> }[] = [
 const NEVER: Record<string, ReadonlySet<string>> = {
   implicit_primitive: new Set(["inputs"]),
   implicit_sketch: new Set(["inputs", "entities"]),
+  solid_sketch: new Set(["inputs", "entities"]),
+  // Its own table (`PathTable`), not a list of numbers.
+  pipe: new Set(["inputs", "path"]),
+  transition: new Set(["inputs"]),
+  coil: new Set(["inputs"]),
 };
+
+/** The parameters a pick or a rule fills. */
+const PICKS: ReadonlySet<string> = new Set(["faces", "edges", "openings", "where"]);
+
+/** What a patch does not read: it is marked on the face, not pulled. */
+const UNPULLED: ReadonlySet<string> = new Set(["method", "depth", "symmetric", "angle", "axis_distance"]);
 
 /** Every parameter some kind of `type` reads. */
 function kindParams(type: string): Set<string> {
@@ -122,7 +167,14 @@ function kindParams(type: string): Set<string> {
  */
 export function implicitShows(type: string, params: Record<string, unknown>, name: string): boolean {
   if (NEVER[type]?.has(name)) return false;
-  if (type === "implicit_sketch") {
+  // The pick fills these; an empty list has nothing to show (an operation made with no open face).
+  if (PICKS.has(name) && Array.isArray(params[name]) && params[name].length === 0) return false;
+  if (type === "hole" && name === "depth") return params.through === false;
+  if (type === "transition" && name === "start_height") return params.start_section === "rectangle";
+  if (type === "transition" && name === "end_height") return params.end_section !== "circle";
+  if (type === "solid_sketch" && params.combine === "imprint" && UNPULLED.has(name)) return false;
+  // The airfoil's own sizes are not a drawn or a named profile's; an implicit sketch has none.
+  if (isSketchOperation(type)) {
     // A drawn profile is placed by its own coordinates: the revolve axis is the sketch's v axis.
     if (name === "axis_distance" && params.profile === "custom") return false;
     for (const table of SKETCH) {
@@ -149,7 +201,7 @@ export function isImplicitOperation(type: string): boolean {
 }
 
 /** The order a primitive's or a transform's main value is looked for, for the tree's value column. */
-const MAIN: readonly string[] = ["radius", "width", "size", "offset", "angle", "factor", "normal", "distance", "count", "cell"];
+const MAIN: readonly string[] = ["radius", "width", "size", "offset", "angle", "factor", "normal", "distance", "count", "cell", "thickness", "diameter"];
 
 // ---------------------------------------------------------------------------------------------- words, not enum values
 /**
@@ -177,13 +229,22 @@ const OPTION_WORDS: Record<string, Record<string, string>> = {
     offset: "Offset",
     shell: "Shell",
     linear: "Linear",
+    grid: "Grid",
     polar: "Polar",
     gyroid: "Gyroid",
     schwarz_p: "Schwarz P",
     diamond: "Diamond",
+    fillet: "Fillet",
+    chamfer: "Chamfer",
+    simple: "Plain",
+    counterbore: "Counterbored",
+    countersink: "Countersunk",
   },
   form: { sheet: "Sheet (walls)", network: "Network (solid)", channel_a: "Channel A (one side of the walls)", channel_b: "Channel B (the other side)" },
-  op: { union: "Union", difference: "Subtract", intersection: "Intersect" },
+  op: { union: "Union", difference: "Subtract", intersection: "Intersect", fuse: "Union", cut: "Subtract", common: "Intersect" },
+  combine: { new: "New body", join: "Join to the body", cut: "Cut from the body", intersect: "Keep what is inside", imprint: "Mark on the face" },
+  keep: { both: "Both sides", below: "Behind the plane", above: "In front of the plane" },
+  row_axis: { x: "X", y: "Y", z: "Z" },
   profile: {
     rectangle: "Rectangle",
     rounded_rectangle: "Rounded rectangle",
@@ -192,6 +253,7 @@ const OPTION_WORDS: Record<string, Record<string, string>> = {
     slot: "Slot",
     polygon: "Polygon",
     custom: "Drawn sketch",
+    airfoil: "Airfoil (NACA)",
   },
   method: { extrude: "Pull", revolve: "Revolve" },
   plane: { xy: "XY plane", yz: "YZ plane", zx: "ZX plane" },
@@ -217,17 +279,49 @@ export function implicitTitle(type: string, params: Record<string, unknown>): st
   switch (type) {
     case "implicit_primitive":
       return word("kind") ?? "Shape";
+    case "solid_sketch":
+      return solidSketchTitle(params) ?? `Sketch · ${word("method") ?? "Pull"}`;
+    case "pipe":
+      return "Pipe";
+    case "transition":
+      return "Transition";
+    case "coil":
+      return "Coil";
+    case "edge_blend":
+      return word("kind") ?? "Fillet";
+    case "hollow":
+      return "Shell";
+    case "thicken":
+      return "Thicken";
+    case "push_pull":
+      return "Push or pull";
+    case "hole":
+      return params.kind === undefined || params.kind === "simple" ? "Hole" : `${word("kind")} hole`;
+    case "split_solid":
+      return "Split";
+    case "flow_volume":
+      return "Fluid volume";
+    case "defeature":
+      return "Remove faces";
+    case "clean_up":
+      return "Clean up";
+    case "to_solid":
+      return "To solid";
+    case "implicit_convert":
+      return "To implicit";
     case "implicit_sketch":
       return `Sketch · ${word("method") ?? "Pull"}`;
     case "implicit_transform":
     case "transform":
       return word("kind") ?? "Transform";
+    case "boolean":
     case "implicit_boolean":
       return word("op") ?? "Combine";
     case "implicit_split":
       return "Split";
     case "implicit_offset":
       return word("kind") ?? "Offset";
+    case "pattern_solid":
     case "implicit_pattern": {
       const kind = word("kind");
       return kind === null ? "Pattern" : `${kind} pattern`;
@@ -236,6 +330,29 @@ export function implicitTitle(type: string, params: Record<string, unknown>): st
       const kind = word("kind");
       return kind === null ? "Lattice" : `${kind} lattice`;
     }
+    default:
+      return null;
+  }
+}
+
+/** A named profile by the solid it makes: "Box", "Cylinder"; null for a drawn sketch and the rest. */
+function solidSketchTitle(params: Record<string, unknown>): string | null {
+  if (params.combine === "imprint") return "Patch";
+  const revolved = params.method === "revolve";
+  switch (params.profile) {
+    case undefined:
+    case "rectangle":
+      return revolved ? null : "Box";
+    case "circle": {
+      if (!revolved) return "Cylinder";
+      const away = params.axis_distance;
+      const distance = typeof away === "object" && away !== null ? (away as { value?: unknown }).value : away;
+      return distance === 0 ? "Sphere" : "Ring";
+    }
+    case "polygon":
+      return revolved ? null : "Prism";
+    case "airfoil":
+      return revolved ? null : "Airfoil";
     default:
       return null;
   }

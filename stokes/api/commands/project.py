@@ -180,6 +180,8 @@ def _info(ctx: CommandContext) -> dict[str, Any]:
         "nodes": sum(1 for _ in project.nodes()),
         "can_undo": ctx.session.undo.can_undo,
         "can_redo": ctx.session.undo.can_redo,
+        # Whether an MCP agent changed the project, so `history.undo_agent` has work to do.
+        "agent_changes": ctx.session.agent_marked,
         # **`dirty` is a comparison, not a stored flag** - see `Session.saved_modified`. A project
         # that has never been saved is dirty by definition: it exists only in memory.
         "dirty": project.revision != ctx.session.saved_revision,
@@ -190,6 +192,7 @@ def _info(ctx: CommandContext) -> dict[str, Any]:
 
 @command(
     "project.new",
+    primary=True,  # a step a case is built from
     params=(
         ParamDef("name", "string", description="Project name (letters, digits, underscores)."),
         ParamDef("path", "string", required=False, description="Where to save (.stokes folder)."),
@@ -417,9 +420,25 @@ def _switch_to(
         node = project.find(added)
         if node is not None:
             ctx.session.emit("node.added", node_id=node.id, path=added)
+    _follow_operations(ctx.session, project)
     ctx.session.notify_extensions("project_opened", project=project, path=folder)
     _remember(folder, ctx.session)
     ctx.session.emit("project.opened", **(ctx.session.project_opened_data() or {}))
+
+
+def _follow_operations(session: Session, project: Project) -> None:
+    """Have the service that rebuilds modelled parts listen from the start, where there are any.
+
+    It is made on first use, and a script's first use came too late: a size changed right after
+    opening was announced to nobody, the part stayed as it was, and the run that followed solved the
+    old shape and said nothing (2026-12-22). The app's server makes it when it starts."""
+    from stokes.geometry.model import OPERATIONS_PATH
+
+    if project.find(OPERATIONS_PATH) is None:
+        return
+    from stokes.geometry.opstore import OperationStore
+
+    OperationStore.of(session)
 
 
 @command("project.autosave", mutates=False)
@@ -875,6 +894,9 @@ def project_sample_open(ctx: CommandContext, sample: str) -> dict[str, Any]:
     # remembered in Recent like any other project.
     project_new(ctx, name=chosen.id, path=str(folder))
     chosen.build(ctx.session)
+    # `project_new` wrote the empty project, before the builder filled it: without this save a copy
+    # closed untouched reopens from Recent with no part in it.
+    project_save(ctx)
     return _info(ctx)
 
 

@@ -100,6 +100,19 @@ COARSE = Quality("coarse", 2e-3, 0.5)
 FINE = Quality("fine", 5e-4, 0.2)
 PASSES: tuple[Quality, ...] = (COARSE, FINE)
 
+DETAILS: dict[str, float] = {"standard": 1.0, "fine": 0.5, "finest": 0.25}
+"""How finely a part's curved faces are cut into triangles (the part's ``surface_detail``): the
+share of :data:`FINE`'s angle between two of them."""
+
+
+def finer(quality: Quality, detail: str) -> Quality:
+    """The pass at a part's own ``surface_detail``. Only the final pass changes; the distance to
+    the true surface falls with the square of the angle, so both limits stay in step."""
+    share = DETAILS.get(detail, 1.0)
+    if quality.name != FINE.name or share == 1.0:
+        return quality
+    return Quality(quality.name, quality.linear * share**2, quality.angular * share)
+
 
 @dataclass
 class StepSolid:
@@ -110,6 +123,8 @@ class StepSolid:
     shape: Any  # Any: OCP TopoDS_Shape (no stubs)
     faces: int
     kind: str = "solid"
+    detail: str = "standard"
+    """The part's ``surface_detail`` (:data:`DETAILS`), which the job says, not the file."""
 
 
 @dataclass

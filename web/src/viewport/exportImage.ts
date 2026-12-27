@@ -103,8 +103,8 @@ function paintBackground(ctx: CanvasRenderingContext2D, w: number, h: number, ba
   ctx.translate(w / 2, 0);
   ctx.scale(1.2 * w, 0.9 * h);
   const gradient = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
-  gradient.addColorStop(0, token("--vp-top", "#1a2029"));
-  gradient.addColorStop(1, token("--vp-bottom", "#07090c"));
+  gradient.addColorStop(0, token("--vp-top", "#5b6068"));
+  gradient.addColorStop(1, token("--vp-bottom", "#26282c"));
   ctx.fillStyle = gradient;
   // The picture is [-0.5/1.2, 0.5/1.2] x [0, 1/0.9] in the scaled space; past the ellipse the last stop continues, as in CSS.
   ctx.fillRect(-0.5 / 1.2, 0, 1 / 1.2, 1 / 0.9);

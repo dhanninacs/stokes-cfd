@@ -11,7 +11,7 @@ import {
   Server,
   Settings2,
   X,} from "lucide-react";
-import { BookmarkPlus, CopyPlus, LayoutTemplate } from "lucide-react";
+import { BookmarkPlus, Bot, CopyPlus, FolderInput, LayoutTemplate, Redo2, Undo2 } from "lucide-react";
 import { openDuplicate } from "./DuplicateDialog";
 import { openSaveTemplate } from "../setup/SaveTemplateDialog";
 import { openTemplateDialog } from "../setup/TemplateDialog";
@@ -20,7 +20,7 @@ import { useTemplates } from "../setup/useTemplates";
 import type { ProjectInfo } from "../api/types";
 import { useStore } from "../state/store";
 import { Menu, type MenuItemSpec } from "../components/Menu";
-import { FolderBrowser, type BrowseReply } from "../components/FolderBrowser";
+import { FolderBrowser, shortPath, type BrowseReply } from "../components/FolderBrowser";
 import { NewProjectDialog, type NewProjectValues } from "../components/NewProjectDialog";
 import { OpenProjectDialog, type RecentProject, type SampleInfo } from "../components/OpenProjectDialog";
 import { PromptDialog } from "../components/PromptDialog";
@@ -31,9 +31,11 @@ import { registerAction, runAction } from "./actions";
 import { host } from "./host";
 import { setImportHandler } from "./importBridge";
 import { afterCreate } from "./newProjectOutcome";
+import { caseImportOutcome, type CaseImportReply } from "./caseImport";
 import { useExportMenu } from "./useExportMenu";
 import { locatedPaths, projectDigest, setProjectDropHandler, type DroppedFolder } from "./projectDrop";
 import { uploadForImport, useUpload } from "./upload";
+import { isVolumeMesh, applyImportedZones } from "./meshImport";
 import { acceptList, DEFAULT_MAX_UPLOAD_BYTES, importCancelledText, maxUploadBytes, sameProject } from "./uploadModel";
 
 type Prompt = "new" | "open" | "save-as" | "close" | "import-geometry" | "units";
@@ -57,8 +59,14 @@ interface FormatsReply {
   max_upload_bytes?: number;
 }
 
+/** The reply of `geometry.read_drawing`: a ready call, or why the outline makes no solid. */
+interface DrawingReply {
+  problem: string;
+  next?: { command: string; params: Record<string, unknown> };
+}
+
 const FALLBACK_FORMATS: FormatSpec[] = [
-  // The six formats of `geometry.formats` (`stokes/geometry/formats.py`), for a server that has no
+  // The formats of `geometry.formats` (`stokes/geometry/formats.py`), for a server that has no
   // such command: the filter and the units question are built from these instead.
   { id: "step", label: "STEP", suffixes: [".step", ".stp"], family: "brep", units: "file" },
   { id: "iges", label: "IGES", suffixes: [".iges", ".igs"], family: "brep", units: "file" },
@@ -66,6 +74,7 @@ const FALLBACK_FORMATS: FormatSpec[] = [
   { id: "stl", label: "STL", suffixes: [".stl"], family: "mesh", units: "param" },
   { id: "obj", label: "OBJ", suffixes: [".obj"], family: "mesh", units: "param" },
   { id: "3mf", label: "3MF", suffixes: [".3mf"], family: "mesh", units: "file" },
+  { id: "fluent", label: "Ansys Fluent mesh", suffixes: [".msh"], family: "mesh", units: "param" },
 ];
 
 const DEFAULT_UNITS = "mm";
@@ -116,7 +125,7 @@ const PROMPTS: Partial<Record<Prompt, { title: string; label: string; placeholde
     title: "Import geometry",
     label: "Geometry file",
     placeholder: "C:\\parts\\bracket.step",
-    help: "The path of a STEP, IGES, BREP, STL, OBJ or 3MF file on the machine the server runs on.",
+    help: "The path of a STEP, IGES, BREP, STL, OBJ, 3MF, DXF or Fluent .msh file on the machine the server runs on.",
     confirm: "Import",
   },
   units: {
@@ -189,10 +198,10 @@ export default function ProjectMenu() {
   const [recent, setRecent] = useState<RecentProject[]>([]);
   const [samples, setSamples] = useState<SampleInfo[]>([]);
   const refreshLists = useCallback(() => {
-    void execute("project.recent")
+    void execute("project.recent", {}, { quiet: true })
       .then((r) => setRecent(((r as { projects?: RecentProject[] }).projects ?? [])))
       .catch(() => setRecent([]));
-    void execute("project.samples")
+    void execute("project.samples", {}, { quiet: true })
       .then((r) => setSamples(((r as { samples?: SampleInfo[] }).samples ?? [])))
       .catch(() => setSamples([]));
   }, [execute]);
@@ -216,6 +225,8 @@ export default function ProjectMenu() {
   const [formats, setFormats] = useState(FALLBACK_FORMATS);
   const [filter, setFilter] = useState(FALLBACK_FILTER);
   const [maxBytes, setMaxBytes] = useState(DEFAULT_MAX_UPLOAD_BYTES);
+  /** The folder browser is up to choose an OpenFOAM case. */
+  const [caseBrowsing, setCaseBrowsing] = useState(false);
   /** Counts the projects this window has moved to (New, Open): an upload that started in an earlier one is not imported. */
   const switches = useRef(0);
   const askedFormats = useRef(false);
@@ -369,6 +380,40 @@ export default function ProjectMenu() {
   const hasProject = project !== null;
   const hasPath = Boolean(project?.path);
 
+  /** Copies an OpenFOAM case into the project (`case.import`). A case the agent refuses comes back with what it found. */
+  const importCase = useCallback(
+    async (folder: string) => {
+      setCaseBrowsing(false);
+      const over = useStore.getState().partNodes.length > 0;
+      try {
+        const reply = (await execute("case.import", { folder })) as CaseImportReply;
+        const outcome = caseImportOutcome(reply, folder, over);
+        pushToast(outcome.ok ? "ok" : "error", outcome.text);
+        if (reply.node_id !== undefined && outcome.ok) select(reply.node_id);
+      } catch {
+        // `execute` has already said why
+      }
+    },
+    [execute, pushToast, select],
+  );
+  const askCase = useCallback(() => {
+    if (!host.canPickFolders) {
+      setCaseBrowsing(true);
+      return;
+    }
+    void host.pickFolder("Import an OpenFOAM case", parentFolder(project?.path)).then((path) => {
+      if (path) void importCase(path);
+    });
+  }, [project, importCase]);
+  const undoAgent = useCallback(() => {
+    void execute("history.undo_agent")
+      .then((reply) => {
+        const steps = (reply as { undone?: number }).undone ?? 0;
+        pushToast("ok", `Took back ${steps} change${steps === 1 ? "" : "s"}`);
+      })
+      .catch(() => undefined);
+  }, [execute, pushToast]);
+
   /** Asks for a folder: the host's native dialog when there is one, else the in-app prompt. */
   const askPath = useCallback(
     (which: "open" | "save-as") => {
@@ -454,7 +499,21 @@ export default function ProjectMenu() {
   const importFile = useCallback(
     async (path: string, units?: string) => {
       try {
-        await execute("geometry.import", units ? { path, units } : { path });
+        if (path.toLowerCase().endsWith(".dxf")) {
+          // A drawing is an outline: the server reads it and answers with the call that pulls it into a solid
+          const read = (await execute("geometry.read_drawing", { path })) as DrawingReply;
+          if (read.next === undefined) useStore.getState().pushToast("error", read.problem);
+          else await execute(read.next.command, read.next.params);
+          return;
+        }
+        const project = useStore.getState().project;
+        const reply = await execute("geometry.import", units ? { path, units } : { path });
+        if (isVolumeMesh(path)) {
+          // A mesh of cells brings its own boundaries: they are made once its parts are in
+          const pause = () => new Promise<void>((done) => setTimeout(done, 400));
+          const line = await applyImportedZones(execute, reply, pause);
+          if (line !== null && useStore.getState().project === project) useStore.getState().pushToast("info", line);
+        }
       } catch {
         // `execute` has already logged the failure and raised its toast
       }
@@ -598,6 +657,8 @@ export default function ProjectMenu() {
   const saveCopyKeys = useShortcut("project.saveCopy");
   const closeKeys = useShortcut("project.close");
   const settingsKeys = useShortcut("app.settings");
+  const undoKeys = useShortcut("history.undo");
+  const redoKeys = useShortcut("history.redo");
   /** The unit the units question starts from: the user's Default import unit (Settings → Units). */
   const importUnit = useWorkspace((s) => s.document.preferences.import.units);
   const items: MenuItemSpec[] = [
@@ -629,6 +690,7 @@ export default function ProjectMenu() {
     { id: "import-geometry", label: "Import geometry…", icon: <Import size={14} />, hint: importKeys.hint, disabled: !hasProject, onSelect: importGeometry },
     // The browser's secondary entry: a file that already lives on the machine the server runs on.
     ...(host.canPickFiles ? [] : [{ id: "import-server-path", label: "Server path…", icon: <Server size={14} />, disabled: !hasProject, onSelect: () => setPrompt("import-geometry") } satisfies MenuItemSpec]),
+    { id: "import-case", label: "Import OpenFOAM case…", icon: <FolderInput size={14} />, disabled: !hasProject, description: "Copies a case folder into this project. The original is only read.", onSelect: askCase },
     { type: "separator", id: "sep" },
     { id: "save", label: "Save", icon: <Save size={14} />, hint: saveKeys.hint, disabled: !hasProject, onSelect: save },
     { id: "save-as", label: "Save as…", icon: <SaveAll size={14} />, hint: saveAsKeys.hint, disabled: !hasProject, onSelect: () => askPath("save-as") },
@@ -642,7 +704,7 @@ export default function ProjectMenu() {
       disabled: recent.length === 0,
       items: recent.slice(0, 10).map((row) => ({
         id: `recent-${row.path}`,
-        label: `${row.name}  ·  ${row.path.split("/").filter(Boolean).slice(-2).join("/")}`,
+        label: `${row.name}  ·  ${shortPath(row.path).replace(/^…\//, "")}`,
         description: row.exists ? row.path : `${row.path} — folder not found`,
         disabled: !row.exists,
         onSelect: () => void openProject(row.path),
@@ -661,6 +723,13 @@ export default function ProjectMenu() {
       onSelect: () => openExport("copy"),
     },
     { id: "duplicate", label: "Duplicate…", icon: <CopyPlus size={14} />, disabled: !hasProject, description: "A second project with everything, or the set-up alone.", onSelect: () => project && openDuplicate(project.name, null) },
+    { type: "separator", id: "sep-edit" },
+    { id: "undo", label: "Undo", icon: <Undo2 size={14} />, hint: undoKeys.hint, disabled: project?.can_undo !== true, onSelect: () => runAction("history.undo") },
+    { id: "redo", label: "Redo", icon: <Redo2 size={14} />, hint: redoKeys.hint, disabled: project?.can_redo !== true, onSelect: () => runAction("history.redo") },
+    // Only while there is something of theirs to take back: most projects are never touched by an agent.
+    ...(project?.agent_changes === true
+      ? [{ id: "undo-agent", label: "Undo assistants' changes", icon: <Bot size={14} />, description: "Goes back to before an assistant's first change, yours since then included.", onSelect: undoAgent } satisfies MenuItemSpec]
+      : []),
     { type: "separator", id: "sep-template" },
     { id: "template", label: "Set-up template…", icon: <LayoutTemplate size={14} />, disabled: !hasProject, description: "Set up a kind of case in one step, after you have read it.", onSelect: () => openTemplateDialog() },
     { id: "template-save", label: "Save set-up as template…", icon: <BookmarkPlus size={14} />, disabled: !hasProject, description: "Keep this set-up for another geometry.", onSelect: openSaveTemplate },
@@ -688,7 +757,7 @@ export default function ProjectMenu() {
   // `open` missing from this list: the file-prompt dialog drew ON TOP of the browser and swallowed
   // every click, so the Samples tab could not be reached at all.
   const spec = prompt && !["new", "open", "close"].includes(prompt) ? (PROMPTS[prompt] ?? null) : null;
-  const initial = prompt === "units" ? importUnit : prompt === "save-as" && project ? (project.path ?? `${project.name}.stokes`) : "";
+  const initial = prompt === "units" ? (isVolumeMesh(awaitingUnits.current ?? "") ? "m" : importUnit) : prompt === "save-as" && project ? (project.path ?? `${project.name}.stokes`) : "";
   /** Leaves the open project: for the one that was dropped, else for the start screen. */
   const leave = () => {
     const next = afterClose.current;
@@ -835,6 +904,7 @@ export default function ProjectMenu() {
         }}
         onCancel={() => setBrowsing(false)}
       />
+      <FolderBrowser open={caseBrowsing} title="Import an OpenFOAM case" load={loadFolder} onChoose={(path) => void importCase(path)} onCancel={() => setCaseBrowsing(false)} />
       <NewProjectDialog
         open={prompt === "new"}
         defaultFolder={newDefaults.folder}

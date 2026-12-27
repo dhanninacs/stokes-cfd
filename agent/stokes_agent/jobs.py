@@ -80,7 +80,7 @@ from .engine_env import (
     resolve_engine,
     resolve_utility,
 )
-from .flags import ALLOWED_FLAGS, FORBIDDEN_FLAGS, PINNED_ARGV, POSITIONAL
+from .flags import ALLOWED_FLAGS, ARGV_PATTERNS, FORBIDDEN_FLAGS, PINNED_ARGV, POSITIONAL
 from .flags_external import ExternalFlagRefused, check_external_argv
 from .jobpaths import (
     EXTERNAL_TOP_RE,
@@ -135,14 +135,21 @@ ALLOWED_UTILITIES = frozenset(
         # `system/meshDict` (or a feature angle) and writes `constant/polyMesh`, exactly as
         # blockMesh and snappyHexMesh do, so they sit behind the same flag list and lint.
         "cartesianMesh",
+        "cartesian2DMesh",
         "tetMesh",
         "pMesh",
+        "generateBoundaryLayers",  # layers in a finished mesh (ADR-0070)
         "polyDualMesh",
         # **The polyhedral mesher's symmetry planes** (`stokes.mesh.drivers.cfmesh`): flatten them,
         # then set each back to `symmetry`. `foamDictionary`'s arguments are pinned to that one
         # edit of `constant/polyMesh/boundary` (`flags.py`).
         "improveSymmetryPlanes",
         "foamDictionary",
+        # **StokesMesh** (ADR-0070), the open-source fork of cfMesh: marks a surface's sharp edges,
+        # and its tool for finished meshes and surfaces. Whole argument lists are matched
+        # (`flags.ARGV_PATTERNS`).
+        "surfaceFeatureEdges",
+        "stokesmesh",
         # **Multi-region conjugate cases** (ADR-0042): `topoSet` reads the case's own
         # `system/topoSetDict` and rebuilds each fluid cell zone from its openings,
         # `splitMeshRegions` writes `constant/<region>/polyMesh` from the cell zones (its two
@@ -151,6 +158,12 @@ ALLOWED_UTILITIES = frozenset(
         "topoSet",
         "splitMeshRegions",
         "foamMultiRun",
+        # **A sliding mesh** (ADR-0057 addendum): cut the solve's own mesh at a rotor's edge, give
+        # the two sides their own points and couple them again. The first two read only the case;
+        # the third takes the two patches' names (`flags.ARGV_PATTERNS`).
+        "createBaffles",
+        "splitBaffles",
+        "createNonConformalCouples",
         # **Gmsh** (ADR-0043): a separate GPL program run on the case's own script, which
         # `geo_lint` holds to a closed grammar, and OpenFOAM's converter of the mesh it saves. Both
         # take one pinned path (`flags.POSITIONAL`).
@@ -165,6 +178,17 @@ ALLOWED_UTILITIES = frozenset(
         # **gpuSimpleFoam** (ADR-0054): reads the incompressible case and takes no argument; one
         # process. It runs the `controlDict` functions itself, as foamRun does.
         "gpuSimpleFoam",
+        # **gpuPimpleFoam** (ADR-0061): its transient build; the same, no argument, one process.
+        "gpuPimpleFoam",
+        # **gpuFluidFoam and gpuVoFFoam** (ADR-0062): the same repository's buoyant and two-phase
+        # builds; each reads the case directory and takes no argument, one process. No engine
+        # writes a case for them yet.
+        "gpuFluidFoam",
+        "gpuVoFFoam",
+        # **gpuSpeciesFoam and gpuAdjointFoam** (ADR-0062 M4b): its species and adjoint builds;
+        # the same, no argument, one process. `gpu.species` and `gpu.adjoint` write their cases.
+        "gpuSpeciesFoam",
+        "gpuAdjointFoam",
         "foamPostProcess",
         # **Species and combustion** (ADR-0052): the case's CHEMKIN mechanism into OpenFOAM's
         # `constant/reactions` and `constant/thermo`; its five paths are pinned (`flags.py`).
@@ -177,7 +201,9 @@ ALLOWED_UTILITIES = frozenset(
 #: with one thread and 13.2 s with four. Without a value the runtime takes every logical core,
 #: which ignores the user's `cores` setting - so the step names its count and the agent sets
 #: `OMP_NUM_THREADS` for that process only.
-THREADED_UTILITIES = frozenset({"cartesianMesh", "tetMesh", "pMesh"})
+THREADED_UTILITIES = frozenset(
+    {"cartesianMesh", "cartesian2DMesh", "tetMesh", "pMesh", "generateBoundaryLayers"}
+)
 
 
 #: The job profiles (ADR-0029 decision 5). `None` is a case Stokes wrote: `ALLOWED_UTILITIES`,
@@ -265,15 +291,22 @@ MESHERS = frozenset(
         "reconstructPar",
         "extrudeMesh",
         "cartesianMesh",
+        "cartesian2DMesh",
         "tetMesh",
         "pMesh",
+        "generateBoundaryLayers",
         "polyDualMesh",
         "improveSymmetryPlanes",
         "foamDictionary",
+        "stokesmesh",
         # ADR-0042: `topoSet` rewrites the cell zones of the mesh the job just made, and
         # `splitMeshRegions` writes each region's own mesh from it.
         "topoSet",
         "splitMeshRegions",
+        # ADR-0057 addendum: a rotor's edge, cut and coupled in the solve's copy of the mesh.
+        "createBaffles",
+        "splitBaffles",
+        "createNonConformalCouples",
         # ADR-0043: the conversion of Gmsh's mesh writes `constant/polyMesh`.
         "gmshToFoam",
     }
@@ -313,6 +346,15 @@ INNER_ZONE_OPS = ("fold_zones", "region_zones")
 #: The action that takes a solve's starting fields from a finished job of this agent
 #: (`stokes_agent.start_fields`, ADR-0022 addendum 2026-12-15). It names a job id, not a path.
 START_OP = "start_fields"
+
+#: One region's mesh taken from a finished job of this agent, where nothing it follows from has
+#: changed (ADR-0070). It names a job id and a region, not a path.
+REUSE_OP = "reuse_mesh"
+_REGION_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,63}")
+
+#: Cell sizes from a finished run's field (`stokes_agent.solution_sizes`, ADR-0070).
+SIZES_OP = "solution_sizes"
+_SIZES_FIELD_RE = re.compile(r"[A-Za-z][A-Za-z0-9_.]{0,63}")
 FLATTEN_PATCH_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,63}$")
 STATES = ("queued", "running", "cancelling", "done", "failed", "cancelled", "interrupted")
 
@@ -704,6 +746,12 @@ WIN18_MARKER = b"fluid region(s)"
 #: with PETSc stopped in the second fluid on one rank ("Attempting to use an MPI routine after
 #: finalizing MPI", measured on the shell-and-tube exchanger), so its regions need win.19.
 WIN19_MARKER = b"held for every fluid region"
+#: The line coupledSimpleFoam prints from win.14 on when `COUPLED` asks for a time loop.
+TRANSIENT_MARKER = b"COUPLED transient: ddt"
+#: The line it prints from win.20 on before a time loop over several fluid regions.
+WIN20_MARKER = b"Transient with several fluid regions"
+#: `transient yes;` inside a `COUPLED` dictionary (the coupled writers put nothing else there).
+_TRANSIENT = re.compile(r"^\s*transient\s+yes\s*;", re.MULTILINE)
 #: A case that runs gpuSimpleFoam's coupled mode: a `COUPLED` dictionary in `system/fvSolution`.
 _COUPLED_DICT = re.compile(r"^\s*COUPLED\b", re.MULTILINE)
 #: The answers already found, by executable path, its modification time and the marker.
@@ -719,16 +767,30 @@ def _read_case_file(path: Path) -> str:
         return ""
 
 
+def _regions_release(utility: str, job_dir: Path) -> tuple[bytes, str]:
+    """The release a foamMultiRun case needs: win.18's gpuSimpleFoam, win.19's coupledSimpleFoam,
+    win.20's when a fluid's `COUPLED` asks for a time loop."""
+    if utility != "coupledSimpleFoam":
+        return WIN18_MARKER, "v14.0.0-win.18"
+    region_solutions = sorted((job_dir / "system").glob("*/fvSolution"))[:64]
+    if any(_TRANSIENT.search(_read_case_file(path)) for path in region_solutions):
+        return WIN20_MARKER, "v14.0.0-win.20"
+    return WIN19_MARKER, "v14.0.0-win.19"
+
+
 def required_release(utility: str, job_dir: Path) -> tuple[bytes, str] | None:
     """The marker a step's program must carry and the FoamWin release that has it, or None:
-    a foamMultiRun case (`regionSolvers`) needs win.19's coupledSimpleFoam or win.18's
-    gpuSimpleFoam; gpuSimpleFoam's coupled mode or kOmegaSST on one region needs win.18."""
+    a foamMultiRun case (`regionSolvers`) needs win.19's coupledSimpleFoam (win.20's in time) or
+    win.18's gpuSimpleFoam; gpuSimpleFoam's coupled mode or kOmegaSST on one region needs win.18;
+    coupledSimpleFoam in time on one region needs win.14."""
     if utility not in COUPLED_RELEASE_PROGRAMS:
         return None
     if "regionSolvers" in _read_case_file(job_dir / "system" / "controlDict"):
-        if utility == "coupledSimpleFoam":
-            return WIN19_MARKER, "v14.0.0-win.19"
-        return WIN18_MARKER, "v14.0.0-win.18"
+        return _regions_release(utility, job_dir)
+    if utility == "coupledSimpleFoam" and _TRANSIENT.search(
+        _read_case_file(job_dir / "system" / "fvSolution")
+    ):
+        return TRANSIENT_MARKER, "v14.0.0-win.14"
     if utility == "gpuSimpleFoam" and (
         bool(_COUPLED_DICT.search(_read_case_file(job_dir / "system" / "fvSolution")))
         or "kOmegaSST" in _read_case_file(job_dir / "constant" / "momentumTransport")
@@ -775,6 +837,10 @@ def _coupled_release_refusal(utility: str, resolved: str, job_dir: Path) -> dict
         return None
     if "regionSolvers" in _read_case_file(job_dir / "system" / "controlDict"):
         what = "several regions (a foamMultiRun case)"
+        if required[0] == WIN20_MARKER:
+            what = "several fluid regions in time"
+    elif required[0] == TRANSIENT_MARKER:
+        what = "a transient (time-accurate) run"
     elif _COUPLED_DICT.search(_read_case_file(job_dir / "system" / "fvSolution")):
         what = "the coupled method on the GPU"
     else:
@@ -877,6 +943,37 @@ def _radiation_libs(utility: str, job_dir: Path) -> list[str]:
     return [f"{name}{suffix}" for name in (RADIATION_LIBRARY, thermo)]
 
 
+#: The library of the source a heat-exchanger zone is (`heatTransfer`, ADR-0057 addendum).
+EXCHANGER_LIBRARY = "libinterRegionFvModels"
+_EXCHANGER = re.compile(r"\btype\s+heatTransfer\s*;")
+
+
+def wants_exchanger(utility: str, job_dir: Path) -> bool:
+    """Whether a foamRun or foamMultiRun case has a `heatTransfer` source in the case's or a
+    region's `constant/fvModels`, which no solver loads by itself."""
+    if utility not in ("foamRun", "foamMultiRun"):
+        return False
+    constant = job_dir / "constant"
+    return any(
+        _EXCHANGER.search(_read_case_file(path))
+        for path in (constant / "fvModels", *constant.glob("*/fvModels"))
+    )
+
+
+#: The library of the solid-body motion a sliding mesh turns by (ADR-0057 addendum).
+MOVING_MESH_LIBRARY = "libpointMeshMovers"
+_SOLID_BODY = re.compile(r"\btype\s+solidBody\s*;")
+
+
+def wants_moving_mesh(utility: str, job_dir: Path) -> bool:
+    """Whether a foamRun step's mesh turns: `type solidBody;` in `constant/dynamicMeshDict`.
+    OpenFOAM's tutorials name the library with `libs`, which the case lint refuses; the case names
+    only the motion and the agent loads this one library."""
+    if utility != "foamRun":
+        return False
+    return bool(_SOLID_BODY.search(_read_case_file(job_dir / "constant" / "dynamicMeshDict")))
+
+
 def _launch_libs(utility: str, job_dir: Path) -> list[str]:
     """The `-libs` the agent adds itself at launch: `_split_libs`, for the serial utilities only,
     and FoamWin's AmgX library for a serial foamRun whose case names `solver AmgX;` (ADR-0051).
@@ -892,6 +989,11 @@ def _launch_libs(utility: str, job_dir: Path) -> list[str]:
     its libraries on every platform (`_radiation_libs`).
     """
     names = _radiation_libs(utility, job_dir)
+    suffix = ".dll" if os.name == "nt" else ".so"
+    if wants_moving_mesh(utility, job_dir):
+        names.append(MOVING_MESH_LIBRARY + suffix)
+    if wants_exchanger(utility, job_dir):
+        names.append(EXCHANGER_LIBRARY + suffix)
     if os.name == "nt":
         names = [
             *(("libamgxSolvers.dll",) if wants_amgx(utility, job_dir) else ()),
@@ -1333,8 +1435,15 @@ class JobStore:
 
     def _check_action(self, step: Step, profile: str | None) -> None:
         """An action step: a solve's starting fields, or one `_check_case_action` judges."""
-        if (step.action or {}).get("op") == START_OP:
+        op = (step.action or {}).get("op")
+        if op == START_OP:
             self._check_start_fields(step)
+            return
+        if op == REUSE_OP:
+            self._check_reuse(step)
+            return
+        if op == SIZES_OP:
+            self._check_sizes(step)
             return
         self._check_case_action(step, profile)
 
@@ -1542,6 +1651,18 @@ class JobStore:
                 raise JobBadParams(
                     f"{argv[0]} takes {'exactly ' + ' '.join(pinned) if pinned else 'no argument'}",
                     details={"utility": argv[0]},
+                )
+            return
+        patterns = ARGV_PATTERNS.get(argv[0])
+        if patterns is not None:
+            # A space inside an item could make two items look like the one the pattern has.
+            joined = " ".join(argv[1:])
+            if any(" " in item for item in argv) or not any(
+                re.fullmatch(pattern, joined) for pattern in patterns
+            ):
+                raise JobBadParams(
+                    f"{argv[0]} is not allowed these arguments",
+                    details={"utility": argv[0], "arguments": joined[:200]},
                 )
             return
         allowed = ALLOWED_FLAGS.get(argv[0], {})
@@ -2004,8 +2125,13 @@ class JobStore:
         """
         action = step.action or {}
         op = str(action.get("op"))
-        if op == START_OP:
-            return self._run_start_fields(job_dir, step, action)
+        from_another_job = {
+            START_OP: self._run_start_fields,
+            REUSE_OP: self._run_reuse,
+            SIZES_OP: self._run_sizes,
+        }
+        if op in from_another_job:
+            return from_another_job[op](job_dir, step, action)
         if op in INNER_ZONE_OPS:
             return self._run_inner_zones(job_dir, step, op, dict(action.get("zones") or {}))
         if op in (FLATTEN_OP, MERGE_OP, PRUNE_OP):
@@ -2100,6 +2226,74 @@ class JobStore:
         except OSError:
             log.debug("start-fields log not written")
         return ("done", None) if failure is None else ("failed", failure)
+
+    def _check_sizes(self, step: Step) -> None:
+        """A `solution_sizes` action names a finished job, one of its fields and three numbers."""
+        action = step.action or {}
+        if step.argv or step.parse is not None or step.ranks != 1 or step.threads != 1:
+            raise JobBadParams(f"step {step.name!r} is an action and runs no program")
+        if set(action) != {"op", "job", "field", "share", "smallest", "base"}:
+            raise JobBadParams(f"step {step.name!r}: solution_sizes takes a job, a field and sizes")
+        if not isinstance(action["field"], str) or not _SIZES_FIELD_RE.fullmatch(action["field"]):
+            raise JobBadParams(f"{action['field']!r} is not the name of a field")
+        for name in ("share", "smallest", "base"):
+            value = action[name]
+            if isinstance(value, bool) or not isinstance(value, int | float) or not 0 < value < 1e6:
+                raise JobBadParams(f"solution_sizes: {name} must be a number above zero")
+        self._start_source(action["job"])
+
+    def _run_sizes(
+        self, job_dir: Path, step: Step, action: dict[str, Any]
+    ) -> tuple[str, dict[str, str] | None]:
+        """Write the sizes. A failure ends the job: the mesh was asked to follow that run."""
+        from .solution_sizes import write_sizes
+
+        try:
+            source, time = self._start_source(action["job"])
+            numbers = [float(action[name]) for name in ("share", "smallest", "base")]
+            said = write_sizes(job_dir, source, time, str(action["field"]), *numbers)
+            (job_dir / f"log.{step.name}").write_text(said + "\n", encoding="utf-8")
+        except (StokesError, OSError) as exc:
+            return "failed", {"code": "agent.solution_sizes", "message": str(exc)}
+        return "done", None
+
+    def _check_reuse(self, step: Step) -> None:
+        """A `reuse_mesh` action names a finished job of this agent and a region, nothing else."""
+        action = step.action or {}
+        if step.argv or step.parse is not None or step.ranks != 1 or step.threads != 1:
+            raise JobBadParams(f"step {step.name!r} is an action and runs no program")
+        if set(action) != {"op", "job", "region"}:
+            raise JobBadParams(f"step {step.name!r}: reuse_mesh takes a job and a region")
+        self._reused_mesh(action)
+
+    def _reused_mesh(self, action: dict[str, Any]) -> Path:
+        """The folder of the mesh an action asks for, inside the finished job it names."""
+        job, region = action.get("job"), action.get("region")
+        self._check_id(job)
+        if not isinstance(region, str) or not _REGION_RE.fullmatch(region):
+            raise JobBadParams(f"{region!r} is not the name of a region")
+        if self._load(str(job)).get("state") != "done":
+            raise JobBadParams(f"job {job} is not done; only a finished mesh can be used again")
+        source = self.job_dir(str(job)) / "constant" / region / "polyMesh"
+        if source.is_symlink() or not source.is_dir():
+            raise JobBadParams(f"job {job} has no mesh of {region}; generate it with force")
+        return source
+
+    def _run_reuse(
+        self, job_dir: Path, step: Step, action: dict[str, Any]
+    ) -> tuple[str, dict[str, str] | None]:
+        """Copy one region's mesh from the finished job. A failure ends the job."""
+        try:
+            source = self._reused_mesh(action)
+            target = job_dir / "constant" / str(action["region"]) / "polyMesh"
+            if any(part.is_symlink() for part in source.rglob("*")):
+                raise JobBadParams("the mesh to use again holds a symbolic link")
+            shutil.copytree(source, target, dirs_exist_ok=True)
+            said = f"the mesh of {action['region']} is the one job {action['job']} made\n"
+            (job_dir / f"log.{step.name}").write_text(said, encoding="utf-8")
+        except (StokesError, OSError) as exc:
+            return "failed", {"code": "agent.reuse_mesh", "message": str(exc)}
+        return "done", None
 
     def _run_inner_zones(
         self, job_dir: Path, step: Step, op: str, hosts: dict[str, str]
@@ -2523,7 +2717,7 @@ class JobStore:
             rc,
             {
                 "code": "agent.step_failed",
-                "message": f"{step.name} exited {rc}",
+                "message": _reason(step, log_path) or f"{step.name} exited {rc}",
             },
         )
 
@@ -3355,6 +3549,30 @@ class JobStore:
 
 #: The mesh Gmsh saves (`stokes.mesh.drivers.gmsh.MSH_FILE`; `flags.POSITIONALS["gmshToFoam"]`).
 _GMSH_MESH = "constant/domain.msh"
+
+
+#: The program that says in one line why it stopped, and how that line begins (ADR-0070).
+_SAYS_WHY = "stokesmesh"
+_WHY = "Error: "
+
+
+def _reason(step: Any, log_path: Path) -> str:
+    """What a failed `stokesmesh` step said, or nothing. **Its own last line only**: they are
+    written for the person meshing ("use smaller cells there"), where an exit code says nothing.
+    Printable characters only, at most 300: the names in it are the user's."""
+    if not step.argv or step.argv[0] != _SAYS_WHY:
+        return ""
+    try:
+        with log_path.open("rb") as handle:
+            handle.seek(0, os.SEEK_END)
+            handle.seek(max(0, handle.tell() - 4096))
+            tail = handle.read().decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+    said = [line for line in tail.splitlines() if line.startswith(_WHY)]
+    if not said:
+        return ""
+    return "".join(c for c in said[-1][len(_WHY) :] if c.isprintable())[:300]
 
 
 def _gmsh_without_netgen(step: Step, job_dir: Path, parser: _StepParser | None) -> bool:

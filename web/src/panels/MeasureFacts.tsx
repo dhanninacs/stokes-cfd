@@ -7,6 +7,7 @@ import { Tooltip } from "../components/Tooltip";
 import type { NodeSummary } from "../api/types";
 import { describePick, pickAsMembers, useStore } from "../state/store";
 import { measuredRows, readMeasured, type Measured } from "./measureModel";
+import { readableSi } from "../util/units";
 
 /** A pick grows face by face under a drag: ask once it rests. */
 const SETTLE_MS = 150;
@@ -93,7 +94,7 @@ export function BodyFactsLine({ node }: { node: NodeSummary }) {
   if (shown.length === 0) return null;
   return (
     <span className="muted guided-row-note" title={rows.map((row) => `${row.label}: ${row.text}`).join("\n")} data-ws="guided-body-facts">
-      {shown.map((row) => row.text).join(" · ")}
+      {shown.map((row) => readableSi(row.text)).join(" · ")}
     </span>
   );
 }

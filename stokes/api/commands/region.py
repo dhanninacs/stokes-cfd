@@ -330,6 +330,7 @@ def _adopt(plan: Plan, region: Node, material: Node, *, strict: bool) -> RegionR
 
 @command(
     "region.assign",
+    primary=True,  # a step a case is built from
     params=(
         ParamDef("material", "string", description="Material: id, path or name."),
         ParamDef(

@@ -129,8 +129,11 @@ def test_a_serial_foamrun_on_amgx_loads_the_library_and_a_parallel_one_is_refuse
     fv.write_text("solvers { p { solver AmgX; tolerance 1e-6; relTol 0.1; } }")
     assert jobs.wants_amgx("foamRun", case)
     assert not jobs.wants_amgx("blockMesh", case)
-    monkeypatch.setattr(jobs.os, "name", "nt")
-    assert jobs._launch_libs("foamRun", case) == ["-libs", '("libamgxSolvers.dll")']
+    # Only around the library name: os.name is the one `os` module, and on Linux "nt" makes
+    # pathlib build Windows paths, so the install's library below would never be found.
+    with monkeypatch.context() as windows:
+        windows.setattr(jobs.os, "name", "nt")
+        assert jobs._launch_libs("foamRun", case) == ["-libs", '("libamgxSolvers.dll")']
     library = tmp_path / "libamgxSolvers.dll"
     library.write_bytes(b"")
     env = EngineEnv(
@@ -171,6 +174,36 @@ def test_foamwin_win17_names_gpu_amg_and_gpu_simple_foam(
 
 
 @_WINDOWS_ONLY
+def test_gpu_pimple_foam_is_named_beside_its_library_with_cuda(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """gpuPimpleFoam.exe (ADR-0061) is a tool only beside gpuSimple.dll and with the CUDA runtime
+    found, as gpuSimpleFoam is; a bin/amgx holding only it still goes on the run's PATH."""
+    from stokes_agent.native_env import _gpu_build
+
+    _cuda(tmp_path, monkeypatch)
+    folder = tmp_path / "amgx"
+    folder.mkdir()
+    (folder / "gpuPimpleFoam.exe").write_bytes(b"")
+    tools: dict[str, str] = {}
+    _gpu_build(tmp_path, tools)
+    assert "gpuPimpleFoam" not in tools
+    (folder / "gpuSimple.dll").write_bytes(b"")  # the program needs its library beside it
+    found = _gpu_build(tmp_path, tools)
+    assert tools == {"gpuPimpleFoam": str(folder / "gpuPimpleFoam.exe")}
+    assert str(folder) in found
+
+
+def test_gpu_pimple_foam_is_a_known_program_with_no_arguments() -> None:
+    from stokes_agent import flags, jobs
+    from stokes_agent.engine_env import UTILITIES
+
+    assert "gpuPimpleFoam" in UTILITIES
+    assert "gpuPimpleFoam" in jobs.ALLOWED_UTILITIES
+    assert flags.ALLOWED_FLAGS["gpuPimpleFoam"] == {}
+
+
+@_WINDOWS_ONLY
 def test_a_parallel_gpu_pressure_runs_on_win17_and_loads_bare_library_names(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -183,8 +216,9 @@ def test_a_parallel_gpu_pressure_runs_on_win17_and_loads_bare_library_names(
     (case / "system").mkdir(parents=True)
     (case / "system" / "fvSolution").write_text("solvers { p { solver gpuAMG; } }")
     assert jobs.wants_gpu_amg("foamRun", case) and not jobs.wants_amgx("foamRun", case)
-    monkeypatch.setattr(jobs.os, "name", "nt")
-    libs = jobs._launch_libs("foamRun", case)
+    with monkeypatch.context() as windows:  # only here: see the test above
+        windows.setattr(jobs.os, "name", "nt")
+        libs = jobs._launch_libs("foamRun", case)
     assert libs == ["-libs", '("libgpuAMGSolvers.dll")']
     assert jobs._mpi_libs(libs) == ["-libs", "(libgpuAMGSolvers.dll)"]
     assert jobs._mpi_libs([]) == []

@@ -88,3 +88,18 @@ export function planeCamera(plane: PlaneId, origin: Vec3, view: { scale: number;
   for (let i = 0; i < 3; i++) target[i] = centre[i] - (a.u[i] * dx) / pxPerMetre + (a.v[i] * dy) / pxPerMetre;
   return { target, dir: [...a.w], up: [...a.v], span: canvas.height / pxPerMetre };
 }
+
+/**
+ * The sketch plane a flat face lies in: the world plane whose normal is the face's, and which way out of the
+ * body is along it. Null for a face that is curved or not square to a world axis (its mean normal is short, or
+ * between axes): a sketch lies in a world plane (ADR-0036).
+ */
+export function planeOfFace(normal: readonly number[]): { plane: PlaneId; outward: 1 | -1 } | null {
+  if (normal.length !== 3) return null;
+  for (const plane of PLANE_IDS) {
+    const w = AXES[plane].w;
+    const along = normal[0] * w[0] + normal[1] * w[1] + normal[2] * w[2];
+    if (Math.abs(along) > 0.99999) return { plane, outward: along > 0 ? 1 : -1 };
+  }
+  return null;
+}

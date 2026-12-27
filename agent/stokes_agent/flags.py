@@ -88,6 +88,113 @@ PINNED_ARGV: dict[str, tuple[str, ...]] = {
     # ADR-0059: where each of two fluids is at the start. It reads only the case's own
     # `system/setFieldsDict`, so it is given nothing (`-dict` and `-region` name other files).
     "setFields": (),
+    # ADR-0057 addendum: each reads the case's mesh, the first its own dictionary as well.
+    "createBaffles": (),
+    "splitBaffles": (),
+}
+
+
+_NUM = r"[0-9]{1,9}(\.[0-9]{1,9})?"
+_SIGNED = rf"-?{_NUM}"
+_NAME = r"[A-Za-z][A-Za-z0-9_]{0,63}"
+_SURFACE = r"constant/geometry/domain\.stl"
+_NAMES = rf"{_NAME}(,{_NAME}){{0,199}}"
+_FILLED = r"constant/geometry/filled\.stl"
+#: A boundary of one of several bodies: `body/boundary`.
+_OF_BODY = rf"{_NAME}/{_NAME}"
+_OF_BODIES = rf"{_OF_BODY}(,{_OF_BODY}){{0,999}}"
+#: How a volume is filled (ADR-0072).
+_FILL_WITH = (
+    r"--with (tetrahedra|hexcore|polyhedra|poly-hexcore|hexahedra)"
+    rf"( --layers [0-9]{{1,3}} --first {_NUM} --ratio {_NUM}( --thickness {_NUM})?"
+)
+_FILL_SIZES = (
+    rf" --largest {_NUM} --growth {_NUM} --rows [0-9]{{1,2}} "
+    rf"--cores [0-9]{{1,3}} --non-orthogonality {_NUM} --skewness {_NUM}"
+)
+_ZONE = rf"{_NAME}=constant/geometry/{_NAME}\.stl"
+_POINT = rf"{_SIGNED},{_SIGNED},{_SIGNED}"
+_AXIS = r"(1,0,0|0,1,0|0,0,1)"
+
+#: Utilities whose whole argument list must match one of these patterns, joined by single spaces.
+#:
+#: **StokesMesh's own programs (ADR-0070)**: every path is the job's own case (`.`) or its one
+#: joined surface, every other value a plain number or the name of a patch, so neither program can
+#: be pointed at another file. The commands that take other cases or write exports are left out.
+ARGV_PATTERNS: dict[str, tuple[str, ...]] = {
+    # ADR-0057 addendum: the two patches at a rotor's edge, by name.
+    "createNonConformalCouples": (rf"{_NAME} {_NAME}",),
+    "stokesmesh": (
+        r"--version",
+        # The mesh check on all cores, in checkMesh's words. It reads the mesh and writes nothing.
+        r"check \.( --cores [0-9]{1,3})?( --regions-apart)?",
+        # What is wrong with the mesh and where, and ways out of a surface. Both only read.
+        r"advise \. --json",
+        rf"surface-leak {_SURFACE} --size {_NUM} --inside {_SIGNED},{_SIGNED},{_SIGNED}",
+        rf"refill \. --around {_POINT} --radius {_NUM}",
+        rf"morph \. --patch {_NAME}( --by {_POINT})?( --scale {_NUM})?( --turn {_AXIS} {_SIGNED})?"
+        rf"( --about {_POINT})?",
+        rf"split-patch \. --patch {_NAME} --box {_POINT} {_POINT} --name {_NAME}",
+        rf"merge-(cells|points) \. --near {_POINT}",
+        rf"move-point \. --near {_POINT} --by {_POINT}",
+        rf"improve \. --non-orthogonality {_NUM} --skewness {_NUM}( --join)?",
+        r"convert \. --(standard-shapes|tetrahedra|all-hex)",
+        rf"convert \. --hex-core --walls {_NAME}(,{_NAME}){{0,199}} "
+        r"--rows [0-9]{1,2} --layers [0-9]{1,2}",
+        rf"sweep-prepare {_SURFACE} -o constant/geometry/ribbon\.stl --size {_NUM}( --thin)?"
+        r"( --direction (1,0,0|0,1,0|0,0,1))?",
+        rf"sweep-finish \. --surface {_SURFACE} (--layers [0-9]{{1,5}}|--size {_NUM}) "
+        rf"--ratio {_NUM} --both-ends( --walls {_NAME}(,{_NAME}){{0,199}})?( --flat {_NAME})?",
+        rf"blocks \. --surface {_SURFACE} --size {_NUM}( --first {_NUM} --ratio {_NUM})?"
+        rf"( --along {_NUM})?( --walls {_NAME}(,{_NAME}){{0,199}})?"
+        rf"( --symmetry {_NAME}(,{_NAME}){{0,199}})?"
+        rf"( --zones {_ZONE}(,{_ZONE}){{0,199}})? --most [0-9]{{1,12}}",
+        rf"cut-plane \. --point {_POINT} --normal {_AXIS} --box {_POINT} {_POINT} "
+        rf"--(wall|name) {_NAME}",
+        rf"zone-from-patch \. --patch {_NAME} --name {_NAME}",
+        rf"open-faces \. --zone {_NAME} --patches {_NAME} --type wall",
+        rf"repeat \. --count [0-9]{{1,3}}( --by {_POINT})?"
+        rf"( --turn {_AXIS} {_SIGNED} --about {_POINT})?",
+        rf"insert \. --mesh {_NAME} --region --outer {_NAME}"
+        rf"( --turn {_AXIS} {_SIGNED} --about {_POINT})?( --by {_POINT})?",
+        rf"reflect \. --normal {_AXIS} --about {_POINT}",
+        rf"extrude \. --patch {_NAME} --thickness {_NUM} --layers [0-9]{{1,4}} --ratio {_NUM}",
+        rf"fit-check \. --surface {_SURFACE} --angle {_NUM} --within {_NUM}( --stop)?",
+        rf"pair-sides \. --patches {_NAME},{_NAME}",
+        rf"(region-(start|store)|layers-(start|finish)) \. --name {_NAME}",
+        rf"surface-pinch {_SURFACE} -o {_SURFACE} --size {_NUM} --angle {_NUM}",
+        rf"surface-clean {_SURFACE} -o {_SURFACE} --merge {_NUM}( --holes {_NUM})?"
+        rf"( --pieces {_NUM})?",
+        rf"surface-align {_SURFACE} -o constant/geometry/aligned\.stl --patch {_NAME}",
+        r"align-back \. --surface constant/geometry/aligned\.stl",
+        rf"bodies \.( --body {_NAME} (cartesianMesh|tetMesh|pMesh)){{2,64}} --cores [0-9]{{1,3}}"
+        rf"( --mark {_NUM})?( --improve {_NUM} {_NUM})?",
+        rf"share \. --regions {_NAME}(,{_NAME}){{1,63}} --angle {_NUM} "
+        rf"--non-orthogonality {_NUM} --skewness {_NUM}",
+        rf"couple \. --regions {_NAME}(,{_NAME}){{1,63}}",
+        rf"surface-remesh {_SURFACE} -o {_SURFACE} --length {_NUM} --angle {_NUM}",
+        # ADR-0072: a surface mesh made of it, and the volume filled from that.
+        rf"surface-remesh {_SURFACE} -o {_FILLED} --length {_NUM} --angle {_NUM}"
+        rf"( --bend {_NUM} --shortest {_NUM})?( --growth {_NUM}( --on {_NAME} {_NUM}){{1,200}})?",
+        rf"surface-remesh {_SURFACE} -o {_FILLED} --length {_NUM} --angle {_NUM} --quads",
+        rf"surface-check {_FILLED}",
+        rf"fill \. --surface {_FILLED}( --walls {_NAMES})?( --symmetry {_NAMES})?"
+        rf"( --cover unassigned)?( --only-surface| {_FILL_WITH}( --bare {_NAMES})?)?"
+        rf"( --square {_NAMES})?{_FILL_SIZES})",
+        # The same for bodies that share their faces.
+        rf"fill-bodies \. --regions {_NAME}(,{_NAME}){{1,63}} --length {_NUM} --angle {_NUM}"
+        rf"( --bend {_NUM} --shortest {_NUM})?( --growth {_NUM}( --on {_OF_BODY} {_NUM}){{1,999}})?"
+        rf"( --walls {_OF_BODIES})?( --symmetry {_OF_BODIES})?"
+        rf"( --only-surface| {_FILL_WITH}( --bare {_OF_BODIES})?)?{_FILL_SIZES})",
+        rf"surface-wrap {_SURFACE} -o {_SURFACE} --size {_NUM} --gap {_NUM} "
+        rf"--inside {_SIGNED},{_SIGNED},{_SIGNED}( --box {_POINT} {_POINT})?",
+    ),
+    "surfaceFeatureEdges": (
+        rf"({_SURFACE} constant/geometry/domain|constant/geometry/aligned\.stl "
+        rf"constant/geometry/domain|constant/geometry/ribbon\.stl "
+        rf"constant/geometry/ribbon)\.fms -angle {_NUM}"
+        rf"( -smooth {_NAME}(,{_NAME}){{0,199}})?( -shortest {_NUM})?",
+    ),
 }
 
 
@@ -145,8 +252,10 @@ ALLOWED_FLAGS: dict[str, dict[str, FlagSpec]] = {
     # **The cfMesh family reads `system/meshDict` and nothing else** (ADR-0032): measured with
     # `cartesianMesh`, `tetMesh` and `pMesh` on the FoamWin build, none needs an argument.
     "cartesianMesh": {},
+    "cartesian2DMesh": {},
     "tetMesh": {},
     "pMesh": {},
+    "generateBoundaryLayers": {},
     # `polyDualMesh <featureAngle>`: its one argument is positional (`POSITIONAL` below), and
     # `-overwrite` is "Deprecated option, this is now default behaviour" in the install's `-help`.
     "polyDualMesh": {},
@@ -220,6 +329,14 @@ ALLOWED_FLAGS: dict[str, dict[str, FlagSpec]] = {
     # ADR-0054: gpuSimpleFoam takes nothing; the case directory is its whole input, its coupled
     # mode (`COUPLED` in fvSolution) and a foamMultiRun case included (ADR-0055).
     "gpuSimpleFoam": {},
+    # ADR-0061: gpuPimpleFoam, the same: no argument.
+    "gpuPimpleFoam": {},
+    # ADR-0062: gpuFluidFoam and gpuVoFFoam, the same: no argument.
+    "gpuFluidFoam": {},
+    "gpuVoFFoam": {},
+    # ADR-0062 M4b: gpuSpeciesFoam and gpuAdjointFoam, the same: no argument.
+    "gpuSpeciesFoam": {},
+    "gpuAdjointFoam": {},
     # **Only the final fields**: the coupled run's monitors are the `controlDict` functions,
     # evaluated once on the last time (`-func`/`-funcs` would let a job name any function object).
     "foamPostProcess": {

@@ -122,3 +122,21 @@ patch only a solid holds is measured in the solid.
 **Measured** (FoamWin win.19): a 40 x 10 x 4 mm aluminium block under a 5 mm water channel, 20 kW/m2
 into its base (8.00 W), 33,595 cells: the water leaves with 7.94 W
 (`tests/engine/test_setup_templates_engine.py`).
+
+## Addendum, 2026-12-26: when a run with solids has settled
+
+`foamMultiRun` stops when every region's `residualControl` is met. The solids had none, and the flow's energy had the same target as its
+velocity, so at the usual 1e-3 a run stopped once the flow stood still, with the heat still changing.
+
+**The energy has a target of its own, a hundredth of the settings'**, in every region, down to 1e-7 where the linear solvers stop.
+Measured on oil in a steel block:
+
+| Target | Iterations | Heat |
+|---|---|---|
+| 1e-3 for all (before) | 35 | 27.81 W |
+| 1e-3, energy 1e-4 | 44 | 28.58 W |
+| 1e-3, energy 1e-5 (now) | 61 | 28.84 W |
+| 1e-7 for all | 97 | 28.87 W |
+
+The coupled engines solve one temperature system over all regions in every iteration, so their heat settles with the flow: 30.02 W at 1e-3
+and at 1e-7. They keep one target.

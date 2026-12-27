@@ -18,11 +18,14 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from .base import LogParser
+from .cfmesh import CfMeshParser
 from .checkmesh import CheckMeshParser
 from .foamrun import FoamRunParser
 from .gmsh import GmshParser
+from .meshadvice import LeakParser, MeshAdviceParser
 from .snappy import SnappyParser
 from .splitregions import SplitRegionsParser
+from .surface import SurfaceCheckParser
 
 #: Parser name (a step's ``parse`` field) → a callable that builds one from ``parse_params``.
 #:
@@ -36,14 +39,25 @@ PARSERS: dict[str, Callable[..., LogParser]] = {
     "splitMeshRegions": SplitRegionsParser,
     # ADR-0043: Gmsh's errors, so a failed mesh says why in Gmsh's own words.
     "gmsh": GmshParser,
+    # ADR-0070: whether cfMesh kept the smoothing of the layers.
+    "cfMesh": CfMeshParser,
+    # ADR-0072: how good the surface mesh is that a volume is filled from.
+    "surfaceCheck": SurfaceCheckParser,
+    # What is wrong with a finished mesh, where, and the layers it has; ways out of a surface.
+    "meshAdvice": MeshAdviceParser,
+    "surfaceLeak": LeakParser,
 }
 
 __all__ = [
     "PARSERS",
+    "CfMeshParser",
     "CheckMeshParser",
     "FoamRunParser",
     "GmshParser",
+    "LeakParser",
     "LogParser",
+    "MeshAdviceParser",
     "SnappyParser",
     "SplitRegionsParser",
+    "SurfaceCheckParser",
 ]

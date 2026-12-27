@@ -79,4 +79,14 @@ describe("recent projects told apart", () => {
     expect(parentFolder("/srv/runs/pipe.stokes/")).toBe("/srv/runs");
     expect(parentFolder("pipe.stokes")).toBe("");
   });
+
+  it("names the file when projects of one name share a folder", () => {
+    const rows = [
+      { name: "demo_pipe", path: String.raw`D:\work\stokes\.local\projects\Projects\demo_pipe-3.stokes` },
+      { name: "demo_pipe", path: String.raw`D:\work\stokes\.local\projects\Projects\demo_pipe-5.stokes` },
+    ];
+    const at = recentLocations(rows);
+    expect(at.get(rows[0]!.path)).toBe("Projects/demo_pipe-3");
+    expect(at.get(rows[1]!.path)).toBe("Projects/demo_pipe-5");
+  });
 });

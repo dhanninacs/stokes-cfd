@@ -20,6 +20,7 @@ import { Note } from "./controls";
 import { fixRangeForPlay } from "./timeControl";
 import "./analyse.css";
 import { looksSteady, nextFrame, stepTime, timeIndex, timeText, writtenTimes } from "./timeModel";
+import { sliderFill } from "../util/slider";
 
 /** How long a frame stays on screen once it has arrived, before Play asks for the next. */
 const FRAME_MS = 700;
@@ -91,6 +92,7 @@ export default function TimeBlock({ ws = "guided-time" }: { ws?: string } = {}) 
           <span className="looks-label">Time</span>
           <input
             type="range"
+            style={sliderFill(at, 0, times.length - 1)}
             className="slider looks-slider"
             min={0}
             max={times.length - 1}

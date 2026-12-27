@@ -6,6 +6,7 @@
  * Advanced; a size typed there that matches no choice leaves all three unselected. A few words on the
  * controls, the sentences in tooltips.
  */
+import { isImportedMesh } from "./mesherKinds";
 import { useEffect, useMemo, useState } from "react";
 import type { NodeSummary } from "../api/types";
 import { Switch } from "../components/ui";
@@ -20,7 +21,9 @@ import { estimateLine } from "./sizingModel";
 import { layersNotice } from "./layersModel";
 import { useMeshContext } from "./meshRun";
 import { Note } from "../components/Note";
+import MeshAdvice from "./MeshAdvice";
 import MeshPicker from "./MeshPicker";
+import FillPicker from "./FillPicker";
 import TwoDControls from "./TwoDControls";
 
 interface Estimate {
@@ -69,12 +72,25 @@ export default function MeshBasic({ node, locked }: { node: NodeSummary; locked:
     };
   }, [tree, connected, execute]);
 
+  if (isImportedMesh(mesherId)) {
+    return (
+      <div className="flex flex-col gap-2" data-ws="mesh-basic">
+        <MeshPicker disabled={busy} action={action} />
+        <Note tip="The cells, layers and named zones are the file's. Choose another mesher to make new cells." data-ws="mesh-basic-imported">
+          Uses the imported mesh as it is
+        </Note>
+      </div>
+    );
+  }
+
   const current = choices.find((c) => c.active);
   const line = [current?.length ?? "", estimate === null ? "" : estimateLine(estimate)].filter((part) => part !== "").join(" · ");
 
   return (
     <div className="flex flex-col gap-2" data-ws="mesh-basic">
       <MeshPicker disabled={busy} action={action} />
+      <FillPicker settings={node} mesher={mesherId} disabled={busy} configure={(values) => void action.run(() => configureMesh(values))} />
+      <MeshAdvice disabled={busy} action={action} />
       <div className="segmented" role="radiogroup" aria-label="How fine the mesh is" data-ws="mesh-fineness">
         {choices.map((c, index) => {
           const unknown = c.size === null;

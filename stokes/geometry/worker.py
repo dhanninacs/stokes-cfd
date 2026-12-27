@@ -1,10 +1,11 @@
 """The geometry worker: source-file reading and tessellation in a separate process (ADR-0014,
 ADR-0021 decision 1.4: STEP, IGES and BREP through :mod:`stokes.geometry.readers`).
 
-``multiprocessing`` with the spawn method, one job per process: an OCCT fault ends only the
-worker, and the parent reports it as :class:`GeometryWorkerError` with the exit code. The
-worker imports OCP first (several seconds on a laptop), says ``ready``, then waits for one job,
-so a process can be started ahead of time (:func:`prewarm`) and an import skips that delay.
+``multiprocessing`` with the spawn method, one job per process (but for operations, below): an
+OCCT fault ends only the worker, and the parent reports it as :class:`GeometryWorkerError` with the
+exit code. The worker imports OCP first (several seconds on a laptop), says ``ready``, then waits
+for a job, so a process can be started ahead of time (:func:`prewarm`) and an import skips that
+delay.
 
 Every message is a ``send_bytes`` frame: a UTF-8 JSON object, followed by the binary frames it
 announces. Nothing is pickled after the hand-over of the target function at spawn, which goes
@@ -23,10 +24,12 @@ Worker to parent::
     {"type": "error", "code", "message", "details"}
 
 Parent to worker: ``{"type": "job", "path", "passes": [{"name", "linear", "angular"}],
-"workdir", "solids", "units", "breps"}``; ``solids`` lists the file indices to tessellate, or is
-null for all; ``units`` is the length unit for a format the file does not declare, or null;
+"workdir", "solids", "units", "breps", "details"}``; ``solids`` lists the file indices to
+tessellate, or is null for all; ``units`` is the length unit for a format the file does not
+declare, or null;
 ``breps`` (``{dir, stamp, top, targets}``, or null) is where to cache each solid's B-rep and
-under which part ids (:mod:`stokes.geometry.shapes`). Solids stream one at a time: every chosen
+under which part ids (:mod:`stokes.geometry.shapes`); ``details`` is the ``surface_detail`` of
+the solids that have one of their own, by file index. Solids stream one at a time: every chosen
 solid at the first pass, then at the next, so the coarse model is complete before refinement
 starts. Each solid numbers its faces from 0 (it becomes a part of its own). Cancelling kills the
 process. This module is the parent's side; what runs inside the worker is
@@ -34,7 +37,8 @@ process. This module is the parent's side; what runs inside the worker is
 
 An operation (ADR-0021 decision 8.5) is ``{"type": "job", "kind": "operation", "op_type", "op"
 (its node id), "seed" (what its outputs' versions derive from), "params" (SI), "inputs": [spec...]
-(:func:`stokes.geometry.shapes.part_spec`), "cache_dir", "workdir", "passes"}``; it answers::
+(:func:`stokes.geometry.shapes.part_spec`), "cache_dir", "workdir", "passes", "details"}``
+(``details`` by output index); it answers::
 
     {"type": "progress", "stage", "fraction", "message"}           any number, any time
     {"type": "shape", "index", "count", "part", "basis", "name", "faces", "valid", "closed",
@@ -44,6 +48,13 @@ An operation (ADR-0021 decision 8.5) is ``{"type": "job", "kind": "operation", "
     {"type": "done", "seconds", "version", "report", "warnings"}
 
 and :meth:`GeometryWorker.operation` streams them to callbacks like :meth:`GeometryWorker.run`.
+
+**An operation's worker stays for the next one** (ADR-0065). The work of a fillet is a sixth of a
+second and loading OCCT more than one, which made every feature of a model feel slow. So a worker
+that finished an operation waits for another of the SAME project (``"stay": true`` in the job, and
+:func:`acquire_for`), and ends after :data:`MAX_JOBS`, a failure, a cancel or an idle while. It is
+never handed an import, and an import's worker never stays: a process that parsed a file from
+outside is not trusted with anything else.
 
 A STEP export (ADR-0021 decision 8.3) is ``{"type": "job", "kind": "export_step", "parts":
 [spec...], "names": [the nodes' names], "out"}``, where each spec is what
@@ -73,7 +84,7 @@ import multiprocessing
 import re
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from multiprocessing.connection import Connection
 from multiprocessing.process import BaseProcess
@@ -105,6 +116,11 @@ log = get_logger(__name__)
 DEFAULT_TIMEOUT = 1800.0
 MAX_BUFFER_BYTES = 1024**3
 MAX_POOL = 4
+MAX_KEPT = 2
+"""Workers kept from one operation to the next: a model's features run one after the other, and two
+branches of it side by side."""
+MAX_JOBS = 200
+"""Operations one worker runs before it is replaced: OCCT gives back less memory than it takes."""
 MAX_TAGS = 256
 """Tags one operation output may name for its faces."""
 _POLL_SECONDS = 0.1
@@ -122,6 +138,8 @@ class SolidInfo:
     kind: str
     color: Vec3 | None
     faces: int
+    facts: dict[str, Any] | None = None  # Any: JSON
+    """What a Fluent mesh says of the domain (`stokes.mesh.fluent_file.Body.facts`)."""
 
 
 @dataclass(frozen=True)
@@ -209,6 +227,7 @@ class GeometryWorker:
         self._ready = False
         self.ocp = ""
         """The OCP version the process loaded, from its ``ready`` message."""
+        self._jobs = 0
 
     def start(self) -> GeometryWorker:
         ctx = multiprocessing.get_context("spawn")
@@ -241,11 +260,13 @@ class GeometryWorker:
         cancel: threading.Event | None = None,
         timeout: float = DEFAULT_TIMEOUT,
         breps: dict[str, Any] | None = None,  # Any: JSON
+        details: Mapping[int, str] | None = None,
     ) -> float:
         """Import ``path`` (only the ``solids`` given by file index, when given).
 
         ``units`` is the length unit for a format the file does not declare (BREP); ``breps``
-        names the shape cache to write each solid's B-rep to (``{dir, stamp, top, targets}``).
+        names the shape cache to write each solid's B-rep to (``{dir, stamp, top, targets}``);
+        ``details`` how finely to cut a solid that has its own ``surface_detail``.
         Blocks the calling thread and returns the worker's seconds.
         """
         if self._conn is None:
@@ -263,6 +284,7 @@ class GeometryWorker:
                     "solids": None if solids is None else [int(i) for i in solids],
                     "units": units,
                     "breps": breps,
+                    "details": {str(i): d for i, d in (details or {}).items()},
                 }
             )
             while True:
@@ -341,6 +363,42 @@ class GeometryWorker:
             frame=read_frame,
         )
 
+    def curvature(
+        self,
+        spec: dict[str, Any],  # Any: JSON shape spec (shapes.part_spec)
+        *,
+        angle: float,
+        largest: float,
+        smallest: float,
+        timeout: float = DEFAULT_TIMEOUT,
+        cancel: threading.Event | None = None,
+    ) -> np.ndarray[Any, np.dtype[np.float64]]:
+        """Rows of x, y, z and the cell size wanted there, in metres, where the part's exact shape
+        turns by more than ``angle`` (radians) along a cell of ``largest``."""
+
+        def read_frame(message: dict[str, Any]) -> bytes:
+            size = _int(message, "bytes")
+            if size == 0:
+                return b""
+            if size > MAX_BUFFER_BYTES or size % 32:
+                raise GeometryWorkerError("the geometry worker sent sizes of the wrong length")
+            return self._conn.recv_bytes(MAX_BUFFER_BYTES) if self._conn is not None else b""
+
+        job = {"type": "job", "kind": "curvature", "part": dict(spec)}
+        answer = self._collect(
+            {**job, "angle": angle, "largest": largest, "smallest": smallest},
+            "curvature",
+            Path("curvature"),
+            timeout,
+            label="the curvature read",
+            cancel=cancel,
+            frame=read_frame,
+        )
+        rows = np.frombuffer(answer["data"], dtype="<f8").reshape(-1, 4)
+        if not np.isfinite(rows).all():
+            raise GeometryWorkerError("the geometry worker sent sizes that are not numbers")
+        return rows
+
     def export_step(
         self,
         specs: Sequence[dict[str, Any]],  # Any: JSON shape specs (shapes.part_spec)
@@ -390,42 +448,54 @@ class GeometryWorker:
         """Run one operation (ADR-0021 decision 8.5) and stream it: progress, then per output
         its ``shape`` and its coarse and fine ``solid`` meshes. The callbacks run on the calling
         thread, which this blocks; cancelling kills the process, as for an import. ``label``
-        names the run in errors ("the operation cut_1")."""
+        names the run in errors ("the operation cut_1"). The process is kept for the next
+        operation of the project when this one succeeds."""
         if self._conn is None:
             self.start()
+        done = False
         deadline = time.monotonic() + timeout
         where = Path(label)
+
+        def take(message: dict[str, Any]) -> OperationRun | None:  # Any: JSON
+            kind = message.get("type")
+            if kind == "progress" and on_progress is not None:
+                on_progress(*_progress(message))
+            elif kind == "shape":
+                shape = _shape(message)
+                if on_shape is not None:
+                    on_shape(shape)
+            elif kind == "solid":
+                result = self._solid(message)
+                if on_solid is not None:
+                    on_solid(result)
+            elif kind == "done":
+                return _finished(message)
+            elif kind == "error":
+                raise _error_from(message, where, keep_path=False)
+            elif kind != "progress":
+                raise GeometryWorkerError(f"the geometry worker sent an unknown message {kind!r}")
+            return None
+
         try:
             while not self._ready:
                 self._step(deadline, cancel, where, None, None, label)
-            self._send({**job, "type": "job", "kind": "operation", "passes": _passes(passes)})
-            while True:
+            stay = {"stay": True, "type": "job", "kind": "operation"}
+            self._send({**job, **stay, "passes": _passes(passes)})
+            finished: OperationRun | None = None
+            while finished is None:
                 message = self._next(deadline, cancel, where, label)
-                kind = message.get("type")
                 try:
-                    if kind == "progress":
-                        if on_progress is not None:
-                            on_progress(*_progress(message))
-                    elif kind == "shape":
-                        shape = _shape(message)
-                        if on_shape is not None:
-                            on_shape(shape)
-                    elif kind == "solid":
-                        result = self._solid(message)
-                        if on_solid is not None:
-                            on_solid(result)
-                    elif kind == "done":
-                        return _finished(message)
-                    elif kind == "error":
-                        raise _error_from(message, where, keep_path=False)
-                    else:
-                        raise GeometryWorkerError(
-                            f"the geometry worker sent an unknown message {kind!r}"
-                        )
+                    finished = take(message)
                 except (EOFError, OSError) as exc:
                     raise self._died(where, label) from exc
+            done = True
+            return finished
         finally:
-            self.kill()
+            self._jobs += 1
+            if done and self._jobs < MAX_JOBS:
+                _keep(self, str(job.get("cache_dir")))
+            else:
+                self.kill()
 
     def _collect(
         self,
@@ -683,10 +753,36 @@ def acquire() -> GeometryWorker:
     return GeometryWorker().start()
 
 
+# Workers between two operations, with the shape cache (the project) they have worked for.
+_kept: list[tuple[str, GeometryWorker]] = []
+
+
+def acquire_for(cache_dir: str) -> GeometryWorker:
+    """A worker for an operation of the project whose shapes are in ``cache_dir``: the one that ran
+    its last operation when it is still there, else as :func:`acquire`."""
+    with _pool_lock:
+        _kept[:] = [(key, w) for key, w in _kept if w.alive]
+        for index, (key, worker) in enumerate(_kept):
+            if key == cache_dir:
+                del _kept[index]
+                return worker
+    return acquire()
+
+
+def _keep(worker: GeometryWorker, cache_dir: str) -> None:
+    """Hold the worker for the next operation of its project; the oldest makes room."""
+    with _pool_lock:
+        _kept.append((cache_dir, worker))
+        extra = [_kept.pop(0)[1] for _ in range(len(_kept) - MAX_KEPT)]
+    for old in extra:
+        old.kill()
+
+
 def shutdown_pool() -> None:
     with _pool_lock:
-        workers = list(_pool)
+        workers = [*_pool, *(w for _, w in _kept)]
         _pool.clear()
+        _kept.clear()
     for worker in workers:
         worker.kill()
 
@@ -703,11 +799,13 @@ def run_import(
     cancel: threading.Event | None = None,
     timeout: float = DEFAULT_TIMEOUT,
     breps: dict[str, Any] | None = None,  # Any: JSON
+    details: Mapping[int, str] | None = None,
 ) -> float:
     """Import ``path`` in a worker process; the callbacks run on the calling thread.
 
     ``units`` is the length unit for a format the file does not declare (BREP); ``breps`` asks
-    the worker to cache each solid's B-rep (:meth:`GeometryWorker.run`)."""
+    the worker to cache each solid's B-rep; ``details`` is the ``surface_detail`` of the solids
+    that have one (:meth:`GeometryWorker.run`)."""
     return acquire().run(
         path,
         workdir=workdir,
@@ -719,6 +817,7 @@ def run_import(
         cancel=cancel,
         timeout=timeout,
         breps=breps,
+        details=details,
     )
 
 
@@ -764,6 +863,7 @@ def _read_info(message: dict[str, Any]) -> ReadInfo:
         if not isinstance(entry, dict):
             raise GeometryWorkerError("the geometry worker sent a bad solid list")
         color = entry.get("color")
+        facts = entry.get("facts")
         solids.append(
             SolidInfo(
                 _int(entry, "index"),
@@ -771,6 +871,7 @@ def _read_info(message: dict[str, Any]) -> ReadInfo:
                 _text(entry, "kind"),
                 None if color is None else _color(color),
                 _int(entry, "faces"),
+                facts if isinstance(facts, dict) else None,
             )
         )
     warnings = _warnings(message)

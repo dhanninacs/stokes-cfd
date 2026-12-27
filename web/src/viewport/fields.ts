@@ -172,9 +172,18 @@ export class FieldsController {
     this.inflight = 0;
     if (live === null) this.publishLoading();
     // The patches go back to their own colours: a controller made for another client would not know these tints.
-    for (const source of this.applied.keys()) if (this.scene.hasSource(source)) this.scene.setSourceVertexTint(source, null);
-    this.applied.clear();
+    this.uncolour();
     this.cache.clear();
+  }
+
+  /** The patches in their own colours, where the mesh has them. */
+  private uncolour(): void {
+    for (const source of this.applied.keys())
+      if (this.scene.hasSource(source)) {
+        this.scene.setSourceVertexTint(source, null);
+        this.scene.setSourceTurn(source, null);
+      }
+    this.applied.clear();
   }
 
   private patchList(state: StokesState): MeshPatchEntry[] {
@@ -236,6 +245,8 @@ export class FieldsController {
       const done = this.applied.get(surface.source);
       const stamp = cached === undefined || cached === "loading" ? `${key}|pending` : key;
       if (done !== undefined && done.meta === meta && done.key === stamp) continue;
+      const turn = results.data.turn;
+      this.scene.setSourceTurn(surface.source, turn !== undefined && turn.patches.includes(surface.name) ? turn : null);
       const tint = this.tintOf(values, range, meta, surface, field);
       this.scene.setSourceVertexTint(surface.source, tint);
       this.applied.set(surface.source, { meta, key: stamp });
@@ -421,8 +432,7 @@ export class FieldsController {
 
   /** No colouring: every patch we coloured goes back to its own colour and the slice goes. */
   private clear(): void {
-    for (const source of this.applied.keys()) if (this.scene.hasSource(source)) this.scene.setSourceVertexTint(source, null);
-    this.applied.clear();
+    this.uncolour();
     this.removeSlice();
   }
 }

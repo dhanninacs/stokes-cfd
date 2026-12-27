@@ -14,6 +14,7 @@ import { useTemplates } from "../setup/useTemplates";
 import { ago, dedupeRecent, monogram, recentCards, recentLocations } from "./startScreenModel";
 import { FlowThumb } from "./FlowThumb";
 import "./StartScreen.css";
+import StartReadiness from "./StartReadiness";
 
 /**
  * The Start screen: **New**, **Samples**, **Recent** and **Tutorials**, shown when no project is
@@ -63,10 +64,10 @@ export default function StartScreen() {
   const [browsing, setBrowsing] = useState(false);
 
   const refresh = useCallback(() => {
-    void execute("project.recent")
+    void execute("project.recent", {}, { quiet: true })
       .then((r) => setRecent((r as { projects?: RecentProject[] }).projects ?? []))
       .catch(() => setRecent([]));
-    void execute("project.samples")
+    void execute("project.samples", {}, { quiet: true })
       .then((r) => setSamples((r as { samples?: SampleInfo[] }).samples ?? []))
       .catch(() => setSamples([]));
   }, [execute]);
@@ -184,6 +185,7 @@ export default function StartScreen() {
           </button>
         </nav>
         <div className="start-rail-foot">
+          <StartReadiness connected={connected} />
           <span className="start-status" data-connected={connected} role="status" title={connected ? "The Stokes server is running" : "Waiting for the Stokes server"}>
             <span aria-hidden="true" /> {connected ? "Connected" : "Connecting..."}
           </span>
@@ -197,7 +199,7 @@ export default function StartScreen() {
         <section className="start-section" aria-labelledby="start-recent-title">
           <header className="start-section-head">
             <h2 id="start-recent-title">Recent</h2>
-            {present.length > 0 && <span className="start-count">{present.length}</span>}
+            {present.length > cards.length && <span className="start-count">{`${cards.length} of ${present.length}`}</span>}
             <button type="button" className="link no-drag" disabled={!connected} onClick={() => setDialog("open")}>Show all</button>
           </header>
           {cards.length === 0 ? (

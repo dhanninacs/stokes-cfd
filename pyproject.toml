@@ -151,7 +151,7 @@ explicit_package_bases = true
 exclude = '^tools/(bench_.*|measure_browser_load|test_interactions|test_outline|test_gui_flow|test_mesh_find|fake_results)\.py$'
 
 [[tool.mypy.overrides]]
-module = ["pint", "pint.*", "lark", "lark.*", "msgpack", "piplicenses", "vtkmodules.*", "pyqtgraph", "pyqtgraph.*", "OCP", "OCP.*", "scipy", "scipy.*", "yaml", "wgpu", "wgpu.*", "cupy", "cupy.*", "cupyx", "cupyx.*", "nvmath", "nvmath.*", "nvidia", "nvidia.*"]
+module = ["pint", "pint.*", "lark", "lark.*", "msgpack", "piplicenses", "vtkmodules.*", "pyqtgraph", "pyqtgraph.*", "OCP", "OCP.*", "scipy", "scipy.*", "yaml", "wgpu", "wgpu.*", "cupy", "cupy.*", "cupyx", "cupyx.*", "nvmath", "nvmath.*", "nvidia", "nvidia.*", "PySide6", "PySide6.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
@@ -161,17 +161,30 @@ module = ["stokes_agent.extract", "stokes_agent.fidelity", "stokes_agent.meshcut
 disallow_untyped_calls = false
 
 [[tool.mypy.overrides]]
-# Qt-facing package: PySide6 stubs are loose.
+# Qt-facing package: PySide6 stubs are loose, and CI does not install the `ui` extra, so there
+# PySide6 is missing and its `Slot` decorator reads as untyped.
 module = ["stokes.app.*"]
 disallow_untyped_calls = false
+disallow_untyped_decorators = false
 disallow_any_generics = false
 warn_return_any = false
 disallow_subclassing_any = false
+
+[[tool.mypy.overrides]]
+# VTK-facing modules whose `# type: ignore` comments answer VTK's own stubs. CI installs no `extract`
+# extra, so there `vtkmodules.*` is missing, every VTK name is Any and those comments are unused;
+# on a computer with VTK they are needed. Every other check stays on for these modules.
+module = ["stokes_agent.derived", "stokes_agent.trace", "stokes_agent.walk", "stokes_agent.sample", "stokes.post.streamlines", "stokes.post.triangulation"]
+warn_unused_ignores = false
 
 # ---------------------------------------------------------------- pytest
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra --strict-markers"
+# pytest's own faulthandler: a test still running after 20 minutes (the slowest, the CPU Confirm,
+# takes about 6 on a loaded machine) dumps every thread's stack to stderr, so a stall in a
+# single-process run says where it is. It does not stop the test.
+faulthandler_timeout = 1200
 markers = [
   "perf: performance budget tests",
   "ui: needs PySide6, runs offscreen",

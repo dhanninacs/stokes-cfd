@@ -10,6 +10,13 @@
 import type { MesherInfo } from "./meshPanelModel";
 
 /** The notice a mesher that grows no layers owes the user: a short line and the reason as its tip. */
+/** How the layers' thickness is given (`LAYER_MODES` in `stokes/mesh/model.py`). */
+export const LAYER_MODES = ["final_ratio", "first_height", "total", "first_and_total", "aspect_ratio"] as const;
+export type LayerMode = (typeof LAYER_MODES)[number];
+export function isLayerMode(value: unknown): value is LayerMode {
+  return (LAYER_MODES as readonly unknown[]).includes(value);
+}
+
 export interface LayersNotice {
   text: string;
   tip: string;
@@ -32,7 +39,7 @@ export function layersNotice(info: MesherInfo | null | undefined, requested: num
 /** The every-wall settings, as the mesh_settings node holds them. */
 export interface LayerSettings {
   layers: number;
-  layer_mode: "final_ratio" | "first_height";
+  layer_mode: LayerMode;
   expansion_ratio: number;
   final_ratio: number;
   first_layer_height: number;
@@ -44,12 +51,22 @@ export interface WallRow {
   name: string;
   /** The boundary's own stored count, or null (empty = inherit). */
   override: number | null;
+  /** Its own first layer height as typed, or "" to follow the mesh settings. */
+  height: string;
 }
 
 /** The coverage table from the meshed result (`meta.layers`), by patch. */
 export interface Coverage {
   patch: string;
   coverage_percent: number;
+  /** Read off the mesh itself: how many layers, their heights in metres. snappyHexMesh's own table has no `measured`. */
+  measured?: boolean;
+  layers_mean?: number;
+  fewest?: number;
+  most?: number;
+  first?: number;
+  first_asked?: number | null;
+  thickness_mean?: number;
 }
 
 /** Where an inherited count comes from, as the placeholder says it. */
@@ -66,6 +83,7 @@ export function inheritedFrom(
 /** The per-wall row: the effective count, the placeholder words, and the override's meaning. */
 export interface WallView {
   name: string;
+  height: string;
   override: number | null;
   /** The count this wall gets: the override, else the settings'. */
   effective: number;
@@ -82,6 +100,7 @@ export function wallViews(
 ): WallView[] {
   return rows.map((row) => ({
     name: row.name,
+    height: row.height,
     override: row.override,
     effective: row.override ?? settings.layers,
     placeholder:
@@ -102,11 +121,19 @@ export function nonWallLine(names: string[]): string {
 export function coverageView(
   wallName: string,
   coverage: Coverage[] | null,
-): { text: string; warning: boolean } | null {
+): { text: string; warning: boolean; tip?: string } | null {
   if (coverage === null) return null;
   const row = coverage.find((c) => c.patch === wallName);
   if (row === undefined) return null;
   const rounded = Math.round(row.coverage_percent);
+  if (row.measured === true) {
+    const mm = (metres: number | undefined) => `${parseFloat((1000 * (metres ?? 0)).toPrecision(3))} mm`;
+    return {
+      text: row.layers_mean ? `${row.layers_mean} on ${rounded} %` : "none",
+      warning: row.coverage_percent < 80,
+      tip: `Measured on the mesh: ${row.fewest ?? 0} to ${row.most ?? 0} layers, the first ${mm(row.first)} high${row.first_asked ? ` (${mm(row.first_asked)} asked)` : ""}, all of them ${mm(row.thickness_mean)}`,
+    };
+  }
   return {
     text: `layers on ${rounded} % of this wall`,
     warning: row.coverage_percent < 80,

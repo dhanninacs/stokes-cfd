@@ -21,7 +21,16 @@ if TYPE_CHECKING:
 
 CONTENTS = ("everything", "setup")
 _COMPUTED = frozenset(
-    {"runs", "studies", "mesh-studies", "logs", "cache/mesh", "cache/results", "cache/slices"}
+    {
+        "runs",
+        "studies",
+        "mesh-studies",
+        "mesh-trials",
+        "logs",
+        "cache/mesh",
+        "cache/results",
+        "cache/slices",
+    }
 )
 """What a set-up copy leaves out, by path in the project folder: what a job or a study made."""
 

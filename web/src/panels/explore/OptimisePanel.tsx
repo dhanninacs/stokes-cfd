@@ -23,7 +23,7 @@ import { ChevronsUpDown, Download, Gauge, Play, Plus, Square, Trash2, Wand2, X }
 import type { ReactNode } from "react";
 import { findNode, useStore } from "../../state/store";
 import type { NodeSummary } from "../../api/types";
-import { implicitShows, isImplicitOperation } from "../../state/implicitFields";
+import { implicitShows, isModellingOperation } from "../../state/implicitFields";
 import { Button } from "../../components/ui";
 import { saveTextFile } from "../monitorsExport";
 import {
@@ -87,7 +87,7 @@ type Row = VariableRow & { custom?: boolean };
 function relevant(candidates: Candidate[], tree: NodeSummary | null): Candidate[] {
   return candidates.filter((c) => {
     const node = findNode(tree, c.node);
-    if (!node || !isImplicitOperation(node.type)) return true;
+    if (!node || !isModellingOperation(node.type)) return true;
     return implicitShows(node.type, node.params as Record<string, unknown>, c.name.split(".")[0] ?? c.name);
   });
 }

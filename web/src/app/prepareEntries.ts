@@ -109,6 +109,7 @@ export function prepareEntries(options: PrepareOptions): PrepareEntry[] {
         leaf("heal", "Heal", "prepare.repair", "heal", anyBody, PICK_BODY),
         leaf("sew", "Sew", "prepare.repair", "sew", anyBody, PICK_BODY),
         leaf("cap", "Close openings", "prepare.repair", "cap", anyBody, PICK_BODY),
+        leaf("clean-up", "Clean up", "prepare.repair", "clean_up", anyBody, PICK_BODY),
         leaf("unify", "Unify faces", "prepare.repair", "unify", anyBody, PICK_BODY),
         leaf("slivers", "Drop slivers", "prepare.repair", "slivers", anyBody, PICK_BODY),
         // Removing faces is the one entry that reads a face pick; the card fills its `faces`

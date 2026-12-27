@@ -235,6 +235,17 @@ export function setRuns(live: RunLive, runs: RunSummary[]): RunLive {
   return { ...live, runs, activeRun: active, residuals: keep ? live.residuals : null, residualRun: active };
 }
 
+/**
+ * `solve.check` said which finished runs no longer solve the model's case: each run's `stale` follows it. The same
+ * object back when nothing moved, so a check that agrees with the list re-renders nothing.
+ */
+export function applyStaleRuns(live: RunLive, stale: readonly string[] | null): RunLive {
+  if (stale === null) return live;
+  const out = new Set(stale);
+  if (live.runs.every((r) => r.stale === out.has(r.id))) return live;
+  return { ...live, runs: live.runs.map((r) => (r.stale === out.has(r.id) ? r : { ...r, stale: out.has(r.id) })) };
+}
+
 /** `run.status` answered for one run: its record replaces ours; an end the events missed raises its notice. */
 export function mergeRecord(live: RunLive, record: RunSummary): RunLive {
   const at = live.runs.findIndex((r) => r.id === record.id);

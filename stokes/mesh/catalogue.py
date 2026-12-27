@@ -32,8 +32,9 @@ class MesherSpec:
     domains: tuple[str, ...]
     why: str
     #: The cell families the validated recipe produces (ADR-0032), from the closed set
-    #: `structured-hexahedral`, `hex-dominant`, `tetrahedral`, `polyhedral`, `poly-hexcore` - the
-    #: Fluent Meshing vocabulary a user looks for. Empty for a mesher that is not built.
+    #: `structured-hexahedral`, `hex-dominant`, `tetrahedral`, `polyhedral`, `hexcore`,
+    #: `poly-hexcore` - the Fluent Meshing vocabulary a user looks for. Empty for a mesher that is
+    #: not built.
     output_structures: tuple[str, ...] = ()
     #: How `cores` is spent: `mpi` (ranks), `threads` (OpenMP) or `serial` (ignored).
     parallel: str = "serial"
@@ -122,10 +123,8 @@ MESHERS: tuple[MesherSpec, ...] = (
         "hex-dominant mesh for the same size. Meshes a part's own volume.",
         ("tetrahedral",),
         "threads",
-        layers=False,
-        layers_why="the tetrahedral type cannot grow boundary layers on this build: cfMesh leaves "
-        "unused points behind and checkMesh fails. Choose hex-dominant, poly-hexcore, polyhedral "
-        "or snappyHexMesh for layers.",
+        # With StokesMesh (ADR-0070); a host without it is refused before the job starts.
+        layers=True,
     ),
     MesherSpec(
         "cfmesh_poly",
@@ -149,6 +148,33 @@ MESHERS: tuple[MesherSpec, ...] = (
         "threads",
         layers=True,
     ),
+    # **One outline carried through** (ADR-0070): StokesMesh finds the direction, meshes the outline
+    # in the plane and repeats it. Measured on a tilted pipe: hexahedra only, exact wall layers.
+    MesherSpec(
+        "swept",
+        "Swept (StokesMesh)",
+        True,
+        ("part",),
+        "hexahedra carried through a body whose outline is the same from one flat end to the "
+        "other: ducts, pipes, plates. Few cells along the flow. Meshes a part's own volume.",
+        ("structured-hexahedral",),
+        "threads",
+        layers=True,
+    ),
+    # **One grid, no cells cut** (ADR-0070): StokesMesh lays it on the planes of a square-edged body
+    # or on an outline that has four corners, is round, or is a ring.
+    MesherSpec(
+        "structured",
+        "Structured blocks (StokesMesh)",
+        True,
+        ("part",),
+        "one regular grid of hexahedra, thin at the walls: for a body with square faces (ducts, "
+        "enclosures, heat sinks), whose shape it keeps exactly, or a round, four-sided or "
+        "ring-shaped outline carried through. A porous block inside gets regular cells of its own.",
+        ("structured-hexahedral",),
+        "serial",
+        layers=True,
+    ),
     # **Gmsh, as a separate program** (ADR-0043): a `.geo` script over the per-tag surfaces, then
     # `gmshToFoam`. Tetrahedra, with prism layers grown along the wall normals when layers are
     # asked for. Measured on the 20x10x10 mm duct and a 10 mm pipe; the layer limit at sharp
@@ -163,6 +189,34 @@ MESHERS: tuple[MesherSpec, ...] = (
         ("tetrahedral",),
         "serial",
         layers=True,
+    ),
+    # **The surface mesh first** (ADR-0072): StokesMesh makes even triangles, keeps them as the
+    # outside and fills the rest, with Gmsh's parallel mesher for the tetrahedra. Measured on a pipe
+    # with 8 layers, four cores: 0.99 M cells in 16 s, 2.3 M tetrahedra in 20 s.
+    MesherSpec(
+        "filled",
+        "Surface mesh, then fill (StokesMesh)",
+        True,
+        ("part",),
+        "even triangles on the part first, which you can look at, then polyhedra, tetrahedra or "
+        "cubes filled in from exactly those, with layers that slide along openings. Follows curved "
+        "walls closely. Meshes a part's own volume.",
+        ("poly-hexcore", "polyhedral", "hexcore", "tetrahedral", "hex-dominant"),
+        "threads",
+        layers=True,
+    ),
+    MesherSpec(
+        "file",
+        "Imported mesh",
+        True,
+        ("part",),
+        "the cells of a Fluent .msh file exactly as they are, with its own domains and boundaries. "
+        "Sizes and layers are the file's.",
+        ("as imported",),
+        "serial",
+        layers=False,
+        layers_why="An imported mesh keeps the layers it was made with. Choose another mesher to "
+        "grow new ones.",
     ),
 )
 
@@ -188,6 +242,10 @@ def mesher_needs(mesher_id: str) -> tuple[str, ...]:
         from stokes.mesh.drivers.gmsh import PROGRAMS
 
         return PROGRAMS
+    if mesher_id == "filled":
+        from stokes.mesh.drivers.filled import PROGRAMS as BOTH
+
+        return BOTH
     from stokes.mesh.drivers.cfmesh import VOLUME_STEPS
 
     return VOLUME_STEPS.get(mesher_id, ())

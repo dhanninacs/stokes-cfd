@@ -204,7 +204,11 @@ python tools/check_forbidden_imports.py
 python tools/check_ip.py
 python tools/check_no_foam_content.py
 python tools/audit_licenses.py
+python tools/gen_command_catalogue.py --check   # docs/agents/ matches the registry
 python tools/audit_vulnerabilities.py           # pip-audit, with the exceptions of ADR-0067
+
+# the CI jobs on this computer, from a clean clone of the last commit (Windows or Linux)
+python tools/local_ci.py
 
 # budgets
 pytest -q -m perf
@@ -257,7 +261,7 @@ and an explicit spec; T0 time is the scarce resource.
   tests cover the server (token, geometry transport, RPC, events); ruff,
   mypy strict and all gates are green.
   Themes are Style (Stokes, Cupertino, Ubuntu) × Appearance (dark, light); the dark
-  look is approved and is not to be re-coloured. The Opus review of the GUI
+  look is graphite with the logo's cyan since 2026-12-22, at the owner's request (ADR-0064). The Opus review of the GUI
   produced 22 findings; the two Sonnet fix passes address them (stage chips and
   tree navigate each other; measured top-bar compaction; Cupertino selection
   and menus). **Backends built (ADR-0014/0015/0016):** `stokes.geometry` STEP
@@ -301,6 +305,19 @@ and an explicit spec; T0 time is the scarce resource.
   runs the whole path from the start screen to an applied adjoint optimisation, about ten minutes), and
   `web/e2e_manifold_gui.mjs` (the flow-split manifold to its applied, re-tagged final geometry; `--until-start` stops
   once the first cycle runs).
+- **Measured material data (2026-12-22; ADR-0066, proposed):** `material.compare_fits`/`fit_data` fit a person's own
+  points (`stokes/physics/materials/fit_data.py`, judged by cross-validation; solver in `stokes/explore/least_squares.py`),
+  `material.create` takes all properties at once, `tools/add_fluid_records.py` adds CoolProp fluids to the catalogue.
+  Front end: `web/src/panels/MaterialFit.tsx`, `NewMaterial.tsx`. A run still holds each property at `T_ref`.
+- **Solid modelling (2026-12-22; ADR-0065, proposed):** exact B-rep features on OCCT
+  (`stokes/geometry/operations/solid_sketch.py`, `pipe.py`, `coil.py`, `edge_blend.py`, `hole.py`, ...; parameters in
+  `stokes/geometry/solid_params.py`), faces and edges by rule (`stokes/geometry/pick_rules.py`, the `where` parameter),
+  `cad.build`/`update`/`recipe`/`features` (`stokes/api/commands/cad.py`, `stokes/api/cad_recipe.py`; agents' guide
+  `docs/agents/modelling.md`), tags that follow a rebuild and are never guessed (`stokes/geometry/tagfollow.py`), and
+  studies over solids. An operation's worker is kept for the next one of the project (`worker.acquire_for`), never for
+  an import. Front end: `web/src/app/solidEntries.ts`, `modelMode.ts`, `directFeature.ts`, `Timeline.tsx`,
+  `web/src/direct/SizeHandle.tsx`, and the Parameters window (`web/src/panels/ParametersPanel.tsx`,
+  `parameter.table`/`promote`/`rename`/`remove`).
 - **Parametric geometry and shape optimisation (ADR-0037, ADR-0038, proposed):** vectors, counts and
   sketch dimensions are quantities with expressions; `implicit.normal_velocity`/`implicit.gradient`
   give shape derivatives. FoamWin ships Foundation's `adjointShapeOptimisationFoam`: stable for
@@ -375,6 +392,10 @@ and an explicit spec; T0 time is the scarce resource.
   The GPU solve (CuPy, nvmath-python, cuDSS) is the user's own Python named by `STOKES_CONFIRM_GPU_PYTHON`, never
   a dependency; without it SciPy solves on the CPU up to 150,000 unknowns. Ported from the owner's own earlier
   unit-cell solver with the owner's confirmation.
+- **Side by side (2026-12-27; ADR-0074, proposed):** `compare.sources`/`cut`/`page` (`stokes/api/commands/compare.py`,
+  `stokes/run/side_cuts.py`): two meshes or runs at one plane, moved together, values read at one place, or as one HTML
+  file (`stokes/post/side_by_side.py`, `.html`). **One drawing**: `stokes/post/side_by_side.js` is bundled by the front
+  end (`web/src/compare/`) and inlined in the page.
 - **GPU solver engine (2026-11-27; ADR-0049, proposed):** `coupled.gpu` runs coupledSimpleFoam's AmgX build
   (branch `feat/amgx-backend` of coupledSimpleFoam, its `doc/GPU-AMGX.md`) on one NVIDIA GPU: the coupled system
   and the temperature on the GPU, one rank; FoamWin's `bin/amgx` (with the CUDA toolkit's folder on the run's

@@ -187,11 +187,11 @@ def moves_geometry(project: Project, variable: VariableDef) -> bool:
 def fixed_operation(project: Project, variable: VariableDef) -> str | None:
     """The path of an operation the variable reaches that a study cannot run again, or None: only
     a body made with Create is rebuilt with its boundaries found again."""
-    from stokes.geometry.model import is_implicit_operation
+    from stokes.geometry.model import is_rebuildable
 
     for path, _ in _reach(project, variable):
         node = project.find(path) if path.startswith("/geometry/operations/") else None
-        if node is not None and not is_implicit_operation(node.type):
+        if node is not None and not is_rebuildable(node.type):
             return path
     return None
 

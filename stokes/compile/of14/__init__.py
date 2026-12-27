@@ -61,11 +61,16 @@ from stokes.compile.parallel import (
     reconstruct_fields_step,
     written_times,
 )
-from stokes.compile.snapshot import SolveSnapshot, laplacian_scheme, sn_grad_scheme
+from stokes.compile.snapshot import (
+    SolveSnapshot,
+    gradient_schemes,
+    laplacian_scheme,
+    sn_grad_scheme,
+)
 from stokes.engines.turbulence import model as momentum_model
 from stokes.engines.turbulence import names_for
 
-from . import gpu_simple, pressure, turbulence, zones
+from . import gpu_pimple, gpu_simple, pressure, sliding, turbulence, zones
 from .boundaries import (
     closed,
     pressure_field,
@@ -81,8 +86,9 @@ DIALECT = "of14"
 WRITER_VERSION = "of14/3"
 
 #: The engines this writer can express, as `stokes/engines` will name them.
-#: `gpu.simple` (ADR-0054) is the same case run by gpuSimpleFoam on the GPU (`gpu_simple`).
-ENGINES: tuple[str, ...] = ("of14.incompressibleFluid", gpu_simple.ENGINE)
+#: `gpu.simple` (ADR-0054) is the same case run by gpuSimpleFoam on the GPU (`gpu_simple`), and
+#: `gpu.pimple` (ADR-0061) a transient one run by gpuPimpleFoam (`gpu_pimple`).
+ENGINES: tuple[str, ...] = ("of14.incompressibleFluid", gpu_simple.ENGINE, gpu_pimple.ENGINE)
 
 #: The momentum models this writer expresses: every one Foundation 14 registers for
 #: `incompressibleFluid` (`stokes.engines.turbulence`). `laminar` is first and is written exactly as
@@ -110,6 +116,7 @@ def write(snap: SolveSnapshot) -> dict[str, str]:
     express, and `CompileInvalid` for a value that cannot be a case.
     """
     _validate(snap)
+    snap = sliding.with_sides(snap)
     written: dict[str, str] = {
         "system/controlDict": render_file("controlDict", _control_dict(snap), location="system"),
         "system/fvSchemes": render_file("fvSchemes", _fv_schemes(snap), location="system"),
@@ -126,6 +133,7 @@ def write(snap: SolveSnapshot) -> dict[str, str]:
     # The turbulence model's own initial fields (k, epsilon, omega, nut, ...); none for laminar.
     written.update(turbulence.field_files(snap))
     written.update(zones.files(snap))
+    written.update(sliding.files(snap))
     if snap.cores > 1:
         written["system/decomposeParDict"] = decompose_par_dict(snap.cores)
     return written
@@ -141,7 +149,7 @@ def steps(snap: SolveSnapshot) -> list[dict[str, Any]]:
     command line say what the job does, which is worth more in a log than saving four arguments.
     """
     _validate(snap)
-    run: list[dict[str, Any]] = []
+    run: list[dict[str, Any]] = sliding.first_steps(snap)
     if snap.initial is not None and snap.initial.potential:
         run.append(potential_step())
     if snap.cores > 1:
@@ -149,11 +157,14 @@ def steps(snap: SolveSnapshot) -> list[dict[str, Any]]:
     run.append(
         {
             "name": "solve",
-            # gpuSimpleFoam reads the solver from controlDict, as foamRun does; its log has
-            # foamRun's residual lines, so foamRun's parser reads it (ADR-0054).
+            # gpuSimpleFoam and gpuPimpleFoam read the solver from controlDict, as foamRun does;
+            # their logs have foamRun's residual lines, so foamRun's parser reads them (ADR-0054,
+            # ADR-0061).
             "argv": (
                 [gpu_simple.APPLICATION]
                 if gpu_simple.on_gpu_simple(snap)
+                else [gpu_pimple.APPLICATION]
+                if gpu_pimple.on_gpu_pimple(snap)
                 else ["foamRun", "-solver", _SOLVER]
             ),
             **({"ranks": snap.cores} if snap.cores > 1 else {}),
@@ -201,6 +212,20 @@ def basis(snap: SolveSnapshot) -> str:
 # ---------------------------------------------------------------------- validation
 
 
+def _validate_engine(snap: SolveSnapshot) -> None:
+    """The engine's own limits: the GPU programs' (ADR-0054, ADR-0061), or OpenFOAM's models."""
+    if gpu_simple.on_gpu_simple(snap):
+        gpu_simple.validate(snap)
+    elif gpu_pimple.on_gpu_pimple(snap):
+        gpu_pimple.validate(snap)
+    elif snap.turbulence not in TURBULENCE:
+        raise CompileUnsupported(
+            f"turbulence {snap.turbulence!r} is not registered for of14.incompressibleFluid in "
+            "Foundation 14; choose another model or the of14.fluid engine",
+            details={"code": "compile.unsupported", "turbulence": snap.turbulence},
+        )
+
+
 def _validate(snap: SolveSnapshot) -> None:
     """Everything a case cannot be, checked before a single file is printed."""
     if (
@@ -217,14 +242,7 @@ def _validate(snap: SolveSnapshot) -> None:
             f"engine {snap.engine!r} is not supported; known: {', '.join(ENGINES)}",
             details={"code": "compile.unsupported", "engine": snap.engine},
         )
-    if gpu_simple.on_gpu_simple(snap):
-        gpu_simple.validate(snap)
-    elif snap.turbulence not in TURBULENCE:
-        raise CompileUnsupported(
-            f"turbulence {snap.turbulence!r} is not registered for of14.incompressibleFluid in "
-            "Foundation 14; choose another model or the of14.fluid engine",
-            details={"code": "compile.unsupported", "turbulence": snap.turbulence},
-        )
+    _validate_engine(snap)
     pressure.validate(snap)
     # The model's own requirements: a transient run for LES/DES/SAS, the initialisation values,
     # and a velocity inlet with an intensity and a scale to start the turbulence from.
@@ -387,13 +405,16 @@ def _fv_schemes(snap: SolveSnapshot) -> Dict:
         div_schemes.append(Entry("div(R)", Raw("Gauss linear")))
     if snap.turbulence in _NONLINEAR:
         div_schemes.append(Entry("div(nonlinearStress)", Raw("Gauss linear")))
+    gradients: tuple[Entry, ...] = (Entry("default", Raw("Gauss linear")),)
+    if snap.tetrahedral and not snap.non_orthogonal:
+        gradients = tuple(Entry(name, Raw(scheme)) for name, scheme in gradient_schemes(snap))
     base = Dict(
         (
             Entry(
                 "ddtSchemes",
                 Dict((Entry("default", Word("Euler" if snap.transient else "steadyState")),)),
             ),
-            Entry("gradSchemes", Dict((Entry("default", Raw("Gauss linear")),))),
+            Entry("gradSchemes", Dict(gradients)),
             Entry("divSchemes", Dict(tuple(div_schemes))),
             Entry("laplacianSchemes", Dict((Entry("default", Raw(laplacian_scheme(snap))),))),
             Entry("interpolationSchemes", Dict((Entry("default", Word("linear")),))),
@@ -417,7 +438,7 @@ def _fv_solution(snap: SolveSnapshot) -> Dict:
         base = with_pressure_reference(base, "PIMPLE" if snap.transient else "SIMPLE")
     if snap.initial is not None and snap.initial.potential:
         base = _with_potential_flow(base, snap)
-    return turbulence.augment_solution(base, snap)
+    return turbulence.augment_solution(sliding.solution(base, snap), snap)
 
 
 def with_pressure_reference(base: Dict, loop: str) -> Dict:
@@ -465,7 +486,7 @@ def _transient_solution(snap: SolveSnapshot) -> Dict:
     """PIMPLE for a physical-time run: the transient `pitzDaily`'s solvers and correctors."""
 
     def solver(kind: str, final: bool) -> Dict:
-        if kind == "p" and pressure.on_gpu(snap):
+        if kind == "p" and pressure.on_gpu(snap) and not gpu_pimple.on_gpu_pimple(snap):
             items = pressure.gpu_solver(snap, 1e-07, 0 if final else 0.01)
         elif kind == "p":
             items = (
@@ -473,6 +494,9 @@ def _transient_solution(snap: SolveSnapshot) -> Dict:
                 Entry("smoother", Word("GaussSeidel")),
                 Entry("tolerance", 1e-07),
                 Entry("relTol", 0 if final else 0.01),
+                # gpuPimpleFoam solves p with AmgX, or with its own gpuAMG when asked, and does
+                # not read the solver name (ADR-0061, as gpuSimpleFoam: ADR-0054).
+                *((gpu_simple.gpu_amg(snap),) if gpu_pimple.on_gpu_pimple(snap) else ()),
             )
         else:
             items = (
@@ -525,9 +549,8 @@ def _steady_solution(snap: SolveSnapshot) -> Dict:
                                     # gpuSimpleFoam solves p with AmgX, or with its own gpuAMG
                                     # when asked (FoamWin win.17; ADR-0054).
                                     *(
-                                        (Entry("gpuAMG", Word("yes")),)
+                                        (gpu_simple.gpu_amg(snap),)
                                         if gpu_simple.on_gpu_simple(snap)
-                                        and snap.pressure_solver == pressure.GPU_AMG
                                         else ()
                                     ),
                                 )
@@ -645,7 +668,9 @@ def _field(snap: SolveSnapshot, name: str) -> Dict:
     for condition in snap.patches:
         if name != "U":
             field = pressure_field(condition, snap.rho)
-        elif condition.kind == "pressure_outlet" and gpu_simple.on_gpu_simple(snap):
+        elif condition.kind == "pressure_outlet" and (
+            gpu_simple.on_gpu_simple(snap) or gpu_pimple.on_gpu_pimple(snap)
+        ):
             field = gpu_simple.outlet_velocity()
         else:
             field = velocity_field(condition, snap.rho)

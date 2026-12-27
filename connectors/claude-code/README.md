@@ -2,8 +2,8 @@
 
 Agentic CFD: ask Claude Code to set up, mesh, run and shape-optimise OpenFOAM cases. The connector
 is a local MCP server (`stokes-mcp`, standard input/output) over the Stokes command API. It offers
-four tools - `stokes_search`, `stokes_describe`, `stokes_run`, `stokes_events` - so the whole
-workbench is reachable without filling the assistant's context.
+five tools - `stokes_search`, `stokes_describe`, `stokes_run`, `stokes_events`, `stokes_wait` - so
+the whole workbench is reachable without filling the assistant's context.
 
 ## Install
 
@@ -22,8 +22,7 @@ the code is on the `windows` and `linux` branches):
 claude mcp add stokes -- stokes-mcp
 ```
 
-1. Install Stokes (provides the `stokes-mcp` command) and a licence that includes the
-   `assistant` feature (`STOKES_LICENSE_FILE`).
+1. Install Stokes (provides the `stokes-mcp` command). No licence file is needed.
 2. Add the connector:
 
    ```bash
@@ -57,8 +56,7 @@ Security: runs locally, no network listener; tool results are treated as data.
 - **Sends:** nothing to any server. The plugin opens no network listener and makes no network
   calls of its own. Tool results go to Claude Code like any other tool output.
 - **Fetches:** nothing. It does not download code.
-- **Secrets:** it reads only `STOKES_LICENSE_FILE` (a path). No keys or tokens are stored in it.
-- **Requires:** Stokes installed (see the repository README) and a licence with the `assistant`
-  feature. Without them every tool returns a clear "feature missing" error.
+- **Secrets:** it reads none. No keys or tokens are stored in it.
+- **Requires:** Stokes installed (see the repository README).
 
 Licence: this plugin folder is MIT. Stokes itself is licensed separately.

@@ -39,6 +39,9 @@ LATTICE = 7
 #: box is mostly empty and the fine lattice's points all miss the solid.
 COARSE_LATTICE = 4
 
+#: Up to this many triangles `deepest_point` measures the distance to each one.
+DEEP_TRIANGLES = 20_000
+
 #: Beyond this many triangles the ray test is the cost that matters, so the lattice is walked in
 #: this order of magnitude and a big mesh is sampled rather than exhausted. Measured need, not a
 #: guess: the demo parts are a few thousand triangles and the flange case is tens of thousands.
@@ -129,11 +132,14 @@ def inside_point(
     *,
     outside: bool = False,
     lattice: int = LATTICE,
+    to_surface: bool = False,
 ) -> InsideResult:
     """A well-inside point of the closed surface, or a result saying none was found.
 
     ``outside=True`` inverts the test: for a wind-tunnel enclosure the point must be in the free
     space **outside** every included body, which is where snappy must keep cells.
+
+    ``to_surface`` ranks the candidates by their distance to the triangles, not to their centres.
 
     The lattice is inset by one cell of its own spacing so a candidate never sits exactly on the
     bounding-box face, where the parity test is least reliable.
@@ -192,12 +198,56 @@ def inside_point(
                 if bool(inside_votes[i, j, k]) == outside:
                     continue  # `outside` asks for the complement
                 gap = centroids - np.asarray(cand)
-                clear = math.sqrt(float((gap * gap).sum(axis=1).min()))
+                if to_surface:
+                    clear = _depth(tris, cand)
+                else:
+                    clear = math.sqrt(float((gap * gap).sum(axis=1).min()))
                 if clear > best_clear:
                     best, best_clear = cand, clear
     if best is None:
         return InsideResult(point=None, tested=tested)
     return InsideResult(point=best, tested=tested, clearance=best_clear)
+
+
+def _depth(tris: Any, at: tuple[float, float, float]) -> float:  # Any: numpy array
+    """The distance from ``at`` to the nearest triangle: to its plane where the foot lies in it,
+    else to its nearest edge."""
+    import numpy as np
+
+    rel = tris - np.asarray(at)
+    a, b, c = rel[:, 0], rel[:, 1], rel[:, 2]
+    normal = np.cross(b - a, c - a)
+    size = np.sqrt((normal * normal).sum(axis=1))
+    flat = size > 0.0
+    inside = flat.copy()
+    best = np.full(len(tris), np.inf)
+    for p, q in ((a, b), (b, c), (c, a)):
+        edge = q - p
+        inside &= (np.cross(p, q) * normal).sum(axis=1) >= 0.0
+        length = np.maximum((edge * edge).sum(axis=1), 1e-300)
+        t = np.clip(-(p * edge).sum(axis=1) / length, 0.0, 1.0)
+        foot = p + t[:, None] * edge
+        best = np.minimum(best, np.sqrt((foot * foot).sum(axis=1)))
+    over = np.abs((a * normal).sum(axis=1)) / np.maximum(size, 1e-300)
+    return float(np.where(inside, np.minimum(over, best), best).min())
+
+
+def deepest_point(
+    vertices: object, faces: object, bbox: tuple[float, float, float, float, float, float]
+) -> InsideResult:
+    """The point of the lattice furthest from the surface itself, for a surface that is wrapped:
+    gaps are covered by a ball of their width, which has to have room there.
+
+    `inside_point` ranks by the triangles' centres, which says little on a part of a few large ones.
+    With many triangles they are small, and it is right enough.
+    """
+    import numpy as np
+
+    if len(np.asarray(faces).reshape(-1, 3)) <= DEEP_TRIANGLES:
+        found = inside_point(vertices, faces, bbox, to_surface=True)
+        if found.found:
+            return found
+    return inside_point_or_coarse(vertices, faces, bbox)
 
 
 def _line_heights(tris: Any, at_u: float, at_v: float, axis: int) -> Any:  # Any: numpy arrays

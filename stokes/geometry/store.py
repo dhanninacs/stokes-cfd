@@ -56,6 +56,7 @@ import threading
 import time
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
@@ -93,6 +94,8 @@ PARTS_PATH = "/geometry/parts"
 FINAL_PASS = PASSES[-1].name
 SESSION_TIMEOUT = 300.0
 """How long an import waits for a busy event loop to take its new parts."""
+STANDARD = "standard"
+"""The ``surface_detail`` of a part that has not chosen one."""
 CACHE_WAIT = 30.0
 CACHE_WRITERS = 4
 """Threads writing an import's per-part mesh cache files.
@@ -168,6 +171,8 @@ class ImportJob:
     cache_pool: ThreadPoolExecutor | None = None
     cache_writes: list[Future[None]] = field(default_factory=list)
     """The writes queued on ``cache_pool``, which ``GeometryStore._drain_cache`` waits for."""
+    details: dict[int, str] = field(default_factory=dict)
+    """The ``surface_detail`` of the solids that have one of their own, by file index."""
     bases: dict[str, str] = field(default_factory=dict)
     """The B-rep version each part's mesh was made from, by part id.
 
@@ -197,6 +202,10 @@ class GeometryStore:
         self._jobs: dict[str, ImportJob] = {}
         self._errors: dict[str, GeometryError] = {}
         self._cached: set[tuple[Path, str]] = set()  # (project folder, part id) written or read
+        self._details: dict[str, str] = {}
+        """The ``surface_detail`` each part's mesh was made at, to see when it no longer fits."""
+        self._announced = threading.Event()
+        self._announced.set()
         self._active = False
         self._closed = False
         self._dispatch: Dispatch | None = None
@@ -396,6 +405,24 @@ class GeometryStore:
         answer = acquire().topology(spec, cache=path)
         return _pack_topology_answer(answer)
 
+    def curvature_sizes(
+        self,
+        node: Node,
+        angle: float,
+        largest: float,
+        smallest: float,
+        cancel: threading.Event | None = None,
+    ) -> Any:  # Any: a numpy array of rows x, y, z, size (m)
+        """Where a part's exact shape bends, and the cell wanted there (metres; ``angle`` in
+        radians). Asks a worker, so never from the session thread."""
+        from stokes.geometry.shapes import part_spec
+        from stokes.geometry.worker import acquire
+
+        spec = part_spec(node, self.shape_dir(), self.basis(node))
+        return acquire().curvature(
+            spec, angle=angle, largest=largest, smallest=smallest, cancel=cancel
+        )
+
     def _derived_basis(self, node_id: str) -> str | None:
         """The stored basis of a derived part, as the node itself records it.
 
@@ -430,6 +457,7 @@ class GeometryStore:
         mesh: TriMesh,
         pass_name: str,
         adjacency: Any = None,  # Any: topology.Adjacency from the worker
+        detail: str = STANDARD,
     ) -> None:
         """An operation's output mesh (ADR-0021 decision 8.5): the coarse one is shown at once;
         the final one is packed, cached, written to the part's derived parameters and announced,
@@ -455,6 +483,7 @@ class GeometryStore:
         final = MeshEntry(unpack(data), complete=True, packed=data, basis=basis)
         with self._lock:
             self._entries[node_id] = final
+            self._details[node_id] = detail
         folder = self._session.project_path
         if folder is not None:
             self._write_mesh(folder, node_id, data)
@@ -515,9 +544,23 @@ class GeometryStore:
             ImportJob(source, self._session.require_project(), targets=targets, units=units)
         )
 
+    @contextmanager
+    def announcing(self) -> Iterator[None]:
+        """Hold back the imports started inside until it ends: without an event loop to order them,
+        a read of a few milliseconds changed the tree before the command had said what it added."""
+        self._announced.clear()
+        try:
+            yield
+        finally:
+            self._announced.set()
+
     def _start(self, job: ImportJob) -> ImportJob:
         self.cancel_many(job.nodes(), reason="replaced")
         job.stamp = _stamp(job.source)
+        for index, node_id in (job.targets or {}).items():
+            node = job.project.find(node_id)
+            if node is not None and (detail := surface_detail(node)) != STANDARD:
+                job.details[index] = detail
         with self._lock:
             for node_id in job.nodes():
                 self._jobs[node_id] = job
@@ -638,7 +681,28 @@ class GeometryStore:
             self._restore_source(source, nodes)
         self._restore_operations(derived)  # after the re-imports: runs wait for those
 
-    def reimport_part(self, node: Node) -> bool:
+    def being_made(self) -> list[Node]:
+        """The bodies in the simulation whose surface is being made now, by a read or a run."""
+        from stokes.geometry.opstore import OperationStore
+
+        project = self._session.project
+        if project is None:
+            return []
+        with self._lock:
+            reading = set(self._jobs)
+        operations = OperationStore.of(self._session)
+        return [
+            node
+            for node in project.nodes()
+            if node.type == "part"
+            and node.params.get("simulate", True) is not False
+            and (
+                node.id in reading
+                or (bool(node.params.get("derived")) and operations.busy(node.params["derived"]))
+            )
+        ]
+
+    def reimport_part(self, node: Node, *, keep: bool = False) -> bool:
         """Re-read one part from its source, because something it depends on has changed.
 
         **For a units change in a live session** (Claude's defect 2). `parameter.set units=inch`
@@ -649,6 +713,9 @@ class GeometryStore:
         not enough on its own — the cache misses at the new basis, and a miss with no re-import
         leaves
         the part with no mesh at all.
+
+        ``keep`` leaves the mesh in place until the new one arrives, for a change that leaves the
+        shape as it is (its ``surface_detail``).
 
         Returns whether a re-import was started. A part with no source, or one whose source file has
         gone, is left alone: there is nothing to read, and the caller's own error path reports it.
@@ -662,9 +729,14 @@ class GeometryStore:
         # The entry goes first: a re-import cannot replace what a reader is being served, and a
         # stale
         # entry would be returned by `_entry` in the window before the worker finishes.
-        with self._lock:
-            self._entries.pop(node.id, None)
-        units = node.params.get("units")
+        if not keep:
+            with self._lock:
+                self._entries.pop(node.id, None)
+        # Only a format that does not declare its unit takes one: a STEP reader refuses it.
+        units = None
+        with suppress(GeometryError):
+            if formats.format_for(path).units == "param":
+                units = node.params.get("units")
         self.reimport(
             path, {solid_index(node): node.id}, units=units if isinstance(units, str) else None
         )
@@ -916,6 +988,7 @@ class GeometryStore:
             checks.cancel(reason="project")
         with self._lock:
             self._entries.clear()
+            self._details.clear()
             self._reading.clear()
             self._errors.clear()
             self._cached.clear()
@@ -1031,6 +1104,34 @@ class GeometryStore:
         }
 
     # ------------------------------------------------------------------ the job thread
+    # ------------------------------------------------------------------ surface detail
+    def on_event(self, name: str, data: dict[str, Any]) -> None:  # Any: JSON payload
+        """Session hook: cut a part's surface again when its ``surface_detail`` changed, by any
+        command, an undo or a redo."""
+        if self._closed or name not in ("node.changed", "history.changed"):
+            return
+        project = self._session.project
+        if project is None or (name == "node.changed" and data.get("param") != "surface_detail"):
+            return
+        with self._lock:
+            made = dict(self._details)
+        operations: set[str] = set()
+        for node_id, detail in made.items():
+            node = project.find(node_id)
+            if node is None or surface_detail(node) == detail or not can_refacet(node):
+                continue
+            with self._lock:
+                self._details[node_id] = surface_detail(node)  # asked for once
+            if op := node.params.get("derived"):
+                operations.add(str(op))
+            else:
+                self.reimport_part(node, keep=True)
+        if operations:
+            from stokes.geometry.opstore import OperationStore
+
+            for op in sorted(operations):
+                OperationStore.of(self._session).start(op, reason="surface detail")
+
     def _run(self, job: ImportJob) -> None:
         import shutil
 
@@ -1040,6 +1141,7 @@ class GeometryStore:
         # large CAD file writes its converted mesh here, and unscoped `mkdtemp` put that in
         # `/tmp` - which is a tmpfs on this machine and filled twice.
         workdir = workspace_root.scratch("stokes-import-")
+        self._announced.wait(SESSION_TIMEOUT)
         log.info("import started", extra=fields(nodes=job.nodes(), source=str(job.source)))
         try:
             self._announce_read(job)
@@ -1052,6 +1154,7 @@ class GeometryStore:
                 on_solid=lambda result: self._on_solid(job, result),
                 cancel=job.cancel,
                 breps=self._breps(job),
+                details=job.details,
             )
         except GeometryError as exc:
             self._failed(job, exc)
@@ -1154,6 +1257,8 @@ class GeometryStore:
                 job.bases[part_id] = basis
             if solid.color is not None and self._color_untouched(job, part_id):
                 params["color"] = hex_color(solid.color)  # the file's, unless the user chose one
+            if solid.facts is not None and (node := job.project.find(part_id)) is not None:
+                node.meta = {**node.meta, "mesh_file": solid.facts}
             self._update_node(job, part_id, **params)
         if info.warnings:
             self._warn_parts(job, info.warnings)
@@ -1346,9 +1451,11 @@ class GeometryStore:
         data = pack_part(PartMesh((mesh,), "m", job.stamp, job.bases.get(part_id)))
         final = MeshEntry(unpack(data), complete=True, packed=data)
         with self._lock:
-            if job.cancel.is_set():
+            if job.cancel.is_set() or job.targets is None:
                 return
             self._entries[part_id] = final
+            index = next((i for i, n in job.targets.items() if n == part_id), 0)
+            self._details[part_id] = job.details.get(index, STANDARD)
         job.finished.add(part_id)
         self._write_cache(job, part_id, data)
         if adjacency is not None:
@@ -1541,6 +1648,7 @@ class GeometryStore:
             entry = MeshEntry(part, complete=True, packed=data)
             with self._lock:
                 existing = self._entries.setdefault(node.id, entry)
+                self._details.setdefault(node.id, surface_detail(node))
                 self._cached.add((folder, node.id))
             if existing is entry:
                 node.status = "ok"
@@ -1694,6 +1802,17 @@ def parts_under(root: Node) -> Iterator[Node]:
     for node in root.walk():
         if node.type == "part":
             yield node
+
+
+def surface_detail(node: Node) -> str:
+    """How finely a part's curved faces are to be cut (``step.DETAILS``)."""
+    return str(node.params.get("surface_detail") or STANDARD)
+
+
+def can_refacet(node: Node) -> bool:
+    """Whether a part has an exact shape to cut again: a mesh file's triangles are all there is,
+    and an implicit body has its own resolution."""
+    return str(node.params.get("family") or "brep") == "brep"
 
 
 def solid_index(node: Node) -> int:

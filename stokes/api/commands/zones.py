@@ -28,6 +28,7 @@ from stokes.errors import StokesError, UnknownNode, ValidationError
 from stokes.geometry.model import REGION_TYPE
 from stokes.model.ids import stable_id
 from stokes.physics.zones.model import (
+    HEAT_EXCHANGER,
     HEAT_SOURCE,
     POROUS_ZONE,
     ROTATING_ZONE,
@@ -40,6 +41,9 @@ from stokes.physics.zones.placement import INSIDE, WHOLE, Placed, held_parts, pl
 if TYPE_CHECKING:
     from stokes.mesh.zone_walls import ZoneWall
     from stokes.model import Node, Project
+
+#: What a heat exchanger's other side needs when it changes temperature.
+OTHER_SIDE = ("other_flow", "other_specific_heat", "arrangement")
 
 #: The parameters each kind (and way of giving it) reads, in the order a form shows them.
 USES: dict[str, dict[str, tuple[str, ...]]] = {
@@ -65,7 +69,11 @@ USES: dict[str, dict[str, tuple[str, ...]]] = {
         ),
         "perforated_plate": ("direction_1", "open_area", "thickness", "cross_factor"),
     },
-    ROTATING_ZONE: {"": ("origin", "axis", "speed", "stationary")},
+    HEAT_EXCHANGER: {
+        "conductance": ("conductance", "other_temperature", *OTHER_SIDE, "rated_flow"),
+        "effectiveness": ("effectiveness", "rated_flow", "other_temperature", *OTHER_SIDE),
+    },
+    ROTATING_ZONE: {"": ("origin", "axis", "speed", "motion", "stationary")},
 }
 _PLACEMENTS = (WHOLE, INSIDE)
 _ARRAYS = frozenset({"direction_1", "direction_2", "origin", "axis", "curve", "stationary"})
@@ -348,10 +356,13 @@ def zone_create(
 
     heat_source takes power or power_density (a solid or a fluid; needs the energy equation).
     porous_zone takes Darcy and Forchheimer coefficients, a measured curve, or a perforated plate's
-    open area. rotating_zone takes origin and axis (default: through the body's middle, along the
-    axis it is round about) and speed ('1500 [rpm]'); the walls inside turn unless listed in
-    stationary. A body inside the fluid needs snappyHexMesh. An empty `problem` in
-    the reply means it can run."""
+    open area. heat_exchanger takes a conductance (UA), or an effectiveness at a rated flow, and the
+    other side's temperature; other_flow and rated_flow as well when that changes on its way
+    through. A porous zone on the same body gives its pressure drop. rotating_zone takes origin and
+    axis (default: through the body's middle, along the axis it is round about), speed
+    ('1500 [rpm]') and motion (frozen, or sliding for a mesh that turns in a transient run); the
+    walls inside turn unless listed in stationary. A body inside the fluid needs snappyHexMesh, or
+    structured blocks when all is square. An empty `problem` in the reply means it can run."""
     if kind not in ZONE_TYPES:
         raise ValidationError(
             f"kind is one of {', '.join(ZONE_TYPES)}; got {kind!r}", details={"parameter": "kind"}
@@ -494,6 +505,10 @@ def _entry(ctx: CommandContext, zone: Placed) -> dict[str, Any]:  # Any: JSON
     node = zone.node
     given = str(node.params.get("given") or "")
     uses = USES[node.type].get(given, ())
+    if node.type == HEAT_EXCHANGER and not _si(node, "other_flow"):
+        # What only a side with a flow of its own reads comes up once it has one
+        idle = {*OTHER_SIDE[1:], *(("rated_flow",) if given == "conductance" else ())}
+        uses = tuple(name for name in uses if name not in idle)
     problem = problem_of(ctx.session.require_project(), zone)
     entry: dict[str, Any] = {
         "id": node.id,

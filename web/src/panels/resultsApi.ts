@@ -63,6 +63,22 @@ export interface FieldInfo {
   allTimes?: { min: number; max: number; p01?: number; p99?: number; times: number };
 }
 
+/** A rigid turn of some of the mesh's patches: the surfaces drawn are the mesh's, from before it turned. */
+export interface Turn {
+  origin: [number, number, number];
+  axis: [number, number, number];
+  angle: number;
+  patches: string[];
+}
+
+function turnOf(raw: unknown): Turn | null {
+  if (!isRecord(raw) || !Array.isArray(raw.origin) || !Array.isArray(raw.axis) || !Array.isArray(raw.patches)) return null;
+  const numbers = [...raw.origin, ...raw.axis, raw.angle].map(num);
+  if (numbers.length !== 7 || numbers.some((n) => n === null)) return null;
+  const [x, y, z, a, b, c, angle] = numbers as number[];
+  return { origin: [x, y, z], axis: [a, b, c], angle, patches: raw.patches.filter((p): p is string => typeof p === "string") };
+}
+
 /** The reply of `run.fields`, trimmed to what the front end uses. */
 export interface RunFields {
   run: string;
@@ -84,6 +100,8 @@ export interface RunFields {
   twoD?: boolean;
   /** kg/m3, the density the run was started with: what its pressure in Pa was made from. Absent when not known. */
   density?: number;
+  /** How far a sliding mesh had turned by then (right-handed, radians, metres) and the patches that turned with it. */
+  turn?: Turn;
   /** Every time the run wrote fields at, ascending (a transient run's steps); absent from an older server. */
   times?: number[];
   /** Whether the ranges over every written time are there (`ready`), being worked out (`computing`) or not asked (`none`). */
@@ -123,10 +141,12 @@ export function readRunFields(payload: unknown): RunFields | null {
       fields.push({ name: text(f.name), units: text(f.units), min, max, ...(p01 !== null && p99 !== null ? { p01, p99 } : {}), ...kinematicOf(f.kinematic), ...allTimes });
     }
   }
+  const turn = turnOf(payload.turn);
   return {
     run,
     time: num(payload.time) ?? 0,
     fields,
+    ...(turn !== null ? { turn } : {}),
     slice: payload.slice === true,
     ...((num(payload.slice_skipped) ?? 0) >= 1 ? { sliceSkipped: Math.floor(num(payload.slice_skipped) ?? 0) } : {}),
     surfaces: payload.surfaces === "missing" ? "missing" : "ok",

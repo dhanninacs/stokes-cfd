@@ -16,7 +16,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactElement, type WheelEvent as ReactWheelEvent } from "react";
 import { Check, Circle, Hexagon, Magnet, Maximize, MousePointer2, PenLine, RectangleHorizontal, Redo2, Spline, Undo2, Waypoints, X, type LucideIcon } from "lucide-react";
-import { useStore, type SketchSession } from "../state/store";
+import { useStore, type Combine, type SketchSession } from "../state/store";
 import { Tooltip } from "../components/Tooltip";
 import { claimKeyboard } from "../workspace/keyOwner";
 import { TOOLS, arcPath, checkProfile, circleThrough, click, distanceTo, extentOf, filletCorners, finishSpline, gridStep, movePoint, samePoint, snap, snapTargets, splinePoints, type Draft, type Entity, type Point, type Snap, type Tool } from "./model";
@@ -52,6 +52,15 @@ const PLANES: ReadonlyArray<{ id: SketchSession["plane"]; label: string; axes: [
   { id: "yz", label: "YZ", axes: ["y", "z"] },
   { id: "zx", label: "ZX", axes: ["z", "x"] },
 ];
+
+const COMBINE_LABEL: Record<Combine, string> = { new: "New body", join: "Join", cut: "Cut", intersect: "Intersect", imprint: "Patch" };
+const COMBINE_HINT: Record<Combine, string> = {
+  new: "Make a body of its own",
+  join: "Add it to the picked body",
+  cut: "Take it away from the picked body",
+  intersect: "Keep only what of the picked body is inside it",
+  imprint: "Mark it on the face, for an inlet or a heater; the body stays as it is",
+};
 
 const SNAP_PX = 9;
 /** Below this width between the side docks the sketch covers them rather than squeeze (review B1). */
@@ -90,8 +99,10 @@ function SketchEditor({ session, leftInset, rightInset }: { session: SketchSessi
   const [evaluating, setEvaluating] = useState(false);
   const [plane, setPlane] = useState<SketchSession["plane"]>(session.plane);
   // A new, empty sketch starts by choosing its plane from three thumbnails (ADR-0039).
-  const [choosing, setChoosing] = useState(session.opId === null && session.entities.length === 0);
+  const [choosing, setChoosing] = useState(session.opId === null && session.entities.length === 0 && session.origin === undefined);
   const origin: Vec3 = session.origin ?? [0, 0, 0];
+  // What a new solid sketch does with the picked bodies: on a face it adds to the body, unless told to cut.
+  const [combine, setCombine] = useState<Combine>(session.solid?.combine ?? (session.solid !== undefined && session.solid.outward !== 0 ? "join" : "new"));
   // Re-editing starts in Select, so the first click on the drawing does not start a line (review B6).
   const [tool, setTool] = useState<Tool>(session.tool ?? (session.entities.length > 0 ? "select" : "line"));
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -531,17 +542,23 @@ function SketchEditor({ session, leftInset, rightInset }: { session: SketchSessi
     if (session.opId === null) {
       // Finish pulls the profile at once (ADR-0039): no card; the body's Pull handle sets the depth.
       const depth = defaultDepth(loops);
+      const solid = session.solid;
+      // Out of the face for a boss, into it for a pocket; along the normal where no face was picked.
+      const sign = solid === undefined || solid.outward === 0 ? 1 : combine === "cut" || combine === "intersect" ? -solid.outward : solid.outward;
       setBusy(true);
-      if (loops !== null) buildGhost({ plane, origin, loops, depth, symmetric: false }, null);
+      const pulled = combine !== "imprint";
+      if (loops !== null && pulled) buildGhost({ plane, origin, loops, depth: sign * depth, symmetric: false }, null);
       try {
-        const params = { profile: "custom", plane, entities: stored, dimensions, method: "extrude", depth: depthText(depth), ...(session.origin ? { origin: session.origin } : {}) };
-        const made = (await execute("operation.create", { type: "implicit_sketch", params })) as { id?: unknown };
+        const params = { profile: "custom", plane, entities: stored, dimensions, method: "extrude", depth: depthText(sign * depth), ...(session.origin ? { origin: session.origin } : {}) };
+        const made = (await execute("operation.create", solid === undefined ? { type: "implicit_sketch", params } : { type: "solid_sketch", inputs: combine === "new" ? [] : solid.bodies, params: { ...params, combine } })) as { id?: unknown };
         if (typeof made.id === "string") {
           ghostFor(made.id);
-          selectWhenDone(made.id);
+          selectWhenDone(made.id, !pulled);
           // The depth Finish chose, said at once; the Pull field opens on the body as soon as its handle is there.
-          requestPullFocus(made.id);
-          useStore.getState().pushToast("info", finishToastText(depth));
+          if (pulled) {
+            requestPullFocus(made.id);
+            useStore.getState().pushToast("info", finishToastText(depth));
+          }
         }
         closeSketch();
       } catch (err) {
@@ -554,7 +571,7 @@ function SketchEditor({ session, leftInset, rightInset }: { session: SketchSessi
     }
     setBusy(true);
     const pull = pullOf(findNode(useStore.getState().tree, session.opId));
-    if (pull !== null && loops !== null) buildGhost({ plane, origin: pull.origin, loops, depth: pull.depth, symmetric: pull.symmetric }, session.opId);
+    if (pull !== null && loops !== null) buildGhost({ plane, origin: pull.origin, loops, depth: pull.sign * pull.depth, symmetric: pull.symmetric }, session.opId);
     try {
       // One command: one undo step and one rebuild. The dimensions before the entities that name them.
       await execute("parameter.update", { node: session.opId, values: { plane, dimensions, entities: stored, profile: "custom" } });
@@ -703,6 +720,15 @@ function SketchEditor({ session, leftInset, rightInset }: { session: SketchSessi
               </button>
             ))}
           </div>
+          {session.solid !== undefined && session.solid.bodies.length > 0 && (
+            <div className="sketch-planes" role="radiogroup" aria-label="What Finish does" data-ws="sketch-combine">
+              {(["new", "join", "cut", "intersect", "imprint"] as const).map((c) => (
+                <button key={c} type="button" role="radio" aria-checked={combine === c} className={combine === c ? "on" : ""} title={COMBINE_HINT[c]} onMouseDown={(e) => e.preventDefault()} onClick={() => setCombine(c)}>
+                  {COMBINE_LABEL[c]}
+                </button>
+              ))}
+            </div>
+          )}
           <span className="sketch-spacer" />
           <div className="sketch-actions">
             <Tooltip label="Undo" hint="Ctrl Z" side="bottom" describe={false}>

@@ -220,3 +220,55 @@ def test_a_laminar_orifice_filling_with_pressure_reaches_steady() -> None:
         assert not any(f["unstable"] for f in frames)
     finally:
         runner.stop()
+
+
+def test_a_slow_gpu_does_not_take_a_starts_ringing_for_a_runaway(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The regression of 2026-12-24: with another program on the GPU this duct ran at a quarter of
+    its speed, three seconds were too few steps for the start's pressure wave to die away, and the
+    healthy run failed as ``fast.unstable``. The lattice is slowed here to the 450 steps a second
+    measured then, so the test needs no second program."""
+    from stokes.fast.device import Lattice
+
+    step = Lattice.step
+
+    def slowly(self: Lattice, count: int, thermal_steps: int = 1) -> None:
+        started = time.perf_counter()
+        step(self, count, thermal_steps)
+        self.finish()
+        time.sleep(max(0.0, count / 450.0 - (time.perf_counter() - started)))
+
+    monkeypatch.setattr(Lattice, "step", slowly)
+    frames: list[dict[str, Any]] = []
+    warnings: list[str] = []
+
+    def emit(event: str, **payload: Any) -> None:
+        if event == "fast.frame":
+            frames.append(payload)
+        elif event == "fast.warning":
+            warnings.append(payload["code"])
+
+    length, side = 40.0, 5.0
+    inlet = port_from_triangles(
+        _square(0.0, side * 1e-3), "inlet", INLET, (-1, 0, 0), velocity=(0.01, 0, 0)
+    )
+    outlet = port_from_triangles(_square(length * 1e-3, side * 1e-3), "outlet", OUTLET, (1, 0, 0))
+    text = to_text(box((length, side, side), (length / 2, side / 2, side / 2)).field())
+    high = (length * 1e-3, side * 1e-3, side * 1e-3)
+    case = FastCase(text, (0.0, 0.0, 0.0), high, (inlet, outlet), 1e-6)
+    runner = FastRunner(emit)
+    runner.configure(axis=1)
+    runner.start(case, fidelity=3, warm_start=False, hold=False)
+    try:
+        status = _wait(
+            runner,
+            lambda s: s["state"] in ("failed", "stopped") or s["frame"]["step"] >= 6_000,
+            60.0,
+        )
+        assert status["state"] == "running", status.get("error")
+        assert max(abs(f["imbalance"]) for f in frames if f["step"] > 2_000) > 0.25  # it did ring
+        assert "fast.unstable" not in warnings
+        assert not any(f["unstable"] for f in frames)
+    finally:
+        runner.stop()

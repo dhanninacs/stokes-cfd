@@ -24,7 +24,7 @@ from stokes.geometry.model import (
     GEOMETRY_PATH,
     OPERATIONS_GROUP,
     OPERATIONS_PATH,
-    is_implicit_operation,
+    replaces_inputs,
 )
 from stokes.model.commands import AddNode, Command, Composite, RemoveNode, SetParam
 from stokes.model.ids import stable_id
@@ -68,16 +68,16 @@ class CreateOperation(Command):
         commands.append(add)
         # An implicit operation's inputs are steps of the body it makes (ADR-0035): they leave the
         # simulation with the same undo step, so a mesh or a region never takes an intermediate
-        # body for a solid of its own. **So do a B-rep transform's**: a moved or turned body
+        # body for a solid of its own. **So do a solid operation's**: a moved or filleted body
         # replaces the one it was made from, and keeping both meshed the original as a second
         # body (seen in the desktop window: "box is the fluid" beside the rotated box_2).
-        implicit = is_implicit_operation(self.op_type) or self.op_type == "transform"
+        replaced = replaces_inputs(self.op_type)
         for part in self.hide:
             node = project.find(part)
             if node is not None and node.type == "part" and node.params.get("visible") is not False:
                 commands.append(SetParam(part, "visible", False))
             excluded = node is not None and node.params.get("simulate", True) is False
-            if implicit and node is not None and node.type == "part" and not excluded:
+            if replaced and node is not None and node.type == "part" and not excluded:
                 commands.append(SetParam(part, "simulate", False))
         steps = Composite(self.describe(), commands)
         steps.apply(project)
@@ -87,6 +87,12 @@ class CreateOperation(Command):
         self.group_id = group.node_id if group is not None else None
         node = project.get(self._id())
         node.status = "new"
+        # What this step took out of view: it comes back if the run makes nothing (`opstore`).
+        took: dict[str, list[str]] = {}
+        for change in commands:
+            if isinstance(change, SetParam):
+                took.setdefault(change.node, []).append(change.param)
+        node.meta = {**node.meta, "took": took}
         self.store.start(node.id, reason="create")
         return node.summary()
 
@@ -130,7 +136,7 @@ class DeleteOperation(Command):
     held: dict[str, MeshEntry] = field(default_factory=dict, repr=False)
 
     def apply(self, project: Project) -> Any:  # Any: JSON summary
-        from stokes.geometry.opplan import consumed
+        from stokes.geometry.opplan import consumed, fluid_after
         from stokes.geometry.store import parts_under
 
         op = project.get(self.op_id)
@@ -146,14 +152,15 @@ class DeleteOperation(Command):
             # parameters, `Project.referrers` says so), so a deleted operation used to leave a tag
             # pointing at parts that were gone.
             commands.extend(self._strip_commands(project, outputs, op.id))
+            commands.extend(SetParam(n, k, v) for n, k, v in fluid_after(project, op, outputs))
             commands.extend(RemoveNode(part) for part in outputs)
-            implicit = is_implicit_operation(op.type)
+            replaced = replaces_inputs(op.type)
             for part in consumed(op):
                 node = project.find(part)
                 if node is not None and node.type == "part" and node.params.get("visible") is False:
                     commands.append(SetParam(part, "visible", True))
                 excluded = node is not None and node.params.get("simulate", True) is False
-                if implicit and node is not None and node.type == "part" and excluded:
+                if replaced and node is not None and node.type == "part" and excluded:
                     commands.append(SetParam(part, "simulate", True))
         commands.append(RemoveNode(op.id))
         steps = Composite(self.describe(), commands)

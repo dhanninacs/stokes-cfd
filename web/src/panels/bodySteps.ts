@@ -14,6 +14,7 @@
  * Pure functions over `NodeSummary`: the tests run in Node.
  */
 import type { NodeSummary } from "../api/types";
+import { isModellingOperation, isSketchOperation } from "../state/implicitFields";
 
 function ids(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
@@ -92,8 +93,8 @@ export function dependentsOf(tree: NodeSummary | null, partId: string): Dependen
 
 /** The operation that consumed `part` as a step (an implicit part an implicit operation reads), or null. */
 export function consumerOf(tree: NodeSummary | null, part: NodeSummary): NodeSummary | null {
-  if (part.type !== "part" || part.params.family !== "implicit") return null;
-  return nodes(tree).find((n) => isOperationNode(n) && n.type.startsWith("implicit_") && operationReads(n).includes(part.id)) ?? null;
+  if (part.type !== "part") return null;
+  return nodes(tree).find((n) => isOperationNode(n) && isModellingOperation(n.type) && operationReads(n).includes(part.id)) ?? null;
 }
 
 /**
@@ -134,7 +135,9 @@ export interface TargetTools {
 
 /** The target and the tools of a pick, for `type`; null for a type that reads no body. */
 export function targetAndTools(type: string, parts: readonly string[]): TargetTools | null {
-  if (type === "implicit_primitive" || type === "implicit_sketch") return null;
+  if (type === "implicit_primitive" || type === "pipe" || type === "transition" || type === "coil") return null;
+  // A solid sketch reads the bodies it is joined to or cut from; on its own it reads none.
+  if (isSketchOperation(type) && (type === "implicit_sketch" || parts.length === 0)) return null;
   if (parts.length === 0) return { target: null, tools: [] };
   return { target: parts[0], tools: type === "implicit_boolean" || type === "boolean" ? parts.slice(1) : [] };
 }
@@ -156,11 +159,14 @@ const ROLE_WORDS: Record<string, readonly [string, string]> = {
   difference: ["Cut from", "Cut with"],
   union: ["Body", "Joined with"],
   intersection: ["Body", "Kept where it meets"],
+  cut: ["Cut from", "Cut with"],
+  fuse: ["Body", "Joined with"],
+  common: ["Body", "Kept where it meets"],
 };
 
 /** The card's words for the target and the tools of an operation of `type` (a combine's by its `op`). */
 export function roleWords(type: string, op: unknown): readonly [string, string] {
-  if (type !== "implicit_boolean") return ["Body", ""];
+  if (type !== "implicit_boolean" && type !== "boolean") return ["Body", ""];
   return ROLE_WORDS[typeof op === "string" ? op : ""] ?? ["Body", "With"];
 }
 

@@ -22,7 +22,6 @@ pytest.importorskip("OCP")
 
 from stokes.api import Journal, Session, replay
 from stokes.geometry import worker
-from stokes.geometry.errors import MeshOnly, OperationInvalid
 from stokes.geometry.operations import is_built
 from stokes.geometry.store import GeometryStore
 from stokes.implicit.runner import ENV_OVERRIDE
@@ -181,19 +180,29 @@ def test_a_difference_that_keeps_its_tools_leaves_them_bodies(tmp_path: Path) ->
     GeometryStore.of(session).close()
 
 
-def test_implicit_and_brep_operations_refuse_each_others_parts(tmp_path: Path) -> None:
+def test_each_family_reads_the_others_parts_and_names_what_it_cannot(tmp_path: Path) -> None:
+    """ADR-0065 decision 10: a ball made as a field cuts an exact block, and the block, made by an
+    operation, moves as a field. A lattice has no exact solid, and says so."""
     session = new_session(tmp_path)
     ball = implicit(session, "implicit_primitive", kind="sphere", radius=0.01)["outputs"][0]
     block = box_part(session)
-    with pytest.raises(MeshOnly, match="implicit part"):
-        session.execute(
-            "operation.create",
-            type="boolean",
-            inputs=[block],
-            params={"op": "cut", "tools": [ball]},
-        )
-    with pytest.raises(OperationInvalid, match="not an implicit part"):
-        session.execute("operation.create", type="implicit_transform", inputs=[block], params={})
+    cut = session.execute(
+        "operation.create",
+        type="boolean",
+        inputs=[block],
+        params={"op": "cut", "tools": [ball]},
+        wait=True,
+    )
+    assert cut["status"] == "ok" and cut["outputs"]
+    moved = session.execute(
+        "operation.create", type="implicit_transform", inputs=[block], params={}, wait=True
+    )
+    assert moved["status"] == "ok"
+    foam = implicit(session, "implicit_lattice", [ball], cell=0.004)["outputs"][0]
+    refused = session.execute(
+        "operation.create", type="to_solid", inputs=[foam], params={}, wait=True
+    )
+    assert "a lattice has no exact solid" in refused["error"]
     GeometryStore.of(session).close()
 
 

@@ -1,4 +1,4 @@
-"""`mesh.refine_*`: smaller cells inside a box, sphere or cylinder, or near a boundary's faces.
+"""`mesh.refine_*`: smaller cells inside a volume or another part, near a boundary, or at a plane.
 
 Each edit is one undo step on a `mesh_refinement` node under `/mesh/refinements`
 (`stokes.mesh.refinements` reads them into the case). A region added with nothing but its shape is
@@ -23,27 +23,67 @@ from stokes.mesh.model import (
 USED: dict[str, tuple[str, ...]] = {
     "box": ("cell_size", "centre", "size"),
     "sphere": ("cell_size", "centre", "radius"),
-    "cylinder": ("cell_size", "centre", "radius", "axis", "length"),
+    "cylinder": ("cell_size", "centre", "radius", "inner_radius", "axis", "length"),
     "near": ("cell_size", "tag", "distance"),
+    "taper": ("cell_size", "centre", "axis", "length", "near_size", "far_size"),
+    "body": ("cell_size", "body"),
+    "slab": ("cell_size", "centre", "axis", "distance"),
+    "edges": ("cell_size", "tag", "other_tag", "end_size", "distance"),
+    "solution": ("cell_size", "run", "field", "share"),
+    "directional": ("cell_size", "centre", "size", "axis"),
 }
 #: A new volume's extent as a share of the part's, along each axis.
 DEFAULT_SHARE = 0.4
 #: A new near-face region's distance, in base cells.
 DEFAULT_REACH = 2.0
 
-_LENGTHS = ("cell_size", "radius", "length", "distance")
-_VECTORS = ("centre", "size")
+_LENGTHS = ("cell_size", "radius", "inner_radius", "length", "distance", "end_size")
+#: A cylinder of no radius is a line, and one of no inner radius is not hollow. A sphere's radius is
+#: checked where its shape is read.
+_MAY_BE_ZERO = ("radius", "inner_radius")
+_VECTORS = ("centre", "size", "near_size", "far_size")
 
 NODE = ParamDef("refinement", "string", description="The refinement's id, path or name.")
 VALUES: tuple[ParamDef, ...] = (
     ParamDef("cell_size", "any", required=False, description="Wanted cell size: '0.5 [mm]'."),
     ParamDef("centre", "array", required=False, description="Volume centre: three lengths."),
     ParamDef("size", "array", required=False, description="Box: its three edge lengths."),
-    ParamDef("radius", "any", required=False, description="Sphere and cylinder: the radius."),
-    ParamDef("axis", "string", required=False, description="Cylinder: x, y or z."),
+    ParamDef(
+        "radius",
+        "any",
+        required=False,
+        description="Sphere and cylinder; a cylinder of 0 refines the cells its axis goes through.",
+    ),
+    ParamDef(
+        "inner_radius",
+        "any",
+        required=False,
+        description="Cylinder: nothing is refined inside it, so that it is a ring.",
+    ),
+    ParamDef(
+        "axis",
+        "string",
+        required=False,
+        description="x, y or z.",
+    ),
     ParamDef("length", "any", required=False, description="Cylinder: length along its axis."),
     ParamDef("tag", "string", required=False, description="Near: the boundary's tag (id or name)."),
-    ParamDef("distance", "any", required=False, description="Near: how far from the faces."),
+    ParamDef("distance", "any", required=False, description="Near, slab: how far it reaches."),
+    ParamDef("near_size", "array", required=False, description="Taper: size at its low end."),
+    ParamDef("far_size", "array", required=False, description="Taper: size at its high end."),
+    ParamDef("body", "string", required=False, description="Body: the part to refine inside."),
+    ParamDef("run", "string", required=False, description="Solution: a finished run's id."),
+    ParamDef("field", "string", required=False, description="Solution: its field, such as T."),
+    ParamDef("share", "number", required=False, description="Solution: 0.05 to 0.95."),
+    ParamDef(
+        "other_tag",
+        "string",
+        required=False,
+        description="Edges: only those the boundary shares with this one.",
+    ),
+    ParamDef(
+        "end_size", "any", required=False, description="Edges: the cell size at an edge's ends."
+    ),
 )
 
 
@@ -69,17 +109,19 @@ def _checked(project: Any, given: dict[str, Any]) -> dict[str, Any]:  # Any: Pro
     for name, raw in given.items():
         if raw is None:
             continue
-        if name in _LENGTHS and not _length(project, raw, name) > 0.0:
-            raise MeshInvalid(f"{name} must be greater than zero; got {raw!r}")
+        if name in _LENGTHS:
+            length = _length(project, raw, name)
+            if length < 0.0 or (length == 0.0 and name not in _MAY_BE_ZERO):
+                raise MeshInvalid(f"{name} must be greater than zero; got {raw!r}")
         if name in _VECTORS:
             if not isinstance(raw, list) or len(raw) != 3:
                 raise MeshInvalid(f"{name} expects three lengths (x, y, z); got {raw!r}")
             values = [_length(project, item, name) for item in raw]
-            if name == "size" and not all(v > 0.0 for v in values):
+            if name != "centre" and not all(v > 0.0 for v in values):
                 raise MeshInvalid(f"each edge of the box must be longer than zero; got {raw!r}")
         if name == "axis" and raw not in REFINEMENT_AXES:
             raise MeshInvalid(f"axis is one of {', '.join(REFINEMENT_AXES)}; got {raw!r}")
-        if name == "tag":
+        if name in ("tag", "other_tag"):
             tag = project.find(str(raw)) or next(
                 (n for n in project.nodes() if n.type == "tag" and n.name == raw), None
             )
@@ -89,6 +131,14 @@ def _checked(project: Any, given: dict[str, Any]) -> dict[str, Any]:  # Any: Pro
             if tag is None or tag.type != "tag":
                 raise MeshInvalid(f"no boundary or tag named or id'd {raw!r}")
             out[name] = tag.id
+            continue
+        if name == "body":
+            part = project.find(str(raw)) or next(
+                (n for n in project.nodes() if n.type == "part" and n.name == raw), None
+            )
+            if part is None or part.type != "part":
+                raise MeshInvalid(f"no part named or id'd {raw!r}")
+            out[name] = part.id
             continue
         out[name] = raw
     return out
@@ -156,7 +206,9 @@ def _centre_of(ctx: CommandContext, picked: list[Any]) -> list[float]:  # Any: J
     return [float(v) for v in middle]
 
 
-def _placed(project: Any, shape: str, given: dict[str, Any]) -> dict[str, Any]:  # Any: JSON
+def _placed(  # noqa: PLR0911 - one return per shape
+    project: Any, shape: str, given: dict[str, Any]
+) -> dict[str, Any]:  # Any: JSON
     """``given`` with what the shape still needs filled in from the part and the base size."""
     base = _base_size(project)
     out: dict[str, Any] = {"cell_size": 0.5 * base, **given}
@@ -167,6 +219,28 @@ def _placed(project: Any, shape: str, given: dict[str, Any]) -> dict[str, Any]: 
                 details={"code": "mesh.invalid", "parameter": "tag"},
             )
         out.setdefault("distance", DEFAULT_REACH * base)
+        return out
+    if shape == "solution":
+        if not out.get("run"):
+            raise MeshInvalid(
+                "name the finished run to follow: pass its id (mesh.adapt takes the current one)",
+                details={"code": "mesh.invalid", "parameter": "run"},
+            )
+        return out
+    if shape == "edges":
+        if "tag" not in out:
+            raise MeshInvalid(
+                "name the boundary whose edges get smaller cells: pass its tag",
+                details={"code": "mesh.invalid", "parameter": "tag"},
+            )
+        out.setdefault("distance", out["cell_size"])
+        return out
+    if shape == "body":
+        if "body" not in out:
+            raise MeshInvalid(
+                "name the part whose inside gets the smaller cells: pass its body",
+                details={"code": "mesh.invalid", "parameter": "body"},
+            )
         return out
     box = _domain_box(project)
     if box is None:
@@ -185,7 +259,18 @@ def _placed(project: Any, shape: str, given: dict[str, Any]) -> dict[str, Any]: 
         out.setdefault("radius", 0.5 * DEFAULT_SHARE * min(extent))
         return out
     axis = out.setdefault("axis", "xyz"[extent.index(max(extent))])
+    if shape == "directional":
+        out.setdefault("size", [DEFAULT_SHARE * e for e in extent])
+        return out
     along = "xyz".index(str(axis))
+    if shape == "slab":
+        out.setdefault("distance", DEFAULT_REACH * base)
+        return out
+    if shape == "taper":
+        out.setdefault("near_size", [0.5 * DEFAULT_SHARE * e for e in extent])
+        out.setdefault("far_size", [DEFAULT_SHARE * e for e in extent])
+        out.setdefault("length", DEFAULT_SHARE * extent[along])
+        return out
     out.setdefault("length", DEFAULT_SHARE * extent[along])
     out.setdefault("radius", 0.5 * DEFAULT_SHARE * min(extent[:along] + extent[along + 1 :]))
     return out
@@ -199,7 +284,8 @@ def _entry(project: Any, node: Any) -> dict[str, Any]:  # Any: Project, Node; JS
     shape = str(node.params.get("shape"))
     size = float(node.params["cell_size"].value)
     choice = level_for(_base_size(project), size) if size > 0.0 else None
-    tag = project.find(str(node.params.get("tag") or "")) if shape == "near" else None
+    held = str(node.params.get("tag") or "") if shape in ("near", "edges") else ""
+    tag = project.find(held) if held else None
     entry = {
         "id": node.id,
         "name": node.name,
@@ -247,8 +333,9 @@ def mesh_refine_add(
     Whatever is left out is placed on the part: a volume in its middle, at `centre`, or on the faces
     picked in `at`, covering part of it; a near-face region two base cells deep. Both start at half
     the base size. One undo step.
-    snappyHexMesh and the cfMesh types make every shape, Gmsh only `near`, blockMesh none; the
-    precheck and Generate name a region the chosen mesher cannot make.
+    The cfMesh types make every shape, snappyHexMesh all but taper, slab, edges and
+    solution, Gmsh only
+    `near`, blockMesh none; the precheck and Generate name a region the chosen mesher cannot make.
     """
     from stokes.mesh.refinements import refinement_nodes
     from stokes.model.commands import AddNode, Composite

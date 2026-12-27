@@ -7,33 +7,22 @@
  * card's), and one instance registers the three `create.*` actions so the palette reaches them.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import { findNode, useStore } from "../state/store";
-import type { Picked } from "../state/pick";
-import type { NodeSummary } from "../api/types";
+import { useStore } from "../state/store";
 import { Menu, type MenuItemSpec } from "../components/Menu";
 import { registerAction } from "./actions";
+import { startDirect } from "./directFeature";
 import { startSketch } from "./editOperation";
-import { CREATE_COMBINE_ACTION, CREATE_MODIFY_ACTION, CREATE_PATTERN_ACTION, CREATE_SHAPE_ACTION, CREATE_SKETCH_ACTION, CREATE_TRANSFORM_ACTION, SKETCHER_ID, createEntries, type CreateEntry } from "./createEntries";
-
-/** The picked bodies by family: implicit parts, and the rest (of which `meshBodies` are mesh-only). */
-export function pickFamilies(picked: Picked, tree: NodeSummary | null): { implicitBodies: number; otherBodies: number; meshBodies: number } {
-  let implicitBodies = 0;
-  let otherBodies = 0;
-  let meshBodies = 0;
-  for (const id of picked.bodies) {
-    const family = findNode(tree, id)?.params.family;
-    if (family === "implicit") implicitBodies++;
-    else otherBodies++;
-    if (family === "mesh") meshBodies++;
-  }
-  return { implicitBodies, otherBodies, meshBodies };
-}
+import { CREATE_COMBINE_ACTION, CREATE_MODIFY_ACTION, CREATE_PATTERN_ACTION, CREATE_SHAPE_ACTION, CREATE_SKETCH_ACTION, CREATE_TRANSFORM_ACTION, SKETCHER_ID, type CreateEntry } from "./createEntries";
+import { askForPick, useModelMode, withOnlyBody } from "./modelMode";
+import { modelEntries } from "./modelTools";
 
 function entriesNow(): CreateEntry[] {
-  const s = useStore.getState();
-  const built: Record<string, boolean> = {};
-  for (const [type, info] of Object.entries(s.operationTypes)) built[type] = info.built;
-  return createEntries({ ...pickFamilies(s.picked, s.tree), built });
+  return modelEntries(useModelMode.getState().mode, useStore.getState());
+}
+
+/** Whether pressing an entry does something: it is ready, or it can ask for the pick it lacks. */
+function usable(entry: CreateEntry): boolean {
+  return entry.enabled || entry.needs !== undefined || (entry.entries?.some(usable) ?? false);
 }
 
 export interface CreateMenu {
@@ -47,20 +36,26 @@ export function useCreateMenu({ registerActions = true }: { registerActions?: bo
   const picked = useStore((s) => s.picked);
   const tree = useStore((s) => s.tree);
   const operationTypes = useStore((s) => s.operationTypes);
-  const entries = useMemo(() => {
-    const built: Record<string, boolean> = {};
-    for (const [type, info] of Object.entries(operationTypes)) built[type] = info.built;
-    return createEntries({ ...pickFamilies(picked, tree), built });
-  }, [picked, tree, operationTypes]);
+  const pickMode = useStore((s) => s.pickMode);
+  const mode = useModelMode((s) => s.mode);
+  const setMode = useModelMode((s) => s.setMode);
+  const entries = useMemo(() => modelEntries(mode, { picked, pickMode, tree, operationTypes }), [mode, picked, pickMode, tree, operationTypes]);
 
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const [open, setOpen] = useState(false);
   const [sub, setSub] = useState<string | null>(null);
 
-  const choose = useCallback((entry: CreateEntry) => {
+  const choose = useCallback((asked: CreateEntry) => {
+    const entry = asked.enabled || asked.entries !== undefined ? asked : (withOnlyBody(asked) ?? asked);
     if (entry.entries !== undefined) {
       setSub(entry.id);
       setOpen(true);
+      return;
+    }
+    if (!entry.enabled) {
+      setOpen(false);
+      setSub(null);
+      askForPick(entry);
       return;
     }
     if ((entry.id === SKETCHER_ID || entry.tool !== undefined) && entry.enabled) {
@@ -72,6 +67,11 @@ export function useCreateMenu({ registerActions = true }: { registerActions?: bo
     if (entry.op !== undefined) {
       setOpen(false);
       setSub(null);
+      if (entry.id === "solid-patch") {
+        startSketch("circle", "imprint");
+        return;
+      }
+      if (startDirect(entry)) return;
       useStore.getState().openOperation(entry.op, entry.params);
     }
   }, []);
@@ -80,7 +80,7 @@ export function useCreateMenu({ registerActions = true }: { registerActions?: bo
   const show = useCallback((id: string | null, button?: HTMLElement | null) => {
     if (button) buttonRef.current = button as HTMLButtonElement;
     const entry = id === null ? null : (entriesNow().find((item) => item.id === id) ?? null);
-    if (entry !== null && !entry.enabled) {
+    if (entry !== null && !usable(entry)) {
       useStore.getState().pushToast("info", entry.why ?? "The pick does not fit this operation");
       return;
     }
@@ -110,13 +110,19 @@ export function useCreateMenu({ registerActions = true }: { registerActions?: bo
       out.push({
         id: entry.id,
         label: entry.entries !== undefined ? `${entry.label} ▸` : entry.label,
-        disabled: !entry.enabled,
-        hint: entry.enabled ? undefined : entry.why,
+        disabled: !usable(entry),
+        hint: entry.enabled || usable(entry) ? undefined : entry.why,
         onSelect: () => choose(entry),
       });
     }
+    if (group === undefined || group === null) {
+      out.push({ type: "separator", id: "mode-sep" });
+      out.push({ type: "heading", id: "mode-heading", label: "Tools make" });
+      out.push({ id: "mode-solid", label: "Exact solids", radio: true, checked: mode === "solid", onSelect: () => setMode("solid") });
+      out.push({ id: "mode-implicit", label: "Implicit bodies", radio: true, checked: mode === "implicit", onSelect: () => setMode("implicit") });
+    }
     return out;
-  }, [entries, sub, choose]);
+  }, [entries, sub, choose, mode, setMode]);
 
   const label = sub === null ? "Create" : (entries.find((entry) => entry.id === sub)?.label ?? "Create");
   return {

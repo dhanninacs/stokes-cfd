@@ -122,6 +122,34 @@ def from_settings(own: dict[str, Any]) -> TwoD | None:
     return TwoD(mode=mode, plane=plane, thickness=thickness, wedge_angle=angle)
 
 
+def swept_two_d(own: dict[str, Any], mesher: str) -> TwoD | None:
+    """The 2D settings for a cfMesh mesher, or None in 3D. Only its swept type makes a 2D mesh:
+    the others would fill the slab with cells of their own height."""
+    two = from_settings(own)
+    if two is None:
+        return None
+    if mesher != "swept" or two.axisymmetric:
+        what = "axisymmetric 2D is built for blockMesh only" if two.axisymmetric else ""
+        raise MeshInvalid(
+            what
+            or "of the cfMesh types only the swept one makes a 2D mesh; choose it, "
+            "snappyHexMesh or blockMesh",
+            details={"code": "mesh.two_d_unsupported", "mesher": mesher},
+        )
+    if two.thickness > 0:
+        raise MeshInvalid(
+            "a swept 2D mesh is as thick as its body; set the 2D thickness to 0",
+            details={"code": "mesh.invalid", "parameter": "thickness"},
+        )
+    return two
+
+
+def across(two: TwoD, bbox: Any) -> dict[str, Any]:
+    """The record of a 2D mesh as thick as its body."""
+    n = two.normal
+    return {**two.record(), "thickness": float(bbox[n + 3]) - float(bbox[n])}
+
+
 def from_record(record: dict[str, Any] | None) -> TwoD | None:
     """The inverse of `TwoD.record`; None for an empty record (3D)."""
     if not record:

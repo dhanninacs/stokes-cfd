@@ -120,6 +120,7 @@ def _start_fields(snap: Any) -> dict[str, Any]:  # Any: a SolveSnapshot
 
 @command(
     "run.start",
+    primary=True,  # a step a case is built from
     params=(
         ParamDef(
             "host", "string", required=False, description="The host; default: the settings' own."
@@ -673,6 +674,7 @@ def _reused_reply(record: Any) -> dict[str, Any]:  # Any: a RunRecord
 
 @command(
     "run.status",
+    primary=True,  # a step a case is built from
     params=(
         ParamDef("run", "string", required=False, description="The run; default: the current one."),
     ),
@@ -815,10 +817,19 @@ def run_monitors(ctx: CommandContext, run: str | None = None) -> dict[str, Any]:
     job holds now, including while the run is going.
     """
     from stokes.api.commands.results_streams import monitor_patch, monitor_sign, opening_of
+    from stokes.errors import StokesError
     from stokes.run.monitors import is_table, is_user_table, monitor_name
 
     found, runner = _run_host(ctx, run)
-    reply = runner.call("job.outputs", job=found.job, timeout=60.0)
+    # **A job the host has cleaned away is an answer, not an error**: an old run keeps its record
+    # and its extracted fields, so Results opens it and only the tables are gone (`gone: true`).
+    gone = False
+    try:
+        reply = runner.call("job.outputs", job=found.job, timeout=60.0)
+    except StokesError as exc:
+        if exc.code != "agent.not_found":
+            raise
+        reply, gone = None, True
     files = reply.get("files") if isinstance(reply, dict) else None
     openings = opening_of(ctx.session.require_project())
     sizes = {
@@ -843,7 +854,7 @@ def run_monitors(ctx: CommandContext, run: str | None = None) -> dict[str, Any]:
                 "sign": monitor_sign(name, openings),
             }
         )
-    return {"run": found.id, "monitors": monitors}
+    return {"run": found.id, "monitors": monitors, **({"gone": True} if gone else {})}
 
 
 def _user_entry(record: dict[str, Any], sizes: dict[str, int]) -> dict[str, Any]:

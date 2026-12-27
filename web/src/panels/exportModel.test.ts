@@ -5,7 +5,6 @@ import type { ResultsView } from "./fieldsModel";
 import {
   DEFAULT_EXPORT,
   EXPORT_KEY,
-  EXPORT_TICKS,
   MAX_PIXELS,
   PNG_KEYWORD,
   PNG_SIGNATURE,
@@ -179,7 +178,7 @@ describe("sidecar", () => {
 
   it("is the default look for a view that predates the legend settings", () => {
     const s = buildSidecar(EXPORT_VIEW, CAMERA, DEFAULT_EXPORT, px).stokes;
-    expect([s.map, s.reverse, s.bands, s.legend.format, s.legend.placement]).toEqual(["viridis", false, 0, "auto", "right"]);
+    expect([s.map, s.reverse, s.bands, s.legend.format, s.legend.placement]).toEqual(["auto", false, 0, "auto", "right"]);
     expect(s.range).toEqual({ min: -20, max: 80, locked: false });
   });
 
@@ -458,12 +457,12 @@ describe("layout", () => {
 describe("layout input from a view", () => {
   const px = { w: 3000, h: 1800, unit: 2, clamped: false };
 
-  it("reads the placement, the heading and the six ticks from the view", () => {
+  it("reads the placement, the heading and the legend's own labels from the view", () => {
     const input = layoutInputOf({ ...EXPORT_VIEW, view: { ...VIEW, placement: "bottom", format: "fixed", digits: 1 } }, DEFAULT_EXPORT, px);
     expect(input.placement).toBe("bottom");
     expect(input.legendTitle).toBe("p (Pa)");
     expect(input.labels).toEqual(["80.0", "60.0", "40.0", "20.0", "0.0", "-20.0"]);
-    expect(input.labels).toHaveLength(EXPORT_TICKS);
+    expect(input.labelsAt).toEqual([1, 0.8, 0.6, 0.4, 0.2, 0]);
     expect(input.unit).toBe(2);
     expect(input.legend).toBe(true);
   });

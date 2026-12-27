@@ -171,3 +171,63 @@ def test_an_unknown_device_is_refused_before_the_running_preview_stops(
         "device": "Vulkan:Nothing"
     }
     assert stopped == []
+
+
+class _StalledGpu:
+    """A device whose reads never come back, as when another program holds the GPU: the map's
+    promise is never settled. Records the staging buffers it hands out."""
+
+    class BufferUsage:
+        COPY_DST, MAP_READ = 1, 2
+
+    class MapMode:
+        READ = 1
+
+    def __init__(self) -> None:
+        import threading
+        from types import SimpleNamespace
+
+        self.made: list[Any] = []
+        self.queue = SimpleNamespace(submit=lambda _buffers: None)
+        self._event = threading.Event()  # never set
+
+    def create_buffer(self, size: int, usage: int) -> Any:
+        from types import SimpleNamespace
+
+        event = self._event
+        buffer = SimpleNamespace(
+            size=size,
+            destroyed=False,
+            map_async=lambda _mode: SimpleNamespace(_thread_event=event),
+        )
+
+        def destroy() -> None:
+            buffer.destroyed = True
+
+        buffer.destroy = destroy
+        self.made.append(buffer)
+        return buffer
+
+    def create_command_encoder(self) -> Any:
+        from types import SimpleNamespace
+
+        return SimpleNamespace(copy_buffer_to_buffer=lambda *_a: None, finish=lambda: None)
+
+
+def test_a_read_the_gpu_never_answers_fails_instead_of_hanging(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """wgpu's own read waits for ever; a GPU held by another program kept a Fast test's read
+    waiting 21 minutes. The read gives up after ``READ_TIMEOUT`` and lets its staging buffer go."""
+    import time
+    from types import SimpleNamespace
+
+    gpu = _StalledGpu()
+    monkeypatch.setattr(device_module, "_wgpu", lambda: gpu)
+    monkeypatch.setattr(device_module, "READ_TIMEOUT", 0.2)
+    started = time.monotonic()
+    with pytest.raises(FastUnavailable, match="did not answer") as caught:
+        device_module.read_buffer(gpu, SimpleNamespace(size=64))
+    assert time.monotonic() - started < 5.0
+    assert caught.value.details["reason"] == "gpu_stalled"
+    assert [b.destroyed for b in gpu.made] == [True]

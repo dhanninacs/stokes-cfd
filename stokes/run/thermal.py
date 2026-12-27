@@ -42,7 +42,7 @@ def thermal_values(  # noqa: PLR0911 - one return per condition kind
 
     ``params`` is the boundary node's parameters, or `None` for a patch no boundary holds.
     """
-    if kind in ("symmetry", "empty", "wedge"):  # constraint patches carry no thermal
+    if kind in ("symmetry", "empty", "wedge", "cyclic"):  # constraint patches carry no thermal
         return {}
     if params is None or kind == "unassigned":
         return {"thermal": "zeroGradient"}

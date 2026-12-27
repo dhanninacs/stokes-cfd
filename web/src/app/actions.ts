@@ -372,6 +372,8 @@ export const ACTIONS: readonly ActionSpec[] = [
   spec("study.export", "Export the design table as CSV"),
   // Meshing (ADR-0024, T-211b): no default chord; panels/meshRun.ts installs the handler when the app loads. It says why when it cannot run, as the Prepare entries do.
   spec("mesh.generate", "Generate mesh"),
+  // compare/SideBySide.tsx registers the handler.
+  spec("compare.open", "See two meshes or runs side by side", { group: "view", enabled: needProject }),
   // The guided-meshing stepper's chords (brief M-502): between the nine tasks. panels/MeshStepper
   // registers the handlers, reading the same tasks reply the stepper draws.
   spec("mesh.task.next", "Move to the next meshing task"),

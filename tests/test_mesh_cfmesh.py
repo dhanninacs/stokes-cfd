@@ -84,7 +84,9 @@ def test_the_catalogue_names_the_fluent_cell_families_and_how_cores_are_spent() 
     assert by_id["cfmesh"]["output_structures"] == ["hex-dominant"]
     assert by_id["snappy"]["parallel"] == "mpi"
     assert by_id["blockmesh"]["parallel"] == "serial"
-    assert all(by_id[m]["parallel"] == "threads" for m in CFMESH_MESHERS)
+    # One regular grid is made in a moment, on one core (ADR-0070)
+    assert by_id["structured"]["parallel"] == "serial"
+    assert all(by_id[m]["parallel"] == "threads" for m in CFMESH_MESHERS if m != "structured")
     # The cfMesh fills mesh a part's own volume only, for now.
     assert all(by_id[m]["domains"] == ["part"] for m in CFMESH_MESHERS)
     assert by_id["gmsh"]["built"] is True and by_id["gmsh"]["why"]
@@ -128,13 +130,14 @@ def test_first_height_mode_caps_the_first_layer() -> None:
     assert "maxFirstLayerThickness 0.0002;" in text
 
 
-def test_the_tet_type_refuses_layers_by_name() -> None:
-    with pytest.raises(MeshInvalid) as caught:
-        cfmesh.write(snap("cfmesh_tet", layer_counts={"walls": 3}))
-    assert caught.value.details["code"] == "mesh.layers_unsupported"
-    assert "poly-hexcore" in str(caught.value)
-    # With no layers the tet type writes normally.
-    assert "system/meshDict" in cfmesh.write(snap("cfmesh_tet"))
+def test_the_tet_type_grows_layers_with_stokesmesh() -> None:
+    """It was refused until ADR-0070: cfMesh left unused points behind. The snapshot marks the
+    request, so a host without StokesMesh is told before the job starts."""
+    from stokes.mesh.controls import programs_for
+
+    layered = snap("cfmesh_tet", layer_counts={"walls": 3}, controls={"layered_tetrahedra": True})
+    assert "nLayers" in cfmesh.write(layered)["system/meshDict"]
+    assert programs_for("cfmesh_tet", layered.controls) == ("stokesmesh",)
 
 
 def test_an_absurd_layer_value_from_a_loaded_project_is_refused() -> None:
@@ -504,8 +507,9 @@ def test_the_estimate_scales_by_the_measured_cell_type_factor() -> None:
     assert "this cell type" not in base["method"]
 
 
-def test_the_precheck_blocks_tet_layers_before_generate(home: Path) -> None:
+def test_a_layered_tet_mesh_asks_for_stokesmesh(home: Path) -> None:
     from stokes.geometry.store import GeometryStore
+    from stokes.mesh.snapshot import snapshot_for
     from tests.test_project_save_as_portability import box, write_brep
 
     source = write_brep(box(10.0, 20.0, 30.0), home / "part.brep")
@@ -513,15 +517,16 @@ def test_the_precheck_blocks_tet_layers_before_generate(home: Path) -> None:
     session.execute("project.new", name="demo")
     part_id = str(session.execute("geometry.import", path=str(source), units="mm")["id"])
     assert GeometryStore.of(session).wait(part_id, timeout=180), "the import did not finish"
-    session.execute(
-        "mesh.configure", mesher="cfmesh_tet", values={"domain_part": part_id, "layers": 3}
-    )
-    codes = [f["code"] for f in session.execute("mesh.precheck")["findings"]]
-    assert "mesh.layers_unsupported" in codes
-    session.execute("mesh.configure", values={"layers": 0})
-    assert "mesh.layers_unsupported" not in [
-        f["code"] for f in session.execute("mesh.precheck")["findings"]
-    ]
+    settings = session.require_project().find
+    for layers, want in ((0, {}), (3, {"layered_tetrahedra": True})):
+        session.execute(
+            "mesh.configure",
+            mesher="cfmesh_tet",
+            values={"domain_part": part_id, "layers": layers},
+        )
+        node = settings(SETTINGS_PATH)
+        assert node is not None
+        assert snapshot_for(session, node).controls == want
     assert session.execute("mesh.estimate")["ok"] is True
 
 
@@ -559,14 +564,17 @@ def test_the_catalogue_says_which_meshers_grow_layers() -> None:
         "blockmesh": False,
         "snappy": True,
         "cfmesh": True,
-        "cfmesh_tet": False,
+        "cfmesh_tet": True,  # with StokesMesh (ADR-0070)
         "cfmesh_poly": True,
         "polyhex": True,
+        "swept": True,
+        "structured": True,
         "gmsh": True,  # prism layers along the wall normals (ADR-0043)
+        "filled": True,  # from its surface mesh (ADR-0072)
+        "file": False,  # an imported mesh keeps the layers it was made with
     }
     for spec in MESHERS:
         if spec.built and not spec.layers:
             assert spec.layers_why, f"{spec.id} grows no layers and does not say why"
         assert spec.to_json()["layers"] is spec.layers
-    assert {"cfmesh_tet"} == cfmesh.NO_LAYERS
     assert not grows_layers("no_such_mesher")

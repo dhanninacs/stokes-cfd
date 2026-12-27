@@ -65,6 +65,7 @@ import math
 import os
 import re
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -84,6 +85,7 @@ from stokes_agent.derived import (  # noqa: E402 - after the logger, as the modu
     VOLUME_FIELDS,
     radiative_flux,
 )
+from stokes_agent.turned import SIDES, lay_on_drawn, turn_at  # noqa: E402 - the same
 
 #: `bytes[8]`, so the file starts with a readable tag and the version is in the name.
 MAGIC = b"STKMSH1\0"
@@ -216,6 +218,18 @@ SOLVER_ENGINES: dict[str, str] = {
     "fluid": ENERGY_ENGINE,
     "multicomponentFluid": SPECIES_ENGINE,
     "incompressibleVoF": FREE_SURFACE_ENGINE,
+}
+
+
+#: The GPU programs that run one of those solvers with no `-solver` on their line (ADR-0062 M4):
+#: their cases write the same fields in the same units, so their results are read the same way.
+#: gpuSpeciesFoam (ADR-0062 M4b) writes the species engine's fields, so they are discovered as
+#: its are. gpuAdjointFoam is not here: like `adjointShapeOptimisationFoam` it names no solver,
+#: and its fields are the incompressible ones, which is what "no engine" reads.
+GPU_PROGRAM_ENGINES: dict[str, str] = {
+    "gpuFluidFoam": ENERGY_ENGINE,
+    "gpuVoFFoam": FREE_SURFACE_ENGINE,
+    "gpuSpeciesFoam": SPECIES_ENGINE,
 }
 
 
@@ -439,6 +453,9 @@ def engine_of_steps(steps: Any) -> str | None:
             # A multi-region case (ADR-0042): every fluid region is an `of14.fluid` case, and the
             # whole-mesh fields the merge wrote are its `U`, `p` in Pa and `T` in K.
             return ENERGY_ENGINE
+        if isinstance(argv, list) and argv and argv[0] in GPU_PROGRAM_ENGINES:
+            # ADR-0062 M4: these take no `-solver`; the program is the solver.
+            return GPU_PROGRAM_ENGINES[str(argv[0])]
         if not isinstance(argv, list) or not argv or argv[0] != "foamRun":
             continue
         for index, item in enumerate(argv[:-1]):
@@ -779,11 +796,16 @@ def pack_fields(
     units: dict[str, str] | None = None,
     volume: dict[str, tuple[float, float]] | None = None,
     times: list[float] | None = None,
+    turn: dict[str, Any] | None = None,
 ) -> tuple[bytes, dict[str, Any]]:
     """The field artifact's bytes and header from already-computed arrays. **Pure numpy, no VTK.**
 
     ``times`` is every time the case has written (the reader's own list), so a client can offer
     the others; None writes no `times` key, which is what a plane or iso cut packs.
+
+    ``turn`` is how far a sliding mesh has turned by then and which patches turned with it
+    (`turned.turn_at`), written as the header's `turn`: the patches' points are the mesh job's, from
+    before it turned.
 
     ``units`` is the header's unit table; None means the incompressible `FIELD_UNITS`, and an
     energy job passes `units_for("of14.fluid")` so `p` is labelled Pa and `T` K.
@@ -813,6 +835,7 @@ def pack_fields(
         "time": float(time),
         "units": dict(FIELD_UNITS if units is None else units),
         "patches": [],
+        **({} if turn is None else {"turn": turn}),
     }
     if volume is not None:
         header["volume"] = _volume_table(volume)
@@ -1715,12 +1738,30 @@ def default_plane(reader: Any) -> dict[str, Any]:
     return {"origin": origin, "normal": normal}
 
 
+def _onto_drawn(
+    surfaces_header: dict[str, Any],
+    patches: list[dict[str, Any]],
+    turn: dict[str, Any] | None,
+    drawn: Callable[[], dict[str, np.ndarray]] | None,
+    fields: tuple[str, ...],
+) -> None:
+    """The patches as the artifact has them: a turned mesh's laid on the drawn surfaces (after the
+    wall fields, which are read off the mesh where it is by then); each one's fields in order."""
+    if turn is not None:
+        if drawn is not None:
+            lay_on_drawn(patches, drawn(), turn)
+        _check_patch_order(surfaces_header, patches)
+    for patch in patches:
+        patch["fields"] = _order_fields(patch["fields"], fields)
+
+
 def extract_fields(
     case_dir: Path,
     surfaces_header: dict[str, Any],
     slice_plane: dict[str, Any] | None,
     engine: str | None = None,
     time: float | None = None,
+    drawn: Callable[[], dict[str, np.ndarray]] | None = None,
 ) -> tuple[bytes, dict[str, Any]]:
     """The `STKFLD1` artifact for a case: one value per patch vertex, plus one cut plane.
 
@@ -1729,6 +1770,9 @@ def extract_fields(
 
     ``engine`` picks the fields and units (`fields_for`, `units_for`): None or the incompressible
     engine reads `U` and kinematic `p`; `of14.fluid` reads `U`, absolute `p` in Pa and `T` in K.
+
+    ``drawn`` reads the points of the surfaces artifact by patch, asked for only by a case whose
+    mesh turned (`stokes_agent.turned`), whose own points are elsewhere by then.
 
     `surfaces_header` is the surfaces artifact's header for the same mesh. It is **the authority on
     patch order and point counts** — the fields are not allowed to disagree, and
@@ -1791,13 +1835,14 @@ def extract_fields(
             "artifact's"
         )
 
+    turn = turn_at(case_dir, time)
     patches: list[dict[str, Any]] = []
     patch_triangles: dict[str, np.ndarray] = {}
     for index in range(boundary.GetNumberOfBlocks()):
         block = boundary.GetBlock(index)
         meta = boundary.GetMetaData(index)
         name = str(meta.Get(_name_key())) if meta is not None else f"patch{index}"
-        if block is None or block.GetNumberOfPoints() == 0:
+        if block is None or block.GetNumberOfPoints() == 0 or (turn and name in SIDES):
             continue
         positions = np.asarray(vtk_to_numpy(block.GetPoints().GetData()), dtype="float32")
         if positions.size % 3:
@@ -1815,23 +1860,20 @@ def extract_fields(
             offsets, polys = _poly_arrays(block)
             patch_triangles[name] = triangulate_fan(offsets, polys)
 
-    _check_patch_order(surfaces_header, patches)
+    if turn is None:
+        _check_patch_order(surfaces_header, patches)
     if engine != EXTERNAL_ENGINE:
         _add_wall_fields(case_dir, engine, time, patches, patch_triangles)
-    for patch in patches:
-        patch["fields"] = _order_fields(patch["fields"], fields)
+    _onto_drawn(surfaces_header, patches, turn, drawn, fields)
 
     # **`slice_plane is None` means the default plane, not "no slice".** The brief says so: the
     # caller that wants no plane at all passes `{"slice": false}` at the method level (T-216's
     # business), and this function always cuts one. A caller that wanted the plane omitted would
     # otherwise silently get fields with no slice section and no way to tell that from a failure.
-    plane = slice_plane
-    if plane is not None and "origin" in plane and "normal" in plane:
-        origin = [float(v) for v in plane["origin"]]
-        normal = [float(v) for v in plane["normal"]]
-    else:
+    chosen = slice_plane
+    if chosen is None or not {"origin", "normal"} <= set(chosen):
         chosen = default_plane(open_case(case_dir, patches=False, internal=True, fields=fields))
-        origin, normal = chosen["origin"], chosen["normal"]
+    origin, normal = ([float(v) for v in chosen[key]] for key in ("origin", "normal"))
     slice_ = cut_slice(case_dir, origin, normal, time, engine=engine)
     # **The volume's range rides on the slice's reader**, which has already read the internal mesh
     # at this time: no second read, and the desktop never opens the case (ADR-0026 amendment 2).
@@ -1841,7 +1883,7 @@ def extract_fields(
         names = {name for patch in patches for name in patch["fields"]}
         names |= set(slice_.get("fields") or {})
         units = case_units(case_dir, time, sorted(names))
-    return pack_fields(patches, slice_, time, units, volume=volume, times=times)
+    return pack_fields(patches, slice_, time, units, volume=volume, times=times, turn=turn)
 
 
 def cut_slice(

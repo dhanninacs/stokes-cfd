@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import re
 from pathlib import Path
 from typing import Any
 
@@ -437,6 +438,179 @@ def test_each_zone_is_the_dictionary_openfoam_reads() -> None:
     from stokes_agent.lint import lint_text
 
     assert not [f for path, text in files.items() for f in lint_text(path, text)]
+
+
+def test_a_heat_exchanger_is_a_source_over_its_cells(tmp_path: Path) -> None:
+    from stokes_agent.jobs import wants_exchanger
+
+    core = ZoneCase("core", "heat_exchanger", "in_core", conductance=2.5e6, other_temperature=350.0)
+    files, _steps = case(flow("of14.fluid", zones=(core,)))
+    text = squeezed(files["constant/fvModels"])
+    assert "zone_core { type heatTransfer; cellZone in_core; semiImplicit yes; Ta 350.0;" in text
+    assert "heatTransferCoefficientModel constant; htc 2500000.0;" in text
+    (tmp_path / "constant").mkdir()
+    (tmp_path / "constant/fvModels").write_text(files["constant/fvModels"])
+    assert wants_exchanger("foamRun", tmp_path) and not wants_exchanger("checkMesh", tmp_path)
+    with pytest.raises(CompileInvalid, match="conductance"):
+        case(flow("of14.fluid", zones=(dataclasses.replace(core, conductance=None),)))
+    with pytest.raises(CompileUnsupported, match="core"):
+        case(flow(zones=(core,)))  # no temperature is solved
+    from stokes.run.zones import prune
+
+    held = dataclasses.asdict(flow(zones=(BLOCK,)))
+    prune(held)
+    assert "conductance" not in held["zones"][0], "a run without one keeps its basis"
+
+
+def test_a_heat_exchangers_conductance_from_its_effectiveness(
+    duct: tuple[Session, dict[str, str]],
+) -> None:
+    from stokes.run.zones import conductance_of
+
+    session, ids = duct
+    made = session.execute(
+        "zone.create",
+        kind="heat_exchanger",
+        body=ids["block"],
+        given="effectiveness",
+        effectiveness=0.6321205588,
+        rated_flow="0.2 [kg/s]",
+    )
+    assert "rated_flow" in made["uses"] and "conductance" not in made["uses"]
+    node = session.require_project().get(made["id"])
+    assert conductance_of(node, 4180.0) == pytest.approx(0.2 * 4180.0)  # NTU = 1
+    session.execute("zone.set", zone=made["id"], given="conductance", conductance="250 [W/K]")
+    assert conductance_of(node, 4180.0) == 250.0
+    with pytest.raises(ValidationError, match="below 1"):
+        session.execute("zone.set", zone=made["id"], effectiveness=1.0)
+
+
+def test_a_heat_exchanger_whose_other_side_changes_temperature(
+    duct: tuple[Session, dict[str, str]],
+) -> None:
+    """The heat to a side that stays at its inlet temperature is made the exchanger's own."""
+    import math
+
+    from stokes.run.zones import conductance_of, effectiveness
+
+    # Kays and London's tables: NTU 2, equal capacities and a quarter
+    assert effectiveness(2.0, 1.0, "crossflow") == pytest.approx(0.614, abs=0.005)
+    assert effectiveness(2.0, 0.25, "crossflow") == pytest.approx(0.809, abs=0.01)
+    assert effectiveness(2.0, 1.0, "counterflow") == pytest.approx(2 / 3)
+    assert effectiveness(2.0, 0.5, "counterflow") == pytest.approx(0.775, abs=0.001)
+    session, ids = duct
+    values = {"conductance": "400 [W/K]", "other_flow": "0.1 [kg/s]"}
+    plain = session.execute("zone.create", kind="heat_exchanger", body=ids["block"])
+    assert plain["uses"] == ["conductance", "other_temperature", "other_flow"]
+    session.execute("node.remove", node=plain["id"])
+    made = session.execute("zone.create", kind="heat_exchanger", body=ids["block"], **values)
+    assert made["uses"][3:] == ["other_specific_heat", "arrangement", "rated_flow"]
+    assert "rated flow" in made["problem"], "the other side's flow needs this one's"
+    session.execute("zone.set", zone=made["id"], rated_flow="0.05 [kg/s]")
+    node = session.require_project().get(made["id"])
+    here, there = 0.05 * 1000.0, 0.1 * 4180.0
+    share = effectiveness(400.0 / here, here / there, "crossflow")
+    passed = 1.0 - math.exp(-conductance_of(node, 1000.0) / here)
+    assert passed * here == pytest.approx(share * min(here, there))
+    session.execute("zone.set", zone=made["id"], other_flow="1000 [kg/s]")
+    assert conductance_of(node, 1000.0) == pytest.approx(400.0, rel=0.01), "it hardly changes"
+    session.execute("zone.set", zone=made["id"], other_flow="0.001 [kg/s]")
+    small = (1.0 - math.exp(-conductance_of(node, 1000.0) / here)) * here
+    assert small == pytest.approx(0.001 * 4180.0, rel=0.01), "no more than the coolant can carry"
+
+
+def sliding_flow(**changes: Any) -> SolveSnapshot:
+    zone = dataclasses.replace(ROTOR, sliding=True)
+    walls = tuple(
+        dataclasses.replace(p, moves=True) if p.name == "blades" else p for p in flow().patches
+    )
+    timed = {"transient": True, "delta_t": 1e-4, "end_time": 0.1}
+    return flow(**{"zones": (zone,), "patches": walls, **timed, **changes})
+
+
+def test_a_sliding_zones_mesh_is_cut_coupled_and_turned() -> None:
+    from stokes_agent import jobs
+    from stokes_agent.flags import ARGV_PATTERNS, PINNED_ARGV
+    from stokes_agent.lint import lint_text
+
+    files, steps = case(sliding_flow(cores=4))
+    assert "constant/MRFProperties" not in files, "the mesh turns, so the frame does not"
+    motion = squeezed(files["constant/dynamicMeshDict"])
+    assert "type solidBody; cellZone in_rotor;" in motion
+    assert "origin (0 0 0.1); axis (0 0 1); omega 157.0 [rad/s];" in motion
+    cut = squeezed(files["system/createBafflesDict"])
+    assert "type faceZone; zoneName in_rotor;" in cut and "name slide_inside; type patch;" in cut
+    velocity = squeezed(files["0/U"])
+    assert "blades { type movingWallVelocity;" in velocity
+    assert "slide_outside { type movingWallSlipVelocity;" in velocity
+    for name in ("0/U", "0/p"):
+        assert "nonConformalCyclic { type nonConformalCyclic; }" in squeezed(files[name])
+    solution = squeezed(files["system/fvSolution"])
+    assert "correctMeshPhi yes;" in solution and "MeshPhi {" in solution
+    # Cut and coupled before it is split over the cores
+    assert [s["argv"][0] for s in steps] == [
+        "createBaffles",
+        "splitBaffles",
+        "createNonConformalCouples",
+        "decomposePar",
+        "foamRun",
+        "reconstructPar",
+    ]
+    for step in steps[:3]:
+        program, *rest = step["argv"]
+        assert program in jobs.ALLOWED_UTILITIES and program in jobs.MESHERS
+        if program in PINNED_ARGV:
+            assert tuple(rest) == PINNED_ARGV[program]
+        else:
+            assert any(re.fullmatch(p, " ".join(rest)) for p in ARGV_PATTERNS[program])
+    assert not [f for path, text in files.items() for f in lint_text(path, text)]
+
+
+def test_a_sliding_rotor_alone_drives_a_turbulent_flow() -> None:
+    patches = tuple(p for p in sliding_flow().patches if p.name == "blades")
+    files, _steps = case(sliding_flow(patches=patches, turbulence="kOmegaSST"))
+    assert "slide_inside { type zeroGradient; }" in squeezed(files["0/k"])
+    assert "nonConformalError { type nonConformalError; }" in squeezed(files["0/nut"])
+
+
+def test_the_agent_loads_the_library_a_turning_mesh_needs(tmp_path: Path) -> None:
+    from stokes_agent.jobs import wants_moving_mesh
+
+    files, _steps = case(sliding_flow())
+    (tmp_path / "constant").mkdir()
+    assert not wants_moving_mesh("foamRun", tmp_path)
+    (tmp_path / "constant/dynamicMeshDict").write_text(files["constant/dynamicMeshDict"])
+    assert wants_moving_mesh("foamRun", tmp_path)
+    assert not wants_moving_mesh("checkMesh", tmp_path)
+
+
+def test_a_frozen_rotors_basis_does_not_know_of_sliding() -> None:
+    from stokes.run.zones import prune
+
+    held = dataclasses.asdict(flow(zones=(ROTOR,)))
+    prune(held)
+    assert "sliding" not in held["zones"][0]
+    held = dataclasses.asdict(sliding_flow())
+    prune(held)
+    assert held["zones"][0]["sliding"] is True
+
+
+@pytest.mark.parametrize(
+    ("changes", "says"),
+    [
+        ({"transient": False}, "make the run transient"),
+        ({"engine": "of14.fluid"}, "only the OpenFOAM 14 incompressible engine"),
+        (
+            {"zones": tuple(dataclasses.replace(ROTOR, name=n, sliding=True) for n in ("a", "b"))},
+            "both slide",
+        ),
+    ],
+)
+def test_a_sliding_mesh_is_refused_where_it_was_not_solved(
+    changes: dict[str, Any], says: str
+) -> None:
+    with pytest.raises(CompileUnsupported, match=says):
+        case(sliding_flow(**changes))
 
 
 def test_a_porous_region_names_its_cells_first() -> None:

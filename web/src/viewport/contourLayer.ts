@@ -20,6 +20,7 @@ import { parseGeometry } from "./geometry";
 import { isoTint } from "./isoLayer";
 import { NO_CONTOURS_DRAWN, contourKey, type ContoursDrawn } from "./contourLayerModel";
 import type { PartStyle, SceneManager } from "./scene";
+import { withSmoothNormals } from "./smoothNormals";
 
 export type ContourScene = Pick<SceneManager, "setSource" | "removeSource" | "hasSource" | "setSourceVertexTint" | "setSourceStyle">;
 
@@ -90,7 +91,7 @@ export class ContourLayer {
             if (answer.kind === "empty") drawn.empty += 1;
             else drawn.failed += 1;
           } else {
-            const groups = parseGeometry(answer.bytes).groups;
+            const groups = withSmoothNormals(parseGeometry(answer.bytes).groups);
             const source = contourSource(index);
             if (this.scene.hasSource(source)) this.scene.removeSource(source);
             this.scene.setSource(source, groups, groups.map(() => `Contour ${set.field} = ${value}`), this.styleOf(set));

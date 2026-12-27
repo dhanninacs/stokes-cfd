@@ -12,7 +12,7 @@ If contributions are accepted, they follow the repository's own rules:
   dependency allow-list, no third-party IP, API first, headless core) apply to every change.
 - Coding, testing and workflow standards are in `docs/engineering/`.
 - Every gate in `CLAUDE.md` §9 must pass: ruff, mypy, pytest, `tools/check_forbidden_imports.py`,
-  `tools/check_ip.py`, `tools/audit_licenses.py` and pip-audit.
+  `tools/check_ip.py`, `tools/audit_licenses.py` and `tools/audit_vulnerabilities.py`.
 - Commits use conventional commit messages; user-visible changes add a line to `CHANGELOG.md`.
 
 <!-- Owner to decide: contributor licence terms (for example a CLA or a DCO sign-off), since the

@@ -150,6 +150,12 @@ GPU_CHEMISTRY_LIBRARY = "libgpuChemistry"
 GPU_AMG_LIBRARY = "libgpuAMGSolvers"
 #: gpuSimpleFoam (FoamWin win.13+, ADR-0054), beside its gpuSimple.dll.
 GPU_SIMPLE = "gpuSimpleFoam"
+#: gpuPimpleFoam (ADR-0061), its transient build, beside the same gpuSimple.dll.
+GPU_PIMPLE = "gpuPimpleFoam"
+#: gpuFluidFoam and gpuVoFFoam (ADR-0062), the buoyant and two-phase builds, beside the same
+#: gpuSimple.dll. No FoamWin release is known to ship them; they are found when one does.
+#: gpuSpeciesFoam and gpuAdjointFoam (ADR-0062 M4b) are found the same way.
+GPU_SIBLINGS = ("gpuFluidFoam", "gpuVoFFoam", "gpuSpeciesFoam", "gpuAdjointFoam")
 
 
 def _gpu_build(appbin: Path, tools: dict[str, str], listed: object = None) -> list[str]:
@@ -188,12 +194,40 @@ def _gpu_build(appbin: Path, tools: dict[str, str], listed: object = None) -> li
     )
     if has_simple:
         tools[GPU_SIMPLE] = str(simple)
+    # **gpuPimpleFoam** (ADR-0061): the transient build, calling the same library.
+    pimple = folder / "gpuPimpleFoam.exe"
+    has_pimple = (
+        bool(cuda)
+        and _directly_in(pimple, folder)
+        and _directly_in(folder / "gpuSimple.dll", folder)
+    )
+    if has_pimple:
+        tools[GPU_PIMPLE] = str(pimple)
+    # **gpuFluidFoam and gpuVoFFoam** (ADR-0062): found the same way, beside the same library.
+    has_sibling = False
+    for name in GPU_SIBLINGS:
+        program = folder / f"{name}.exe"
+        if (
+            bool(cuda)
+            and _directly_in(program, folder)
+            and _directly_in(folder / "gpuSimple.dll", folder)
+        ):
+            tools[name] = str(program)
+            has_sibling = True
     # **GPU chemistry for the species engine** (ADR-0053): libgpuChemistry.dll beside gpuchem.dll.
     chemistry = folder / "libgpuChemistry.dll"
     has_chemistry = _directly_in(chemistry, folder) and _directly_in(folder / "gpuchem.dll", folder)
     if has_chemistry:
         tools[GPU_CHEMISTRY_LIBRARY] = str(chemistry)
-    if not (has_exe or has_amgx or has_gpu_amg or has_simple or has_chemistry):
+    if not (
+        has_exe
+        or has_amgx
+        or has_gpu_amg
+        or has_simple
+        or has_pimple
+        or has_sibling
+        or has_chemistry
+    ):
         return []
     return [str(folder), *cuda]
 

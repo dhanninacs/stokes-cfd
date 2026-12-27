@@ -48,12 +48,18 @@ def _run(case: FastCase, steps: int, fidelity: int = 2, axis: int = 1) -> tuple[
     runner.start(case, fidelity=fidelity)
     deadline = time.monotonic() + 180
     status: dict = {}  # type: ignore[type-arg]
-    while time.monotonic() < deadline:
-        time.sleep(0.5)
-        status = runner.status()
-        assert status["state"] not in ("failed", "stopped"), status
-        if status["frame"]["step"] >= steps:
-            break
+    try:
+        while time.monotonic() < deadline:
+            time.sleep(0.5)
+            status = runner.status()
+            assert status["state"] not in ("failed", "stopped"), status
+            if status["frame"]["step"] >= steps:
+                break
+    except BaseException:
+        # The caller stops the runner in its own `finally`, which it has not reached yet: a run
+        # left going here would hold the GPU for every test after this one.
+        runner.stop()
+        raise
     return runner, status
 
 

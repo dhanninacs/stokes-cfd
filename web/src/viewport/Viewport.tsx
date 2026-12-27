@@ -6,7 +6,7 @@ import { isMeshSource, meshIdOfSource } from "../state/meshPatches";
 import { pushHistory } from "../state/pick";
 import { phaseOfCode, shouldRetry, type ProbeState, probeDetail } from "../panels/probeModel";
 import { takeMonitorPick } from "../panels/monitors/viewPick";
-import { NO_FIELD } from "../panels/fieldsModel";
+import { NO_FIELD, rangeForField } from "../panels/fieldsModel";
 import { collectParts } from "../state/parts";
 import { useRefineOverlay } from "../state/refineOverlay";
 import { findNode, useStore } from "../state/store";
@@ -39,7 +39,7 @@ import { IsoStatusLine } from "./IsoStatusLine";
 import { FieldLegend } from "./FieldLegend";
 import { legendOf } from "../panels/legendModel";
 import { volumeArrowLength, volumeArrowSeeds, volumeArrowsShown } from "../panels/arrowModel";
-import { arrowMesh } from "./arrowLayer";
+import { arrowMesh, arrowRange } from "./arrowLayer";
 
 /** The scene key of the volume's arrows, beside the slices' own (`setSliceArrows`). */
 const VOLUME_ARROWS_ID = "volume:arrows";
@@ -544,6 +544,10 @@ export default function Viewport() {
   // The lines wear the results view's colour map, as the slices and the legend do (R1's open item).
   const streamMap = useStore((s) => legendOf(s.results.view).map);
   const streamReverse = useStore((s) => legendOf(s.results.view).reverse);
+  const resultsView = useStore((s) => s.results.view);
+  const resultsData = useStore((s) => s.results.data);
+  const speedRange = useMemo(() => rangeForField(resultsView, resultsData, "U_mag"), [resultsView, resultsData]);
+  const arrowMap = useStore((s) => legendOf(s.results.view, "U_mag").map); // the arrows are coloured by speed
   const setMeasureReadout = useStore((s) => s.setMeasureReadout);
   const setHoverInfo = useStore((s) => s.setHoverInfo);
 
@@ -996,12 +1000,18 @@ export default function Viewport() {
       }
       // Guided mode's step card (left column) and strip (top row) cover the canvas too: the fit stays clear of them.
       const inset = guidedInset(guidedRef.current ? "guided" : "full");
-      const rect = freeRect({ left: dockEdge("left") + inset.left, right: dockEdge("right"),
+      const rect = freeRect({ left: Math.max(dockEdge("left") + inset.left, legendEdge()), right: dockEdge("right"),
         top: inset.top, bottom: ribbonCover(), window: canvasRect() });
       const key = JSON.stringify(rect);
       if (key === previous) return;
       previous = key;
       live.rig.setFreeRect(rect);
+    };
+    // The colour legend in its own place stands over the canvas beside the card; one the user moved, laid flat or
+    // hid is where they want it, and takes nothing.
+    const legendEdge = (): number => {
+      const legend = document.querySelector('.field-legend[data-orient="vertical"]:not([data-moved])');
+      return legend === null ? 0 : legend.getBoundingClientRect().right;
     };
     const schedule = () => { if (!frame) frame = requestAnimationFrame(apply); };
     const mounts = new MutationObserver(schedule);
@@ -1079,8 +1089,11 @@ export default function Viewport() {
   */
   useEffect(() => {
     const drawn = linesForField(streamlines, shownField);
-    sceneRef.current?.setStreamlines(drawn.lines, drawn.range, streamMap, streamReverse, streamlines.tubes === true);
-  }, [streamlines, streamMap, streamReverse, shownField]);
+    // The legend's range and map for the field the lines show; their own range only where no legend covers it.
+    const range = drawn.field === null || drawn.range === null ? drawn.range : (rangeForField(resultsView, resultsData, drawn.field) ?? drawn.range);
+    const map = drawn.field === null ? streamMap : legendOf(resultsView, drawn.field).map;
+    sceneRef.current?.setStreamlines(drawn.lines, range, map, streamReverse, streamlines.tubes === true);
+  }, [streamlines, streamMap, streamReverse, shownField, resultsView, resultsData]);
 
   /*
     **The volume's arrows follow the store** (`run.vectors`, 2026-11-04): an even lattice through the fluid, one
@@ -1095,9 +1108,9 @@ export default function Viewport() {
     }
     const seeds = volumeArrowSeeds(vectorCloud.points, vectorCloud.vectors);
     const speeds = seeds.map((s) => s.speed);
-    const range = speeds.length === 0 ? { min: 0, max: 0 } : { min: Math.min(...speeds), max: Math.max(...speeds) };
-    scene.setSliceArrows(VOLUME_ARROWS_ID, arrowMesh(seeds, volumeArrowLength(vectorCloud.spacing, arrows.scale), range, streamMap, streamReverse));
-  }, [arrows, vectorCloud, streamMap, streamReverse]);
+    const range = arrowRange(speedRange, speeds);
+    scene.setSliceArrows(VOLUME_ARROWS_ID, arrowMesh(seeds, volumeArrowLength(vectorCloud.spacing, arrows.scale), range, arrowMap, streamReverse));
+  }, [arrows, vectorCloud, arrowMap, streamReverse, speedRange]);
 
   // The probe (results item 2): one click, one value, through the same one-shot point pick.
   useEffect(() => {

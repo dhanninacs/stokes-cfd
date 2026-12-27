@@ -53,8 +53,16 @@ class HostJob:
     job: str
 
 
-def fetch(export: Export, source: HostJob, include: Sequence[str], times: str, end: float) -> None:
-    """Have the host pack ``include`` of a job and unpack it into the export's folder.
+def fetch(
+    export: Export,
+    source: HostJob,
+    include: Sequence[str],
+    times: str,
+    end: float,
+    fluent: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:  # Any: JSON
+    """Have the host pack ``include`` of a job and unpack it into the export's folder; the host's
+    answer comes back. ``fluent`` names a Fluent mesh's zones (`stokes.run.fluent_zones`).
 
     The progress runs from where it is to ``end``: half packing, the rest transfer and unpacking.
     """
@@ -89,9 +97,10 @@ def fetch(export: Export, source: HostJob, include: Sequence[str], times: str, e
                 include=list(include),
                 times=times,
                 timeout=PACK_TIMEOUT_S,
+                **({"fluent": dict(fluent)} if fluent is not None else {}),
             )
         except StokesError as exc:
-            if "unknown method" in exc.message.lower():
+            if "unknown method" in exc.message.lower() or "'fluent'" in exc.message:
                 raise ExportError(
                     "the host runs an older Stokes agent that cannot export; stop it and connect "
                     "again so Stokes can update it",
@@ -114,6 +123,7 @@ def fetch(export: Export, source: HostJob, include: Sequence[str], times: str, e
             on_bytes=received,
         )
         unpack(export, zipped, lambda part: at(0.8 + 0.2 * part))
+        return dict(reply)
     finally:
         export.on_cancel = None
         unsubscribe()

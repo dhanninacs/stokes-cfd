@@ -30,7 +30,7 @@ import threading
 import time
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 from stokes.api.private_runs import copy_geometry, make_mesh, solve, stop
 from stokes.api.session import Session
@@ -101,6 +101,13 @@ class MeshStudies:
     """The session's studies: the records on disk, and the one under way."""
 
     KEY = "mesh_studies"
+    #: What a kind of study (`stokes.api.mesh_trials` is another) calls itself, and its steps.
+    FOLDER = FOLDER
+    EVENT = "mesh_study"
+    STEPS: tuple[str, ...] = STEPS
+    #: One level that cannot be meshed ends the study; else it is noted and the next one runs.
+    ENDS_AT_FAILURE = True
+    NONE_YET = "this project has no mesh study yet; start one with mesh.study_create"
 
     def __init__(self, session: Session) -> None:
         self._session = session
@@ -113,9 +120,9 @@ class MeshStudies:
         self._thread: threading.Thread | None = None
 
     @classmethod
-    def of(cls, session: Session) -> MeshStudies:
+    def of(cls, session: Session) -> Self:
         found = session.extensions.get(cls.KEY)
-        if not isinstance(found, MeshStudies):
+        if not isinstance(found, cls):
             found = cls(session)
             session.extensions[cls.KEY] = found
         return found
@@ -129,7 +136,7 @@ class MeshStudies:
                 "save the project first: the study keeps its meshes and runs beside it",
                 code="mesh.study_unsaved",
             )
-        return Path(path) / FOLDER
+        return Path(path) / self.FOLDER
 
     def folder(self, study: str) -> Path:
         from stokes.model.ids import is_id
@@ -155,10 +162,7 @@ class MeshStudies:
             return self._read(study)
         found = self.records()
         if not found:
-            raise MeshStudyError(
-                "this project has no mesh study yet; start one with mesh.study_create",
-                code="mesh.study_not_found",
-            )
+            raise MeshStudyError(self.NONE_YET, code="mesh.study_not_found")
         return found[-1]
 
     def _read(self, study: str) -> dict[str, Any]:  # Any: JSON
@@ -173,7 +177,7 @@ class MeshStudies:
         if (
             not isinstance(record, dict)
             or record.get("id") != study
-            or [level.get("name") for level in record.get("levels") or []] != list(LEVELS)
+            or not self._named_right([level.get("name") for level in record.get("levels") or []])
         ):
             raise MeshStudyError(f"the mesh study {study!r} is damaged", code="mesh.study_damaged")
         # Nothing in this session is working on it, so what it says is running was cut off.
@@ -184,10 +188,13 @@ class MeshStudies:
                     level["state"] = "interrupted"
         return record
 
+    def _named_right(self, names: list[Any]) -> bool:  # Any: JSON
+        return names == list(LEVELS)
+
     def _write(self, record: dict[str, Any]) -> None:  # Any: JSON
         """The record on disk, replaced whole. Beside the project it was made in, which is not
         necessarily the one open now: the worker outlives a close by a step."""
-        folder = Path(str(record["home"])) / FOLDER / str(record["id"])
+        folder = Path(str(record["home"])) / self.FOLDER / str(record["id"])
         folder.mkdir(parents=True, exist_ok=True)
         from stokes.run.store import _replace_with_retries
 
@@ -324,7 +331,7 @@ class MeshStudies:
             for level in record["levels"]:
                 if level["state"] != "done":
                     self._check()
-                    self._run_level(record, level)
+                    self._attempt(record, level)
         except StudyStopped:
             state = self._stop_state
         except StokesError as exc:
@@ -345,7 +352,17 @@ class MeshStudies:
         except OSError:
             log.exception("a mesh study's record was not written", extra=fields(id=record["id"]))
         self._release()
-        self._session.emit("mesh_study.finished", study=record["id"], state=state, error=error)
+        self._session.emit(f"{self.EVENT}.finished", study=record["id"], state=state, error=error)
+
+    def _attempt(self, record: dict[str, Any], level: dict[str, Any]) -> None:  # Any: JSON
+        try:
+            self._run_level(record, level)
+        except StokesError as exc:
+            if self.ENDS_AT_FAILURE or self._stop.is_set():
+                raise
+            with self._lock:
+                level.update(state="failed", step="", error=exc.message)
+            self._write(record)
 
     def _check(self) -> None:
         if self._stop.is_set():
@@ -361,14 +378,14 @@ class MeshStudies:
         self._write(record)
         self._check()
         self._session.emit(
-            "mesh_study.progress",
+            f"{self.EVENT}.progress",
             study=record["id"],
             level=level["name"],
-            level_number=LEVELS.index(level["name"]) + 1,
-            levels=len(LEVELS),
+            level_number=record["levels"].index(level) + 1,
+            levels=len(record["levels"]),
             step=step,
-            step_number=STEPS.index(step) + 1,
-            steps=len(STEPS),
+            step_number=self.STEPS.index(step) + 1,
+            steps=len(self.STEPS),
         )
 
     def _run_level(self, record: dict[str, Any], level: dict[str, Any]) -> None:  # Any: JSON
@@ -376,7 +393,7 @@ class MeshStudies:
 
         began = time.monotonic()
         home = Path(str(record["home"]))
-        place = home / FOLDER / str(record["id"]) / f"{level['name']}.stokes"
+        place = home / self.FOLDER / str(record["id"]) / f"{level['name']}.stokes"
         self._delete_jobs(level)  # what an interrupted attempt left on the host
         self._step(record, level, "mesh", cells=0, values={}, run_state="")
         copy_geometry(home, place)

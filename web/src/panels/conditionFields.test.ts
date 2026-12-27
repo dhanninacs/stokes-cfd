@@ -140,14 +140,20 @@ describe("boundaryFieldSplit: the Details page of a boundary", () => {
 });
 
 describe("boundaryFieldSplit: layers belong to walls, and the physics filters the families", () => {
-  const names = ["kind", "tag", "velocity", "pressure", "temperature", "backflow_temperature", "turbulence", "intensity", "viscosity_ratio", "shear", "thermal", "layers", "mesh_size"];
+  const names = ["kind", "tag", "velocity", "pressure", "temperature", "backflow_temperature", "turbulence", "intensity", "viscosity_ratio", "shear", "thermal", "layers", "layer_first_height", "thin_places", "sharp_edges", "align_cells", "auto_sizes", "mesh_size"];
   const everywhere = (s: { shown: Set<string>; more: Set<string> }, name: string): boolean => s.shown.has(name) || s.more.has(name);
 
-  it("shows no layers field on an inlet, an outlet or a symmetry plane, and shows it on a wall", () => {
+  it("folds the layer count on an inlet, an outlet or a symmetry plane, and shows it on a wall", () => {
     for (const id of ["velocity_inlet", "mass_flow_inlet", "pressure_inlet", "pressure_outlet", "symmetry"]) {
-      expect(everywhere(boundaryFieldSplit(KINDS, id, { kind: id }, names), "layers")).toBe(false);
+      const split = boundaryFieldSplit(KINDS, id, { kind: id }, names);
+      expect([split.shown.has("layers"), split.more.has("layers")]).toEqual([false, true]);
     }
     expect(boundaryFieldSplit(KINDS, "wall", { kind: "wall" }, names).shown.has("layers")).toBe(true);
+    const inlet = boundaryFieldSplit(KINDS, "velocity_inlet", { kind: "velocity_inlet", thin_places: "follow" }, names);
+    for (const name of ["layer_first_height", "thin_places", "sharp_edges", "align_cells", "auto_sizes"]) {
+      expect(everywhere(inlet, name)).toBe(false);
+      expect(boundaryFieldSplit(KINDS, "wall", { kind: "wall" }, names).shown.has(name)).toBe(true);
+    }
   });
 
   it("keeps a layers value a non-wall already holds in view, so it can be cleared", () => {

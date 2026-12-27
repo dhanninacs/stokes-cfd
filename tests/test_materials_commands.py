@@ -28,6 +28,8 @@ COMMANDS = {
     "material.create": (True, True),
     "material.add_from_library": (True, True),
     "material.set_method": (True, True),
+    "material.compare_fits": (False, True),
+    "material.fit_data": (True, True),
     "material.evaluate": (False, True),
     "material.check": (False, True),
     "material.list": (False, True),

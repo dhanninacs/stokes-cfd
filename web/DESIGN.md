@@ -5,6 +5,15 @@ modern and professional in the first second, and that stays legible at 60 fps
 with a 20 M-triangle model in it. This file is the contract between the
 reviewer and the implementers. Deviations need a reason in the PR.
 
+**Dark is graphite since 2026-12-22 (ADR-0064).** Panels are opaque and one clear step lighter than the page; inputs
+are wells, one step darker than the panel they are on. A primary button is a flat accent fill: no gradient, no glow.
+Where a passage below says glass, blur or glow, read it for the Cupertino family only. Colour in the chrome has a job:
+the accent, a state, or the stage a tree row belongs to (`--tone-*`, icons only).
+
+**Results colours (ADR-0064).** A field is coloured per pixel from the table the legend is drawn from
+(`state/fieldLut.ts`); never blend colours between vertices. A lit surface may darken a field's colour, never change
+its hue. Values handed to three.js are linear: pass `SRGBColorSpace`, or the picture is paler than its legend.
+
 ## 1. References and what we take
 
 | Reference | Take | Leave |
@@ -40,12 +49,12 @@ Rules:
   node; they are not repeated as tabs in the right dock. The right dock stays
   available for optional help or reference panels, and the bottom drawer holds
   console, log, residuals and reports.
-- One accent colour (teal) for selection, active chips, primary button,
+- One accent colour (cyan, the logo's) for selection, active chips, primary button,
   focus rings. Blue is reserved for "outlet"-type information, red for
   "inlet" and errors, amber for stale, green for ok.
 - Themes are a style family times an appearance, selected by `data-theme`
-  on `<html>`: the **Stokes** family, **dark** (the reference look; do not
-  re-colour it) and **light**; the **Cupertino** family, **cupertino**
+  on `<html>`: the **Stokes** family, **dark** (the reference look: neutral
+  graphite with the logo's cyan, ADR-0064) and **light**; the **Cupertino** family, **cupertino**
   (light) and **cupertino-dark**; and the **Ubuntu** family, **ubuntu**
   (light) and **ubuntu-dark**, the Yaru look. The URL and `--theme` accept
   the six names plus `auto`, `cupertino-auto` and `ubuntu-auto`, which follow
@@ -288,6 +297,8 @@ Rules:
   emissive lift.
 - Camera: orbit with damping, zoom to cursor, animated fit on load, on `F`
   and on view-cube clicks; perspective/orthographic toggle.
+  An orbit turns about the centre of what is shown while that centre is in view,
+  and about the view's own centre in a close-up.
 - View cube (three.js ViewHelper), bottom right by default; clicks snap and
   animate. It is drawn in the corner the workspace puts it in (§5) and not at
   all when the workspace hides it.

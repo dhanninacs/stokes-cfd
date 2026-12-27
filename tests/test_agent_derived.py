@@ -120,7 +120,7 @@ def test_a_case_gets_derived_fields_through_vtk(tmp_path: Path) -> None:
     _, arrays = unpack_fields(data)
     assert np.allclose(arrays["a"]["vorticity_mag"], 0.0, atol=1e-6)
     assert np.allclose(arrays["a"]["wallShearStress_mag"], 0.0, atol=1e-9)
-    assert header["units"]["Q"] == "1/s2" and header["units"]["yPlus"] == ""
+    assert header["units"]["Q"] == "1/s2" and header["units"]["yPlus"] == "1"
 
 
 def test_heat_flows_into_the_fluid_from_a_hotter_wall() -> None:

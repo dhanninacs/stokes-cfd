@@ -68,6 +68,7 @@ def host_foamwin(ctx: CommandContext, release: bool = True) -> dict[str, Any]:  
 
 @command(
     "host.foamwin_install",
+    human_only=True,  # only the user sets up and trusts hosts
     params=(
         ParamDef(
             "replace",
