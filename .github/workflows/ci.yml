@@ -48,7 +48,7 @@ jobs:
           python tools/check_no_foam_content.py
           python tools/audit_licenses.py
       - name: Vulnerabilities
-        run: pip-audit --progress-spinner off
+        run: python tools/audit_vulnerabilities.py
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
