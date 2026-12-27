@@ -28,7 +28,7 @@ _IGES_START_COLUMN = 72
 class Format:
     """One import format: its id, picker label, suffixes, family and units source."""
 
-    id: str  # "step" | "iges" | "brep" | "stl" | "obj" | "3mf"
+    id: str  # "step" | "iges" | "brep" | "stl" | "obj" | "3mf" | "fluent"
     label: str  # "STEP", "IGES", ...
     suffixes: tuple[str, ...]
     family: str  # "brep" | "mesh"
@@ -42,9 +42,17 @@ FORMATS: tuple[Format, ...] = (
     Format("stl", "STL", (".stl",), "mesh", "param"),
     Format("obj", "OBJ", (".obj",), "mesh", "param"),
     Format("3mf", "3MF", (".3mf",), "mesh", "file"),
+    Format("fluent", "Ansys Fluent mesh", (".msh",), "mesh", "param"),
 )
 """The import formats, in the order the picker lists them. The mesh formats import as mesh-only
-parts (:mod:`stokes.geometry.readers`); 3MF declares its unit, STL and OBJ take the parameter."""
+parts (:mod:`stokes.geometry.readers`); 3MF declares its unit, STL and OBJ take the parameter. A
+Fluent mesh is a volume mesh: its domains come in as bodies and its zones as their faces, and
+``mesh.use_zones`` runs on its own cells."""
+
+
+DRAWINGS: tuple[Format, ...] = (Format("dxf", "DXF drawing", (".dxf",), "drawing", "file"),)
+"""What the picker offers beside them: an outline, which `geometry.read_drawing` turns into a
+sketch and not a part, so :func:`format_for` does not know it."""
 
 
 def format_for(path: str | Path) -> Format:
@@ -56,6 +64,12 @@ def format_for(path: str | Path) -> Format:
     for fmt in FORMATS:
         if suffix in fmt.suffixes:
             return fmt
+    if any(suffix in fmt.suffixes for fmt in DRAWINGS):
+        raise GeometryUnsupported(
+            f"{Path(path).name} is a drawing, not a solid: read its outline with "
+            "geometry.read_drawing and send the call it answers with",
+            details={"path": str(path)},
+        )
     raise GeometryUnsupported(
         f"no import format for the suffix {suffix or '(none)'}; "
         f"known: {', '.join(fmt.label for fmt in FORMATS)}",
@@ -118,7 +132,8 @@ def filter_string() -> str:
     def globs(suffixes: tuple[str, ...]) -> str:
         return " ".join(f"*{suffix}" for suffix in suffixes)
 
-    entries = [f"Geometry files ({globs(tuple(s for fmt in FORMATS for s in fmt.suffixes))})"]
-    entries += [f"{fmt.label} ({globs(fmt.suffixes)})" for fmt in FORMATS]
+    every = (*FORMATS, *DRAWINGS)
+    entries = [f"Geometry files ({globs(tuple(s for fmt in every for s in fmt.suffixes))})"]
+    entries += [f"{fmt.label} ({globs(fmt.suffixes)})" for fmt in every]
     entries.append("All files (*)")
     return ";;".join(entries)

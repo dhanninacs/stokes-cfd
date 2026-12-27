@@ -7,7 +7,9 @@ is ``axis``) or ``scale`` (by the uniform ``factor`` about ``centre``). Lengths 
 are turned into the millimetres the shapes are in; the angle is in radians.
 
 Every input becomes one output of its own, named after it: a transform changes where a body is,
-not what it is. ``BRepBuilderAPI_Transform`` runs with ``Copy`` set, so each output is a B-rep of
+not what it is. With ``copy`` the body stays where it was, with its tags, and the moved one is new.
+
+``BRepBuilderAPI_Transform`` runs with ``Copy`` set, so each output is a B-rep of
 its own (a mirror and a scale need the copy anyway: OCCT rebuilds the geometry for a negative or
 scaling transformation), and the copy keeps the topology: the output's faces, edges and vertices
 are the input's in the same order. The history says so explicitly, sub-shape for sub-shape, so
@@ -31,7 +33,7 @@ _PAST = {"translate": "moved", "rotate": "rotated", "mirror": "mirrored", "scale
 
 def run(ctx: OpContext) -> OpResult:
     """Transform every input by the one transformation the parameters describe."""
-    from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Copy, BRepBuilderAPI_Transform
 
     kind = str(ctx.params.get("kind", "translate"))
     trsf = transformation(ctx, kind)
@@ -47,9 +49,13 @@ def run(ctx: OpContext) -> OpResult:
             )
         shape = maker.Shape()
         after = ctx.check(shape)
-        outputs.append(
-            OpOutput(item.name, shape, _history(item.shape, shape), report={"check_after": after})
-        )
+        moved = copy_history(item.shape, shape)
+        if bool(ctx.params.get("copy", False)):
+            still = BRepBuilderAPI_Copy(item.shape).Shape()
+            kept = {"check_after": before[index]}
+            outputs.append(OpOutput(item.name, still, copy_history(item.shape, still), report=kept))
+            moved = None  # its faces are new ones: a tag stays with the body that stayed
+        outputs.append(OpOutput(item.name, shape, moved, report={"check_after": after}))
     after_all = [output.report["check_after"] for output in outputs]
     warnings = [
         f"the {_PAST[kind]} {output.name} is not a valid B-rep"
@@ -115,7 +121,7 @@ def _finite(value: Any, name: str) -> float:  # Any: JSON
     return float(value)
 
 
-def _history(before: Any, after: Any) -> Any:  # Any: OCP shapes in, BRepTools_History out
+def copy_history(before: Any, after: Any) -> Any:  # Any: OCP shapes in, BRepTools_History out
     """Each face, edge and vertex of ``before`` to the one at the same place in ``after``.
 
     The copy keeps the topology, so the face walk and the edge and vertex maps number both shapes

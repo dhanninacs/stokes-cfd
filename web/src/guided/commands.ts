@@ -16,6 +16,7 @@ import { useStore } from "../state/store";
 import type { Role } from "../panels/meshTaskPages/bodiesModel";
 import { configureSolve } from "../panels/runControl";
 import { findSolverSettings } from "../panels/runPanelModel";
+import { findingFix } from "../panels/setupFlowModel";
 import { meshSettings } from "./guidedTree";
 import { viscosityText } from "./words";
 
@@ -24,8 +25,8 @@ export function messageOf(err: unknown): string {
   return err instanceof StokesApiError ? err.message : err instanceof Error ? err.message : String(err);
 }
 
-async function call(method: string, params: Record<string, unknown> = {}): Promise<unknown> {
-  return useStore.getState().execute(method, params, { silent: true });
+async function call(method: string, params: Record<string, unknown> = {}, expected?: string): Promise<unknown> {
+  return useStore.getState().execute(method, params, { silent: true, ...(expected === undefined ? {} : { expected }) });
 }
 
 async function refreshed<T>(value: T): Promise<T> {
@@ -40,11 +41,12 @@ async function ensureMeshSettings(): Promise<void> {
 
 /**
  * One decision, three facts: the body's role, and for the fluid the settings' `domain_part` too.
- * `mesh.body_role` does both in one undo step, so this is the Mesh stepper's own button.
+ * `mesh.body_role` does both in one undo step, so this is the Mesh stepper's own button. `expected` is a
+ * refusal's code that is no news to the user (the window's own guess, overtaken by a new feature).
  */
-export async function setBodyRole(partId: string, role: Role): Promise<void> {
+export async function setBodyRole(partId: string, role: Role, expected?: string): Promise<void> {
   await ensureMeshSettings();
-  await refreshed(await call("mesh.body_role", { part: partId, role }));
+  await refreshed(await call("mesh.body_role", { part: partId, role }, expected));
 }
 
 /** What a library record the card offers is, by the library's own id. */
@@ -178,6 +180,34 @@ export async function removeBoundary(boundaryId: string): Promise<void> {
     await call("boundary.delete", { boundary: boundaryId });
   }
   await refreshed(null);
+}
+
+/**
+ * Run the set-up check's own fixes for one finding code (`setup.stale_tag` → `tag.rematch` per tag), each once,
+ * and say how many faces could not be carried over (`unmatched` in a re-match's reply). The commands come from
+ * the server's findings, so the card adds no rule of its own.
+ */
+export async function runSetupFixes(code: string): Promise<{ ran: number; lost: number; names: string[] }> {
+  const findings = useStore.getState().setup?.findings ?? [];
+  const seen = new Set<string>();
+  let lost = 0;
+  const names: string[] = [];
+  for (const finding of findings) {
+    if (finding.code !== code) continue;
+    const fix = findingFix(finding);
+    if (fix === null) continue;
+    const key = `${fix.command} ${JSON.stringify(fix.params)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const reply = (await call(fix.command, fix.params)) as { unmatched?: unknown; name?: unknown } | null;
+    const missed = typeof reply?.unmatched === "number" ? reply.unmatched : 0;
+    if (missed > 0) {
+      lost += missed;
+      if (typeof reply?.name === "string") names.push(reply.name);
+    }
+  }
+  if (seen.size > 0) await refreshed(null);
+  return { ran: seen.size, lost, names };
 }
 
 /** Set mesh settings in one `mesh.configure`, making the settings first when there are none. */

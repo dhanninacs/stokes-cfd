@@ -213,10 +213,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 def run(argv: Sequence[str] | None = None) -> int:
     from stokes.api import Session
+    from stokes.api.caller import CLI
 
     parser = build_parser()
     args = parser.parse_args(argv)
-    session = Session()
+    session = Session(caller=CLI)
     try:
         result, mutated = _dispatch(session, args)
         if mutated and session.project_path is not None:

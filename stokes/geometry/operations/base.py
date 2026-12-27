@@ -32,7 +32,9 @@ class OpInput:
     name: str
     shape: Any  # Any: OCP TopoDS_Shape, in mm
     family: str = "brep"
-    """Always ``brep``: mesh-only parts are refused before the job starts."""
+    """``implicit`` for a body made with the implicit tools, whose ``shape`` was built from its
+    recipe for this run (:mod:`stokes.geometry.operations.exact_of`); else ``brep``. Mesh-only parts
+    are refused before the job starts."""
 
 
 @dataclass
@@ -103,6 +105,17 @@ class OpContext:
                 return item
         raise OperationInvalid(f"part {part} is not an input of this run", details={"part": part})
 
+    def _pickable(self, part: str) -> OpInput:
+        """The input, refused when a pick on it cannot be a pick on its solid."""
+        item = self.input(part)
+        if item.family == "implicit":
+            raise OperationInvalid(
+                f"{item.name} is an implicit body: its faces are not those of its solid. Convert "
+                "it with To solid and pick again, or say which by rule (where)",
+                details={"part": part},
+            )
+        return item
+
     def faces(self, members: Sequence[dict[str, Any]]) -> list[Any]:  # Any: JSON in, faces out
         """The faces of the inputs that ``members`` name (``[{"part", "faces": "all" | [id or
         [first, last], ...]}]``, the stored form of a tag), in member order. A member on a part
@@ -113,7 +126,7 @@ class OpContext:
         found: list[Any] = []  # Any: TopoDS_Face
         for member in members:
             part = str(member.get("part", ""))
-            faces = face_list(self.input(part).shape)
+            faces = face_list(self._pickable(part).shape)
             wanted = member.get("faces", "all")
             if wanted == "all":
                 found.extend(faces)
@@ -168,7 +181,7 @@ class OpContext:
             part = str(member.get("part", ""))
             mapping = occ.IndexedMap_TopoDS_Shape_TopTools_ShapeMapHasher()
             # MapShapes, first occurrence wins: exactly how the topology record numbers them.
-            TopExp.MapShapes_s(self.input(part).shape, kind, mapping)
+            TopExp.MapShapes_s(self._pickable(part).shape, kind, mapping)
             total = int(mapping.Extent())
             wanted = member.get(key, [])
             if wanted == "all":

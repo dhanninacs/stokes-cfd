@@ -20,8 +20,9 @@ import { StokesApiError } from "../api/client";
 import { useStore } from "../state/store";
 import { lastIteration } from "../state/residualSeries";
 import { readCase } from "../guided/guidedTree";
-import { RUN_COMMANDS, readResidualReply, residualsLoading, readRunList, readRunRecord, readRunStart, readSolveCheck, readSolveEngines, type SolveEngine } from "./runApi";
-import { POLL_MS, findSolverSettings, stepLimit, markCancelling, markStopped, mergeRecord, noteStart, noticeToast, reduceRunEvent, runButton, seedJobLog, setRuns, shouldPoll, type LogView, type RunButtonState, type RunLive } from "./runPanelModel";
+import { askHostTools, hostToolsOf, subscribeHostTools, useMeshContext } from "./meshRun";
+import { RUN_COMMANDS, applyEngineHostTools, readResidualReply, residualsLoading, readRunList, readRunRecord, readRunStart, readSolveCheck, readSolveEngines, type SolveEngine } from "./runApi";
+import { POLL_MS, applyStaleRuns, findSolverSettings, stepLimit, markCancelling, markStopped, mergeRecord, noteStart, noticeToast, reduceRunEvent, runButton, seedJobLog, setRuns, shouldPoll, type LogView, type RunButtonState, type RunLive } from "./runPanelModel";
 
 /** How long `solve.check` waits after the last change: the window `setup.check` uses (`store.ts`, `SETUP_CHECK_DEBOUNCE_MS`). */
 const SOLVE_CHECK_DEBOUNCE_MS = 250;
@@ -92,7 +93,7 @@ async function askSolveCheck(): Promise<void> {
   try {
     const answer = readSolveCheck(await client.call(RUN_COMMANDS.check));
     // An older answer never replaces a newer one.
-    if (seq === checkSeq) setRun((live) => ({ ...live, check: answer }));
+    if (seq === checkSeq) setRun((live) => ({ ...applyStaleRuns(live, answer?.staleRuns ?? null), check: answer }));
   } catch (err) {
     if (noteUnsupported(err, asked)) return;
     // A failed check keeps the last answer and does not toast on every keystroke; the reason goes to the console.
@@ -100,18 +101,48 @@ async function askSolveCheck(): Promise<void> {
   }
 }
 
-/** The engines the server offers: asked once per connection, and needing no project. */
+/** The engines as the server listed them, before any host is considered. */
+let engineCatalogue: SolveEngine[] = [];
+
+/** The host a solve runs on: the solver settings' own, else the Compute default (as `run.start` picks it). */
+function solveHostName(): string {
+  const params = (findSolverSettings(useStore.getState().tree)?.params ?? {}) as Record<string, unknown>;
+  const own = typeof params.host === "string" ? params.host : "";
+  return own !== "" ? own : useMeshContext.getState().defaultHost || "local";
+}
+
+/** Re-derive the engines the panels list from the catalogue and the solve host's programs. */
+function applyEngineTools(): void {
+  const host = solveHostName();
+  askHostTools(host);
+  const engines = applyEngineHostTools(engineCatalogue, hostToolsOf(host));
+  const now = useRunContext.getState().engines;
+  const same = now.length === engines.length && now.every((e, i) => e.built === engines[i].built && e.why === engines[i].why && e.id === engines[i].id);
+  if (!same) useRunContext.setState({ engines });
+}
+
+/** The engines the server offers: asked once per connection, and needing no project. An engine whose program the solve host lacks is listed unavailable, with the program named. */
 export async function loadEngines(): Promise<void> {
   const client = useStore.getState().client;
   if (client === null) return;
   try {
-    const engines = readSolveEngines(await client.call(RUN_COMMANDS.engines));
-    useRunContext.setState({ engines, loaded: true });
+    engineCatalogue = readSolveEngines(await client.call(RUN_COMMANDS.engines));
+    useRunContext.setState({ engines: [...engineCatalogue], loaded: true });
+    applyEngineTools();
   } catch {
     // An older server has no solve.*: the card then says so instead of drawing an engine choice.
+    engineCatalogue = [];
     useRunContext.setState({ engines: [], loaded: false });
   }
 }
+
+subscribeHostTools(applyEngineTools);
+useMeshContext.subscribe((ctx, previous) => {
+  if (ctx.defaultHost !== previous.defaultHost) applyEngineTools();
+});
+useStore.subscribe((state, previous) => {
+  if (state.tree !== previous.tree && engineCatalogue.length > 0) applyEngineTools();
+});
 
 /** Everything the panels need after a connection or a project change: the runs, the chart, the log tail, the check. */
 export async function loadRunState(): Promise<void> {

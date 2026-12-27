@@ -408,9 +408,14 @@ def finish_case(
 
 def stop_params(snap: SolveSnapshot) -> dict[str, Any]:
     """The criterion the agent's solver-log parser applies each iteration."""
+    from stokes.compile.of14.multi_region import heat_target
+
+    # A flow with solids goes on until the heat has settled, as its own `residualControl` says
+    own = {"heat_target": heat_target(snap.residual_target)} if snap.regions else {}
     return {
         "rule": snap.stop_rule,
         "residual_target": snap.residual_target,
+        **own,
         "monitors": [
             {
                 "name": m.name,

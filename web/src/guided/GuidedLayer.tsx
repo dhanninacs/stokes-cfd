@@ -74,6 +74,12 @@ export function TopBarStrip() {
   return <GuidedStrip steps={steps} current={current} mode={mode} />;
 }
 
+/**
+ * The project whose step is chosen. Outside the component: the layer is taken down while the sketcher is open,
+ * and coming back is not a new project (finishing a sketch used to throw the user on to the next step).
+ */
+let shownProject: string | null = null;
+
 export default function GuidedLayer() {
   const mode = useGuidedMode();
   const view = useGuidedView();
@@ -84,6 +90,8 @@ export default function GuidedLayer() {
 
   // A new project starts at its own first open step.
   useEffect(() => {
+    if (projectKey === "" || shownProject === projectKey) return;
+    shownProject = projectKey;
     useGuided.setState({ step: null, folded: false });
   }, [projectKey]);
   useEffect(() => {

@@ -66,7 +66,7 @@ def _vector(node: Any, name: str) -> Vec:
     return (_si(node, f"{name}.x"), _si(node, f"{name}.y"), _si(node, f"{name}.z"))
 
 
-def shape_of(node: Any) -> dict[str, Any]:
+def shape_of(node: Any) -> dict[str, Any]:  # noqa: PLR0911 - one return per shape
     """The node's geometry in metres, checked: what it takes to write or draw the shape."""
     shape = str(node.params.get("shape") or "box")
     if shape == "near":
@@ -75,7 +75,33 @@ def shape_of(node: Any) -> dict[str, Any]:
             "tag": str(node.params.get("tag") or ""),
             "distance": _positive(node, "distance"),
         }
+    if shape == "solution":
+        return {
+            "shape": shape,
+            "run": str(node.params.get("run") or ""),
+            "field": str(node.params.get("field") or "U"),
+            "share": _positive(node, "share"),
+        }
+    if shape == "edges":
+        return {
+            "shape": shape,
+            "tag": str(node.params.get("tag") or ""),
+            "other_tag": str(node.params.get("other_tag") or ""),
+            "distance": max(0.0, _si(node, "distance")),
+            "end_size": max(0.0, _si(node, "end_size")),
+        }
+    if shape == "body":
+        return {"shape": shape, "body": str(node.params.get("body") or "")}
     centre = _vector(node, "centre")
+    if shape == "slab":
+        return {
+            "shape": shape,
+            "centre": centre,
+            "axis": str(node.params.get("axis") or "z"),
+            "distance": _positive(node, "distance"),
+        }
+    if shape == "taper":
+        return _taper_of(node, centre)
     if shape == "sphere":
         return {"shape": shape, "centre": centre, "radius": _positive(node, "radius")}
     if shape == "cylinder":
@@ -87,17 +113,56 @@ def shape_of(node: Any) -> dict[str, Any]:
             point = list(centre)
             point[index] += sign * half
             ends.append(tuple(point))
+        radius, inner = _si(node, "radius"), _si(node, "inner_radius")
+        if not 0.0 <= inner <= radius or (inner == radius and radius > 0.0):
+            raise MeshInvalid(
+                f"the refinement {node.name!r} needs an inner radius below its radius; got "
+                f"{inner:g} m and {radius:g} m",
+                details={
+                    "code": "mesh.invalid",
+                    "refinement": str(node.id),
+                    "parameter": "inner_radius",
+                },
+            )
         return {
             "shape": shape,
             "point1": ends[0],
             "point2": ends[1],
-            "radius": _positive(node, "radius"),
+            "radius": radius,
+            **({"inner": inner} if inner > 0.0 else {}),
         }
     size = tuple(_positive(node, f"size.{axis}") for axis in "xyz")
-    return {
+    box: dict[str, Any] = {
         "shape": "box",
         "min": tuple(c - 0.5 * s for c, s in zip(centre, size, strict=True)),
         "max": tuple(c + 0.5 * s for c, s in zip(centre, size, strict=True)),
+    }
+    if shape == "directional":
+        box |= {"shape": shape, "axis": str(node.params.get("axis") or "z")}
+    return box
+
+
+def _taper_of(node: Any, centre: Vec) -> dict[str, Any]:
+    """A tapered box: its two end points, and its width and height at each."""
+    axis = "xyz".index(str(node.params.get("axis") or "z"))
+    across = [i for i in range(3) if i != axis]
+    half = 0.5 * _positive(node, "length")
+    ends = [
+        tuple(c + sign * half if i == axis else c for i, c in enumerate(centre))
+        for sign in (-1.0, 1.0)
+    ]
+    sizes = [
+        tuple(_positive(node, f"{end}.{'xyz'[i]}") for i in across)
+        for end in ("near_size", "far_size")
+    ]
+    return {
+        "shape": "taper",
+        "point1": ends[0],
+        "point2": ends[1],
+        "axis": "xyz"[axis],
+        "side": tuple(1.0 if i == across[0] else 0.0 for i in range(3)),
+        "size1": sizes[0],
+        "size2": sizes[1],
     }
 
 
@@ -120,7 +185,9 @@ def region_records(
             "size": size,
             "level": level_for(base_size, size).level,
         }
-        if record["shape"] == "near":
+        if record["shape"] == "edges":
+            _edge_tags(project, node, record, set(surface_names))
+        elif record["shape"] == "near":
             tag = project.find(record.pop("tag")) if record["tag"] else None
             if tag is None:
                 raise MeshInvalid(
@@ -136,6 +203,12 @@ def region_records(
                 )
             record["surface"] = str(tag.name)
         else:
+            if record["shape"] == "body" and project.find(record["body"] or "") is None:
+                raise MeshInvalid(
+                    f"the refinement {node.name!r} names no body; choose the part whose inside "
+                    "gets the smaller cells",
+                    details={"code": "mesh.invalid", "refinement": str(node.id)},
+                )
             name = f"refine_{number}"
             while name in taken:
                 name += "_v"
@@ -143,6 +216,24 @@ def region_records(
             record["name"] = name
         records.append(record)
     return tuple(records)
+
+
+def _edge_tags(project: Any, node: Any, record: dict[str, Any], surfaces: set[str]) -> None:
+    """The names of the boundaries an `edges` record is about, in place of their ids."""
+    for key, word in (("tag", "surface"), ("other_tag", "other")):
+        ref = record.pop(key)
+        tag = project.find(ref) if ref else None
+        if tag is None and key == "other_tag":
+            record[word] = ""
+            continue
+        if tag is None or str(tag.name) not in surfaces:
+            raise MeshInvalid(
+                f"the refinement {node.name!r} is along the edges of "
+                f"{str(tag.name) if tag is not None else 'no boundary'!r}, which is not a surface "
+                "of this mesh: choose a boundary of the meshed body",
+                details={"code": "mesh.invalid", "refinement": str(node.id)},
+            )
+        record[word] = str(tag.name)
 
 
 def refuse_for(project: Any, mesher: str) -> None:
@@ -156,7 +247,7 @@ def refuse_for(project: Any, mesher: str) -> None:
         if mesher in GMSH_MESHERS and near:
             continue
         what = "refine near a boundary" if near else "refine inside a volume"
-        label = "Gmsh" if mesher in GMSH_MESHERS else "blockMesh"
+        label = {"gmsh": "Gmsh", "filled": "Filling from the surface mesh"}.get(mesher, "blockMesh")
         raise MeshInvalid(
             f"{label} cannot {what} ({node.name!r}): choose snappyHexMesh or a cfMesh type, or "
             "remove the refinement",
@@ -164,8 +255,53 @@ def refuse_for(project: Any, mesher: str) -> None:
         )
 
 
+#: What snappyHexMesh has no word for, as a refusal says it.
+_NOT_SNAPPY = {
+    "taper": "a tapered box",
+    "slab": "thin cells at a plane",
+    "directional": "cells made thin one way in a box",
+    "edges": "cells of a size along edges",
+    "solution": "cells sized by a solution",
+}
+
+
+def refuse_shapes(records: tuple[dict[str, Any], ...], mesher: str) -> None:
+    """Refuse a shape snappyHexMesh has no word for (ADR-0070): a tapered box, a slab."""
+    if mesher != "snappy":
+        return
+    for record in records:
+        what = _NOT_SNAPPY.get(record["shape"], "")
+        if "inner" in record:
+            what = "a hollow cylinder"
+        elif record["shape"] == "cylinder" and not record["radius"]:
+            what = "small cells along a line"
+        if what:
+            raise MeshInvalid(
+                f"snappyHexMesh cannot make {what}; choose hex-dominant, tetrahedral or polyhedral "
+                "(cfMesh), or another shape",
+                details={
+                    "code": UNSUPPORTED,
+                    "mesher": mesher,
+                    "refinement": str(record["node"]),
+                },
+            )
+
+
+#: The shapes with a volume of their own. The others reach across the part, follow another part or a
+#: boundary's edges, or come from a run, and their extent is not known from the record.
+VOLUMES: tuple[str, ...] = ("box", "sphere", "cylinder", "taper")
+
+
 def bounds_of(record: dict[str, Any]) -> Box:
     """A volume record's bounding box."""
+    if record["shape"] == "taper":
+        axis = "xyz".index(record["axis"])
+        across = [i for i in range(3) if i != axis]
+        low, high = list(record["point1"]), list(record["point2"])
+        for k, i in enumerate(across):
+            half = 0.5 * max(record["size1"][k], record["size2"][k])
+            low[i], high[i] = low[i] - half, high[i] + half
+        return (low[0], low[1], low[2], high[0], high[1], high[2])
     if record["shape"] == "box":
         return (*record["min"], *record["max"])
     radius = float(record["radius"])
@@ -198,12 +334,19 @@ def volume_in(record: dict[str, Any], domain: Box) -> float:
     if record["shape"] == "box":
         return inside
     whole = math.prod(box[i + 3] - box[i] for i in range(3))
+    if record["shape"] == "taper":
+        (a, b), (c, d) = record["size1"], record["size2"]
+        # The area across is quadratic along the axis: Simpson's rule is exact
+        middle = 0.25 * (a + c) * (b + d)
+        length = math.dist(record["point1"], record["point2"])
+        return float(length * (a * b + 4.0 * middle + c * d) / 6.0 * inside / whole)
     radius = float(record["radius"])
     if record["shape"] == "sphere":
         own = 4.0 / 3.0 * math.pi * radius**3
     else:
-        own = math.pi * radius**2 * math.dist(record["point1"], record["point2"])
-    return own * inside / whole
+        ring = radius**2 - float(record.get("inner", 0.0)) ** 2
+        own = math.pi * ring * math.dist(record["point1"], record["point2"])
+    return own * inside / whole if whole > 0.0 else 0.0
 
 
 def findings_for(project: Any, snap: Any) -> list[tuple[str, str, str]]:
@@ -226,6 +369,8 @@ def findings_for(project: Any, snap: Any) -> list[tuple[str, str, str]]:
                     record["node"],
                 )
             )
+            continue
+        if record["shape"] not in (*VOLUMES, "near"):
             continue
         if record["shape"] != "near" and volume_in(record, domain) <= 0.0:
             out.append(

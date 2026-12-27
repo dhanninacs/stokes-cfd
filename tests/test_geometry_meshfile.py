@@ -537,7 +537,7 @@ def test_read_source_refuses_a_mesh_file_as_mesh_only(tmp_path: Path) -> None:
 
 
 def test_the_format_table_and_probe_know_the_mesh_formats(tmp_path: Path) -> None:
-    assert [f.units for f in formats.FORMATS[3:]] == ["param", "param", "file"]
+    assert [f.units for f in formats.FORMATS[3:]] == ["param", "param", "file", "param"]
     fake = tmp_path / "fake.3mf"
     fake.write_bytes(b"not a zip archive at all")
     with pytest.raises(GeometryFileError) as info:

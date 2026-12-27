@@ -9,7 +9,8 @@
  * The estimate is re-asked when the tree changes — the same event-driven rule the stepper
  * follows, debounced by the reply hook, never polled while idle.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { isImportedMesh } from "../mesherKinds";
+import { useEffect, useMemo, useState } from "react";
 import { CircleAlert } from "lucide-react";
 import MeshStudy from "../MeshStudy";
 import RefineRegions from "../RefineRegions";
@@ -29,6 +30,7 @@ import {
   formatMm,
 } from "../../panels/sizingModel";
 import { Note } from "../../components/Note";
+import { SavedSizeInput, savedSizeText } from "./SavedSizeInput";
 
 /** The settings' node type schema, for the two global fields. */
 interface PropertySchema {
@@ -116,7 +118,7 @@ export default function SizingPage() {
       )}
       {!localSizesApply(mesher) && (
         <p className="muted task-note" data-ws="sizing-blockmesh-note">
-          {BLOCKMESH_NOTE}
+          {isImportedMesh(mesher) ? "An imported mesh keeps its own cells" : BLOCKMESH_NOTE}
         </p>
       )}
       {settings !== null && schema !== undefined && (
@@ -124,7 +126,7 @@ export default function SizingPage() {
           <SchemaFields
             key={`${settings.id}:sizing`}
             properties={Object.fromEntries(
-              ["base_size", ...(localSizesApply(mesher) ? ["surface_size"] : [])]
+              (isImportedMesh(mesher) ? [] : ["base_size", ...(localSizesApply(mesher) ? ["surface_size"] : [])])
                 .filter((n) => schema.properties[n] !== undefined)
                 .map((n) => [n, schema.properties[n] as PropertySchema]),
             )}
@@ -262,87 +264,6 @@ function BodiesTable({
 
 function rowLevelWord(level: number): string {
   return level === 0 ? "none" : `+${level} levels`;
-}
-
-function savedSizeText(raw: unknown, display: string | undefined): string {
-  if (display !== undefined && display !== "") return display;
-  if (typeof raw === "object" && raw !== null && "value" in raw) {
-    const value = (raw as { value: unknown }).value;
-    const expression = (raw as { expr?: unknown }).expr;
-    const unit = (raw as { unit?: unknown }).unit;
-    if (typeof expression === "string" && expression !== "") return expression;
-    if (typeof value === "number") return typeof unit === "string" && unit !== "" ? `${value} [${unit}]` : String(value);
-  }
-  if (typeof raw === "number" || typeof raw === "string") return String(raw);
-  return "";
-}
-
-/** A per-object override follows saved model values and keeps a refused edit beside its row. */
-function SavedSizeInput({
-  value,
-  placeholder,
-  label,
-  disabled,
-  onCommit,
-}: {
-  value: string;
-  placeholder: string;
-  label: string;
-  disabled: boolean;
-  onCommit(value: string | null): Promise<unknown>;
-}) {
-  const [draft, setDraft] = useState(value);
-  const [error, setError] = useState("");
-  const inFlight = useRef(false);
-  const lastSubmitted = useRef<string | null>(null);
-  useEffect(() => {
-    setDraft(value);
-    setError("");
-    lastSubmitted.current = null;
-  }, [value]);
-  const save = () => {
-    if (disabled || inFlight.current) return;
-    const next = draft.trim();
-    if (next === value || next === lastSubmitted.current) return;
-    inFlight.current = true;
-    lastSubmitted.current = next;
-    void onCommit(next === "" ? null : next)
-      .then(() => setError(""), (err: unknown) => {
-        lastSubmitted.current = null;
-        setError(err instanceof Error ? err.message : String(err));
-      })
-      .finally(() => { inFlight.current = false; });
-  };
-  return (
-    <>
-      <input
-        className={`task-input${error ? " error" : ""}`}
-        placeholder={placeholder}
-        aria-label={label}
-        aria-invalid={error !== ""}
-        disabled={disabled}
-        value={draft}
-        onChange={(event) => {
-          setDraft(event.target.value);
-          setError("");
-          lastSubmitted.current = null;
-        }}
-        onBlur={save}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") {
-            event.preventDefault();
-            save();
-          } else if (event.key === "Escape") {
-            event.preventDefault();
-            setDraft(value);
-            setError("");
-            lastSubmitted.current = null;
-          }
-        }}
-      />
-      {error !== "" && <div role="alert" className="task-warning-text">{error}</div>}
-    </>
-  );
 }
 
 /** The boundaries table: one row per tag, the boundary's size first in the precedence. */

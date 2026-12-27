@@ -205,6 +205,9 @@ def sample_on_device(device: Any, spec: SdfSpec) -> NDArray[np.float32]:  # Any:
     """Every sample of the body's field (mm, negative inside), in x-fastest order."""
     import wgpu
 
+    # Imported here: stokes.fast.device loads every shader module, which this module need not.
+    from stokes.fast.device import read_buffer
+
     tris = np.ascontiguousarray(spec.triangles, dtype=np.float32).reshape(-1)
     ntri = tris.size // 9
     count = spec.count
@@ -250,9 +253,9 @@ def sample_on_device(device: Any, spec: SdfSpec) -> NDArray[np.float32]:  # Any:
             compute.end()
             device.queue.submit([encoder.finish()])
             # Wait for this chunk before queueing the next: each stays well inside the watchdog.
-            device.queue.read_buffer(uniform, 0, 4)
+            read_buffer(device, uniform, 0, 4)
             first += n
-        return np.frombuffer(device.queue.read_buffer(out), dtype=np.float32).copy()
+        return np.frombuffer(read_buffer(device, out), dtype=np.float32).copy()
     finally:
         for buffer in (tri_buffer, out, uniform):
             buffer.destroy()

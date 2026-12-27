@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from stokes.api.commands.local_probe import local_programs, local_record
 from stokes.api.registry import CommandContext, ParamDef, command
 from stokes.engines.catalogue import (
     ENERGY_ENGINE,
@@ -26,6 +27,7 @@ from stokes.engines.catalogue import (
     GPU_SPECIES_ENGINE,
     SPECIES_ENGINES,
     THERMAL_ENGINES,
+    engine_needs,
     solves_energy,
 )
 from stokes.engines.catalogue import engine as find_engine
@@ -54,8 +56,19 @@ def solve_engines(ctx: CommandContext) -> dict[str, Any]:
     **The unbuilt ones are listed**, so a client shows what is coming rather than a shorter
     menu with no
     explanation.
+
+    **`missing` is what this computer's probe found absent** among `needs`, so an assistant
+    picks an engine the host can run without starting a job to find out. It is None when no
+    probe ran in this session (nothing is contacted here), and says nothing about other hosts:
+    `host.probe` asks one of those.
     """
-    del ctx
+    programs = local_programs(record) if (record := local_record(ctx)) is not None else None
+
+    def missing(engine_id: str) -> list[str] | None:
+        if programs is None:
+            return None
+        return [p for p in engine_needs(engine_id) if p in programs and not programs[p]]
+
     return {
         "engines": [
             {
@@ -64,6 +77,10 @@ def solve_engines(ctx: CommandContext) -> dict[str, Any]:
                 "built": spec.built,
                 "turbulence": list(spec.turbulence),
                 "why": spec.why,
+                # The programs a host must have to run it: a client marks the engine unavailable
+                # on a host that reports one of them missing, as the Mesh card does for meshers.
+                "needs": list(engine_needs(spec.id)),
+                "missing": missing(spec.id),
             }
             for spec in ENGINES
         ]
@@ -383,7 +400,7 @@ def solve_check(ctx: CommandContext) -> dict[str, Any]:
         )
     # **The snapshot's own material rules**, so a set-up that would be refused at solve time is
     # not ready now. The reason is the refusal's, with its code, so a client branches on one family.
-    from stokes.run.snapshot import material_problem
+    from stokes.run.snapshot import _mesh_tetrahedral, material_problem
 
     problem = material_problem(ctx.session)
     if problem is not None:
@@ -427,6 +444,18 @@ def solve_check(ctx: CommandContext) -> dict[str, Any]:
                 "nodes": [str(status.get("result"))],
             }
         )
+    if status.get("state") == "done" and _mesh_tetrahedral(status):
+        findings.append(
+            {
+                "code": "solve.tetrahedra",
+                "severity": "warning",
+                "message": "this mesh has tetrahedra, on which wall friction and pressure loss "
+                "read high at every cell size: up to 4 % in a slow pipe flow, and 6 to 9 % with "
+                "the energy equation on",
+                "suggestion": "use polyhedra or hexahedra where these figures matter",
+                "nodes": [str(status.get("result"))],
+            }
+        )
     # **The energy equation needs a specific heat and a conductivity** (ADR-0027 decision 3). Asked
     # only with energy on, so a flow-only set-up with a material that lacks them stays ready.
     if settings is not None and bool(settings.params.get("energy")):
@@ -464,13 +493,21 @@ def solve_check(ctx: CommandContext) -> dict[str, Any]:
         findings.extend(_model_findings(settings))
         findings.extend(_viscosity_findings(project, settings))
         findings.extend(_radiation_findings(settings))
+    case_basis = ""
     if settings is not None and not any(f["severity"] == "error" for f in findings):
         from stokes.errors import StokesError
         from stokes.run.executors import case_for
-        from stokes.run.snapshot import build_solve_snapshot
+        from stokes.run.snapshot import build_solve_snapshot, solve_basis
 
         try:
-            case_for(build_solve_snapshot(ctx.session, settings, status))
+            snap = build_solve_snapshot(ctx.session, settings, status)
+            case_for(snap)
+            case_basis = solve_basis(
+                snap,
+                str(status.get("basis") or ""),
+                str(status.get("job") or ""),
+                str(settings.params.get("engine") or ""),
+            )
         except StokesError as exc:
             findings.append(
                 {
@@ -482,10 +519,16 @@ def solve_check(ctx: CommandContext) -> dict[str, Any]:
                 }
             )
     errors = [finding for finding in findings if finding["severity"] == "error"]
+    # **Which finished runs no longer solve this case**, the same comparison `run.start` makes to
+    # reuse one; the store keeps it so `run.list` and `run.status` say it too.
+    from stokes.run.store import RunStore
+
+    stale = RunStore.of(ctx.session).note_case(str(settings.id) if settings else "", case_basis)
     return {
         "state": "not_ready" if errors else "ready",
         "findings": findings,
         "next": errors[0]["suggestion"] if errors else "run.start",
+        "stale_runs": stale,
     }
 
 

@@ -96,3 +96,34 @@ def test_a_mesh_with_negative_cells_is_refused_and_other_failed_checks_are_not()
         {"quality": {"negative_volume_cells": None, "regions": 2, "unused_points": 374461}}
     )
     snapshot._require_sound_cells({})
+
+
+def test_a_boundary_with_a_name_of_its_own_keeps_its_patch() -> None:
+    """The mesh names a patch after the tag. `inlet` on the tag `opening_1` of a fluid was
+    refused as a boundary the mesher lost, though its patch was there."""
+    from stokes.api import Session
+
+    session = Session()
+    session.execute("project.new", name="named")
+    for tag in ("opening_1", "opening_2"):
+        session.execute("tag.create", name=tag, members=[], kind="boundary")
+    session.execute(
+        "boundary.assign",
+        target="/geometry/tags/opening_1",
+        kind="velocity_inlet",
+        name="inlet",
+        values={"velocity": 1.0},
+    )
+    # A boundary called what another tag is called must not take that tag's patch.
+    session.execute(
+        "boundary.assign",
+        target="/geometry/tags/opening_2",
+        kind="pressure_outlet",
+        name="opening_1",
+    )
+    project = session.require_project()
+    status = {"patch_types": {"opening_1": "patch", "opening_2": "patch"}}
+    assert snapshot._boundary_for(project, status, "opening_1").name == "inlet"
+    assert snapshot._boundary_for(project, status, "opening_2").name == "opening_1"
+    snapshot._require_flow_boundaries_meshed(project, status)
+    assert snapshot._boundary_for(project, status, "inlet").name == "inlet"  # a tag renamed since

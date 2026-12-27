@@ -147,11 +147,39 @@ def infer_dimension(text: str) -> str | None:
     return None
 
 
+def dimension_of(project: Any, name: str, value: Any) -> str:  # Any: Project; number or text
+    """The dimension of a value whose dimension was not said: that of its unit, or of what its
+    expression comes to; a plain number has none."""
+    from stokes.units.dimensions import _dimensionality
+
+    if not isinstance(value, str):
+        return "dimensionless"
+    try:
+        found = project.evaluate(value).dimensionality
+    except StokesError as exc:
+        raise ValidationError(
+            f"parameter {name!r}: {exc.message}", details={"parameter": name}
+        ) from exc
+    for known, dim in DIMENSIONS.items():
+        if known != "temperature_difference" and _dimensionality(dim.si_unit) == found:
+            return known
+    raise ValidationError(
+        f"parameter {name!r} has a unit Stokes has no name for: say its dimension",
+        details={"parameter": name},
+    )
+
+
 @command(
     "parameter.define",
     params=(
         ParamDef("name", "string", description="Parameter name usable in expressions."),
-        ParamDef("dimension", "string", description=f"One of {', '.join(DIMENSIONS)}."),
+        ParamDef(
+            "dimension",
+            "string",
+            required=False,
+            description=f"One of {', '.join(DIMENSIONS)}; default: what the value's unit, or its "
+            "expression, says.",
+        ),
         ParamDef("value", "any", description="Quantity text or expression."),
         ParamDef("description", "string", required=False, default=""),
         ParamDef("node_id", "string", required=False, description="Reuse an id (journals)."),
@@ -160,13 +188,15 @@ def infer_dimension(text: str) -> str | None:
 def parameter_define(
     ctx: CommandContext,
     name: str,
-    dimension: str,
     value: Any,
+    dimension: str | None = None,
     description: str = "",
     node_id: str | None = None,
 ) -> dict[str, Any]:
     """Create a named project parameter under /physics/parameters. A unit given as the
     dimension (`m/s`, `[m/s]`, `2 [m/s]`) stands for its dimension (`velocity`)."""
+    if dimension is None:
+        dimension = dimension_of(ctx.session.require_project(), name, value)
     if dimension not in DIMENSIONS:
         inferred = infer_dimension(dimension)
         if inferred is None:

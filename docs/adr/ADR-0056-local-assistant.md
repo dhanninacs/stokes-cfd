@@ -31,7 +31,8 @@ and llama.cpp's `llama-server` (MIT) runs them on one consumer GPU with an OpenA
    may instead connect any OpenAI-compatible server (LM Studio, Ollama, vLLM): plain HTTP only to
    the loopback address.
 4. **The on-device assistant needs no licence feature** (amends J4 for this case only: the model
-   runs on the user's hardware). The MCP connector and cloud providers keep the `assistant` flag.
+   runs on the user's hardware). The MCP connector is free too since
+   ADR-0068; cloud providers keep the `assistant` flag.
    Recorded as an assumption in `docs/00-open-questions.md` until the owner confirms.
 5. **Same tools as the MCP connector.** The loop (`stokes/llm/agent.py`) offers the five MCP tools
    (search, describe, run, events, wait), with a cheat-sheet of the common commands and their

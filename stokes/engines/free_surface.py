@@ -47,8 +47,8 @@ ENGINE_SPEC: dict[str, str] = {
 GPU_ENGINE_SPEC: dict[str, str] = {
     "label": "gpuVoFFoam · Two fluids with a free surface on the GPU (NVIDIA, experimental)",
     "why": "The free-surface case with its time step on one NVIDIA GPU (gpuVoFFoam): the phase "
-    "fraction, MULES and the PISO flow. Experimental: the program is not on its repository's "
-    "default branch yet, and it has been checked against foamRun on one small case only. Walls, "
+    "fraction, MULES and the PISO flow. Experimental: in no FoamWin release yet (build it from "
+    "its repository), and it has been checked against foamRun on one small case only. Walls, "
     "openings "
     "(pressure outlets and inlets) and 2D cases; laminar, one core, a mesh measured orthogonal, "
     "a contact angle of 90 degrees; no inlets, slip walls or symmetry. Monitors are read after "

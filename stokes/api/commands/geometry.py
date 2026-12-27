@@ -59,7 +59,8 @@ def _result(store: GeometryStore, node: Node) -> dict[str, Any]:
             "path",
             "string",
             description="A geometry file: STEP (.step/.stp), IGES (.iges/.igs), BREP (.brep/.brp) "
-            "or a mesh-only format (STL .stl, OBJ .obj, 3MF .3mf).",
+            "or a mesh-only format (STL .stl, OBJ .obj, 3MF .3mf), or an Ansys Fluent volume mesh "
+            "(.msh; then mesh.use_zones runs on its own cells).",
         ),
         ParamDef(
             "name",
@@ -73,7 +74,8 @@ def _result(store: GeometryStore, node: Node) -> dict[str, Any]:
             "string",
             required=False,
             description="The length unit, for a format the file does not declare (BREP, STL, "
-            "OBJ; default mm). STEP, IGES and 3MF files declare their own units and refuse it.",
+            "OBJ; default mm; Fluent, default m). STEP, IGES and 3MF files declare their own units "
+            "and refuse it.",
         ),
         ParamDef(
             "wait",
@@ -126,11 +128,12 @@ def geometry_import(
         taken = {c.name for c in parts.children} if parts is not None else set()
         name = unique_name(part_name_for(source), taken)
     cmd = ImportStep(store, str(source), name, units=units, node_id=node_id)
-    result = ctx.session.undo.push(cmd, project)
-    ctx.record(path=str(source), name=name, node_id=cmd.node_id)
-    if cmd.created_parts_group:
-        ctx.session.emit("node.added", node_id=cmd.parts_group_id, path=PARTS_PATH)
-    ctx.session.emit("node.added", node_id=cmd.node_id, path=result["path"])
+    with store.announcing():  # a quick read must not replace the part before it is announced
+        result = ctx.session.undo.push(cmd, project)
+        ctx.record(path=str(source), name=name, node_id=cmd.node_id)
+        if cmd.created_parts_group:
+            ctx.session.emit("node.added", node_id=cmd.parts_group_id, path=PARTS_PATH)
+        ctx.session.emit("node.added", node_id=cmd.node_id, path=result["path"])
     if wait:
         try:
             store.wait(result["id"])
@@ -138,6 +141,89 @@ def geometry_import(
             store.cancel(result["id"])
             raise
     return _result(store, project.get(result["id"]))
+
+
+@command(
+    "geometry.read_drawing",
+    params=(
+        ParamDef("path", "string", description="A DXF drawing (ASCII .dxf)."),
+        ParamDef(
+            "layers",
+            "array",
+            required=False,
+            description="Only these layers; default: all. The answer lists the drawing's.",
+        ),
+        ParamDef(
+            "units",
+            "string",
+            required=False,
+            description="The drawing's length unit; default: what the file says, else mm.",
+        ),
+        ParamDef(
+            "depth",
+            "any",
+            required=False,
+            description="How far to pull the outline: '10 [mm]'. Default: a tenth of its size.",
+        ),
+    ),
+    mutates=False,
+    requires_project=False,
+)
+def geometry_read_drawing(
+    ctx: CommandContext,
+    path: str,
+    layers: list[Any] | None = None,  # Any: JSON
+    units: str | None = None,
+    depth: Any = None,  # Any: JSON
+) -> dict[str, Any]:
+    """Read the outline in a DXF drawing: `{layers, units, size, loops, joined, skipped, problem,
+    next}`, lengths in metres. `next` is a ready `cad.build` call that pulls the outline into a
+    solid; send it as it is or change its depth. `problem` says where the outline does not close.
+    Text, dimensions, hatches and blocks are left out and counted in `skipped`."""
+    from pathlib import Path
+
+    from stokes.geometry.dxf import read_drawing
+    from stokes.geometry.errors import GeometryFileError
+    from stokes.geometry.files import node_name_for
+    from stokes.implicit.errors import ImplicitError
+    from stokes.implicit.profile2d import curves_of, loops_of
+
+    source = Path(path).expanduser()
+    if source.suffix.lower() != ".dxf" or not source.is_file():
+        raise GeometryFileError(f"{source.name} is not a .dxf file", details={"path": path})
+    scale = 0.0
+    if units is not None:
+        from stokes.units.registry import ureg
+
+        _length_unit(units)
+        scale = float(ureg().Quantity(1.0, units).to("m").magnitude)
+    drawing = read_drawing(source.resolve(), [str(x) for x in layers] if layers else None, scale)
+    problem, loops, size = "", 0, [0.0, 0.0]
+    try:
+        found = loops_of(curves_of(drawing.entities, 1000.0))
+        loops = len(found)
+        points = [p for loop in found for p in loop]
+        size = [1e-3 * (max(p[i] for p in points) - min(p[i] for p in points)) for i in (0, 1)]
+    except ImplicitError as exc:
+        problem = str(exc)
+    pull = depth if depth is not None else f"{0.1 * max(size) * 1000:.4g} [mm]"
+    feature = {
+        "name": node_name_for(source.stem, "drawing"),
+        "type": "extrude",
+        "params": {"entities": drawing.entities, "depth": pull},
+    }
+    answer: dict[str, Any] = {
+        "layers": drawing.layers,
+        "units": units or ("the file's" if drawing.scale else "mm, not said in the file"),
+        "size": size,
+        "loops": loops,
+        "joined": drawing.joined,
+        "skipped": drawing.skipped,
+        "problem": problem,
+    }
+    if not problem:
+        answer["next"] = {"command": "cad.build", "params": {"features": [feature]}}
+    return answer
 
 
 def _length_unit(units: str) -> None:
@@ -168,7 +254,7 @@ def geometry_formats(ctx: CommandContext) -> dict[str, Any]:
                 "family": fmt.family,
                 "units": fmt.units,
             }
-            for fmt in formats.FORMATS
+            for fmt in (*formats.FORMATS, *formats.DRAWINGS)
         ],
         "filter": formats.filter_string(),
         # **`max_upload_bytes` is here so the browser can refuse an oversize file BEFORE

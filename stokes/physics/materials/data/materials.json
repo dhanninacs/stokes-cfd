@@ -1813,6 +1813,1168 @@
    }
   },
   {
+   "id": "ethanol",
+   "name": "Ethanol",
+   "kind": "fluid",
+   "phase": "liquid",
+   "formula": "C2H6O",
+   "cas": "64-17-5",
+   "aliases": [
+    "ethanol",
+    "ethyl alcohol",
+    "alcohol"
+   ],
+   "description": "Ethanol, 101325 Pa, 255 K to 345 K; fitted to CoolProp 8.0.0 (HEOS::Ethanol) at 101325.0 Pa.",
+   "state": {
+    "T_ref": 300.0,
+    "p_ref": 101325.0,
+    "T_min": 255.0,
+    "T_max": 345.0,
+    "tolerance": 0.01,
+    "max_degree": 4
+   },
+   "properties": {
+    "density": {
+     "method": "rational_polynomial",
+     "coefficients": [
+      0.0010795940592562942,
+      -1.1288801454144723e-07,
+      2.5613016475273457e-09,
+      0.0,
+      0.0
+     ],
+     "valid_min": 255.0,
+     "valid_max": 345.0
+    },
+    "viscosity": {
+     "method": "log_polynomial",
+     "coefficients": [
+      86.19147302510716,
+      -26.891998082269716,
+      1.8544346006495944
+     ],
+     "valid_min": 255.0,
+     "valid_max": 345.0
+    },
+    "specific_heat": {
+     "method": "polynomial",
+     "coefficients": [
+      2652.1553205718687,
+      -9.27564689010173,
+      0.028664534007849542
+     ],
+     "valid_min": 255.0,
+     "valid_max": 345.0
+    },
+    "thermal_conductivity": {
+     "method": "polynomial",
+     "coefficients": [
+      0.22326576518102234,
+      -0.00019886266774782994
+     ],
+     "valid_min": 255.0,
+     "valid_max": 345.0
+    },
+    "molar_mass": {
+     "method": "constant",
+     "value": 0.04606844
+    },
+    "formation_enthalpy": {
+     "method": "constant",
+     "value": 0.0
+    }
+   },
+   "generated": {
+    "provider": "coolprop",
+    "library": "CoolProp",
+    "version": "8.0.0",
+    "revision": "ae81610e7d23efc57f9d051c8e70a4d66e87537f",
+    "backend": "HEOS",
+    "fluid": "Ethanol",
+    "phase": "liquid",
+    "p": 101325.0,
+    "points": 101,
+    "verification_points": 201,
+    "date": "2026-12-22",
+    "references": {
+     "eos": "Schroeder-JPCRD-2014",
+     "viscosity": "Kiselev-IECR-2005",
+     "conductivity": "Assael-JPCRD-2013-Ethanol"
+    },
+    "fits": {
+     "density": {
+      "method": "rational_polynomial",
+      "degree": 2,
+      "max_rel_err": 0.0004963199779377789,
+      "rms_rel_err": 0.0001767097123083711
+     },
+     "viscosity": {
+      "method": "log_polynomial",
+      "degree": 2,
+      "max_rel_err": 0.0003280096364936506,
+      "rms_rel_err": 0.00011155649623130533
+     },
+     "specific_heat": {
+      "method": "polynomial",
+      "degree": 2,
+      "max_rel_err": 0.0004967327269825468,
+      "rms_rel_err": 0.00016284142267751657
+     },
+     "thermal_conductivity": {
+      "method": "polynomial",
+      "degree": 1,
+      "max_rel_err": 0.006561312751715588,
+      "rms_rel_err": 0.0025798427191948024
+     }
+    }
+   },
+   "check": {
+    "source": "CoolProp 8.0.0 (HEOS::Ethanol) at 101325.0 Pa",
+    "T": [
+     255.0,
+     273.0,
+     291.0,
+     309.0,
+     327.0,
+     345.0
+    ],
+    "density": [
+     821.7802924489961,
+     806.5417814322333,
+     791.2587781115559,
+     775.7314415739143,
+     759.7013666469387,
+     742.845787058519
+    ],
+    "viscosity": [
+     0.0027864876666105934,
+     0.0018247539461260487,
+     0.0012462323863168306,
+     0.000883031071829596,
+     0.0006460557290863412,
+     0.00048569059062061274
+    ],
+    "specific_heat": [
+     2151.103124836794,
+     2256.115582797928,
+     2379.887466577978,
+     2523.1448902601255,
+     2684.661201452217,
+     2862.4314403958756
+    ],
+    "thermal_conductivity": [
+     0.17369545510985301,
+     0.16896502679880993,
+     0.16493967833129547,
+     0.16144281060325108,
+     0.15830647912094925,
+     0.15537713614127074
+    ]
+   }
+  },
+  {
+   "id": "methanol",
+   "name": "Methanol",
+   "kind": "fluid",
+   "phase": "liquid",
+   "formula": "CH4O",
+   "cas": "67-56-1",
+   "aliases": [
+    "methanol",
+    "methyl alcohol"
+   ],
+   "description": "Methanol, 101325 Pa, 255 K to 333 K; fitted to CoolProp 8.0.0 (HEOS::Methanol) at 101325.0 Pa.",
+   "state": {
+    "T_ref": 300.0,
+    "p_ref": 101325.0,
+    "T_min": 255.0,
+    "T_max": 333.0,
+    "tolerance": 0.01,
+    "max_degree": 4
+   },
+   "properties": {
+    "density": {
+     "method": "rational_polynomial",
+     "coefficients": [
+      0.0010045800235254172,
+      2.618040089506618e-07,
+      2.1277825017025327e-09,
+      0.0,
+      0.0
+     ],
+     "valid_min": 255.0,
+     "valid_max": 333.0
+    },
+    "viscosity": {
+     "method": "log_polynomial",
+     "coefficients": [
+      78.16814165260881,
+      -25.74511676581878,
+      1.8790838706567692
+     ],
+     "valid_min": 255.0,
+     "valid_max": 333.0
+    },
+    "specific_heat": {
+     "method": "polynomial",
+     "coefficients": [
+      3523.1428495964624,
+      -12.76840444628846,
+      0.03170462565188801
+     ],
+     "valid_min": 255.0,
+     "valid_max": 333.0
+    },
+    "thermal_conductivity": {
+     "method": "polynomial",
+     "coefficients": [
+      0.2569982075526125,
+      -0.0001905066609481187
+     ],
+     "valid_min": 255.0,
+     "valid_max": 333.0
+    },
+    "molar_mass": {
+     "method": "constant",
+     "value": 0.03204216
+    },
+    "formation_enthalpy": {
+     "method": "constant",
+     "value": 0.0
+    }
+   },
+   "generated": {
+    "provider": "coolprop",
+    "library": "CoolProp",
+    "version": "8.0.0",
+    "revision": "ae81610e7d23efc57f9d051c8e70a4d66e87537f",
+    "backend": "HEOS",
+    "fluid": "Methanol",
+    "phase": "liquid",
+    "p": 101325.0,
+    "points": 101,
+    "verification_points": 201,
+    "date": "2026-12-22",
+    "references": {
+     "eos": "deReuck-BOOK-1993",
+     "viscosity": "Xiang-JPCRD-2006",
+     "conductivity": "Sykioti-JPCRD-2013-Methanol"
+    },
+    "fits": {
+     "density": {
+      "method": "rational_polynomial",
+      "degree": 2,
+      "max_rel_err": 0.00028652955042957355,
+      "rms_rel_err": 0.0001023981086462393
+     },
+     "viscosity": {
+      "method": "log_polynomial",
+      "degree": 2,
+      "max_rel_err": 0.0006578636323532755,
+      "rms_rel_err": 0.0002059205399349092
+     },
+     "specific_heat": {
+      "method": "polynomial",
+      "degree": 2,
+      "max_rel_err": 0.00010230998930341802,
+      "rms_rel_err": 3.561187628000967e-05
+     },
+     "thermal_conductivity": {
+      "method": "polynomial",
+      "degree": 1,
+      "max_rel_err": 0.0001511638308919183,
+      "rms_rel_err": 4.767576902431162e-05
+     }
+    }
+   },
+   "check": {
+    "source": "CoolProp 8.0.0 (HEOS::Methanol) at 101325.0 Pa",
+    "T": [
+     255.0,
+     270.6,
+     286.2,
+     301.8,
+     317.4,
+     333.0
+    ],
+    "density": [
+     826.8416705657529,
+     812.1227777643177,
+     797.5144729809563,
+     782.8982912413387,
+     768.1131642233497,
+     752.9616655106682
+    ],
+    "viscosity": [
+     0.001121013414171654,
+     0.0008421002518014145,
+     0.0006510183733350396,
+     0.0005159517885558097,
+     0.00041773786459277097,
+     0.00034435697902795515
+    ],
+    "specific_heat": [
+     2328.6503392200752,
+     2389.6170721615254,
+     2465.6589168381115,
+     2557.407218194418,
+     2664.5935959907865,
+     2786.6732983792654
+    ],
+    "thermal_conductivity": [
+     0.2084001454126933,
+     0.20544558404087368,
+     0.20248048600811858,
+     0.1995136285582538,
+     0.19653558856030326,
+     0.19353023468522051
+    ]
+   }
+  },
+  {
+   "id": "propylene_glycol_50",
+   "name": "Propylene glycol and water, 50 % by mass",
+   "kind": "fluid",
+   "phase": "liquid",
+   "formula": "C3H8O2 + H2O",
+   "cas": "57-55-6",
+   "aliases": [
+    "MPG",
+    "propylene glycol",
+    "glycol",
+    "MPG 50%"
+   ],
+   "description": "Propylene glycol and water, 50 % by mass, 101325 Pa, 260 K to 360 K; fitted to CoolProp 8.0.0 (INCOMP::MPG[0.5]) at 101325.0 Pa.",
+   "state": {
+    "T_ref": 300.0,
+    "p_ref": 101325.0,
+    "T_min": 260.0,
+    "T_max": 360.0,
+    "tolerance": 0.01,
+    "max_degree": 4
+   },
+   "properties": {
+    "density": {
+     "method": "rational_polynomial",
+     "coefficients": [
+      0.0009620560371950541,
+      -5.870009392931801e-07,
+      2.0086560203770356e-09,
+      0.0,
+      0.0
+     ],
+     "valid_min": 260.0,
+     "valid_max": 360.0
+    },
+    "viscosity": {
+     "method": "log_polynomial",
+     "coefficients": [
+      5486.010978530819,
+      -2725.801340893135,
+      451.5676775743533,
+      -24.977614956367436
+     ],
+     "valid_min": 260.0,
+     "valid_max": 360.0
+    },
+    "specific_heat": {
+     "method": "polynomial",
+     "coefficients": [
+      2405.4938399706098,
+      3.835858385133114
+     ],
+     "valid_min": 260.0,
+     "valid_max": 360.0
+    },
+    "thermal_conductivity": {
+     "method": "polynomial",
+     "coefficients": [
+      0.20995594910896628,
+      0.0005110153371953188
+     ],
+     "valid_min": 260.0,
+     "valid_max": 360.0
+    },
+    "molar_mass": {
+     "method": "constant",
+     "value": 0.0
+    },
+    "formation_enthalpy": {
+     "method": "constant",
+     "value": 0.0
+    }
+   },
+   "generated": {
+    "provider": "coolprop_incomp",
+    "library": "CoolProp",
+    "version": "8.0.0",
+    "revision": "ae81610e7d23efc57f9d051c8e70a4d66e87537f",
+    "backend": "INCOMP",
+    "fluid": "MPG[0.5]",
+    "phase": "liquid",
+    "p": 101325.0,
+    "points": 101,
+    "verification_points": 201,
+    "date": "2026-12-22",
+    "references": {
+     "data": "CoolProp INCOMP MPG (aqueous propylene glycol, mass-based)"
+    },
+    "fits": {
+     "density": {
+      "method": "rational_polynomial",
+      "degree": 2,
+      "max_rel_err": 0.0004685673296921192,
+      "rms_rel_err": 0.000179741207837103
+     },
+     "viscosity": {
+      "method": "log_polynomial",
+      "degree": 3,
+      "max_rel_err": 0.00944316729746617,
+      "rms_rel_err": 0.003328363757198526
+     },
+     "specific_heat": {
+      "method": "polynomial",
+      "degree": 1,
+      "max_rel_err": 0.00017016655787128757,
+      "rms_rel_err": 7.144457189965706e-05
+     },
+     "thermal_conductivity": {
+      "method": "polynomial",
+      "degree": 1,
+      "max_rel_err": 0.002371524451724739,
+      "rms_rel_err": 0.001060077137167804
+     }
+    }
+   },
+   "check": {
+    "source": "CoolProp 8.0.0 (INCOMP::MPG[0.5]) at 101325.0 Pa",
+    "T": [
+     260.0,
+     280.0,
+     300.0,
+     320.0,
+     340.0,
+     360.0
+    ],
+    "density": [
+     1057.4853641676523,
+     1047.1116495756362,
+     1034.5464567583774,
+     1020.3722920501297,
+     1005.1716617851464,
+     989.5270722976813
+    ],
+    "viscosity": [
+     0.04841448551098346,
+     0.012618322910255969,
+     0.004738045594338354,
+     0.002353832935293251,
+     0.001420817686215557,
+     0.0009569624828495379
+    ],
+    "specific_heat": [
+     3402.2380729632846,
+     3479.5491603032156,
+     3556.5232937429514,
+     3633.204414679644,
+     3709.636464510444,
+     3785.863384632504
+    ],
+    "thermal_conductivity": [
+     0.3435999910769718,
+     0.3530495404125889,
+     0.36287128646273686,
+     0.37309404730038,
+     0.38374664099848255,
+     0.39485788563000895
+    ]
+   }
+  },
+  {
+   "id": "heat_transfer_oil",
+   "name": "Heat-transfer oil (Therminol 66)",
+   "kind": "fluid",
+   "phase": "liquid",
+   "formula": "",
+   "cas": "",
+   "aliases": [
+    "thermal oil",
+    "T66",
+    "Therminol 66"
+   ],
+   "description": "Heat-transfer oil (Therminol 66), 101325 Pa, 330 K to 600 K; fitted to CoolProp 8.0.0 (INCOMP::T66) at 101325.0 Pa.",
+   "state": {
+    "T_ref": 450.0,
+    "p_ref": 101325.0,
+    "T_min": 330.0,
+    "T_max": 600.0,
+    "tolerance": 0.01,
+    "max_degree": 4
+   },
+   "properties": {
+    "density": {
+     "method": "rational_polynomial",
+     "coefficients": [
+      0.0009474825354131458,
+      -1.799528876298491e-07,
+      1.1949513073557957e-09,
+      0.0,
+      0.0
+     ],
+     "valid_min": 330.0,
+     "valid_max": 600.0
+    },
+    "viscosity": {
+     "method": "log_polynomial",
+     "coefficients": [
+      22553.283606211437,
+      -14295.582575153465,
+      3402.1597372236474,
+      -360.33548574959116,
+      14.327685505637069
+     ],
+     "valid_min": 330.0,
+     "valid_max": 600.0
+    },
+    "specific_heat": {
+     "method": "polynomial",
+     "coefficients": [
+      482.49475314027427,
+      3.6293685644736584
+     ],
+     "valid_min": 330.0,
+     "valid_max": 600.0
+    },
+    "thermal_conductivity": {
+     "method": "polynomial",
+     "coefficients": [
+      0.11530648998900278,
+      5.396174737189715e-05,
+      -1.5718196330195934e-07
+     ],
+     "valid_min": 330.0,
+     "valid_max": 600.0
+    },
+    "molar_mass": {
+     "method": "constant",
+     "value": 0.0
+    },
+    "formation_enthalpy": {
+     "method": "constant",
+     "value": 0.0
+    }
+   },
+   "generated": {
+    "provider": "coolprop_incomp",
+    "library": "CoolProp",
+    "version": "8.0.0",
+    "revision": "ae81610e7d23efc57f9d051c8e70a4d66e87537f",
+    "backend": "INCOMP",
+    "fluid": "T66",
+    "phase": "liquid",
+    "p": 101325.0,
+    "points": 101,
+    "verification_points": 201,
+    "date": "2026-12-22",
+    "references": {
+     "data": "CoolProp INCOMP T66 (Therminol 66)"
+    },
+    "fits": {
+     "density": {
+      "method": "rational_polynomial",
+      "degree": 2,
+      "max_rel_err": 0.0021325014415254293,
+      "rms_rel_err": 0.0007690396527509461
+     },
+     "viscosity": {
+      "method": "log_polynomial",
+      "degree": 4,
+      "max_rel_err": 0.007313036647814199,
+      "rms_rel_err": 0.0018383776734741857
+     },
+     "specific_heat": {
+      "method": "polynomial",
+      "degree": 1,
+      "max_rel_err": 0.0053224574372807264,
+      "rms_rel_err": 0.0023264729507362757
+     },
+     "thermal_conductivity": {
+      "method": "polynomial",
+      "degree": 2,
+      "max_rel_err": 0.00012645488128112936,
+      "rms_rel_err": 4.918000201491281e-05
+     }
+    }
+   },
+   "check": {
+    "source": "CoolProp 8.0.0 (INCOMP::T66) at 101325.0 Pa",
+    "T": [
+     330.0,
+     384.0,
+     438.0,
+     492.0,
+     546.0,
+     600.0
+    ],
+    "density": [
+     983.8421019986612,
+     947.5584212702773,
+     910.3263539037628,
+     871.443499195055,
+     830.2074564400917,
+     785.9158249348104
+    ],
+    "viscosity": [
+     0.013845180539516281,
+     0.0027902949185263626,
+     0.0011856858927255709,
+     0.0006961299957095856,
+     0.00048405712269126376,
+     0.0003718487632600468
+    ],
+    "specific_heat": [
+     1688.357547455135,
+     1875.742848634461,
+     2067.0857463875145,
+     2263.33523939572,
+     2465.4403263405006,
+     2674.350005903281
+    ],
+    "thermal_conductivity": [
+     0.11598246345956989,
+     0.1128554626439359,
+     0.10879180712115258,
+     0.10380436094734204,
+     0.09790598817862635,
+     0.0911095528711276
+    ]
+   }
+  },
+  {
+   "id": "ammonia",
+   "name": "Ammonia (gas)",
+   "kind": "fluid",
+   "phase": "gas",
+   "formula": "NH3",
+   "cas": "7664-41-7",
+   "aliases": [
+    "ammonia",
+    "NH3",
+    "R717"
+   ],
+   "description": "Ammonia (gas), 101325 Pa, 290 K to 600 K; fitted to CoolProp 8.0.0 (HEOS::Ammonia) at 101325.0 Pa.",
+   "state": {
+    "T_ref": 300.0,
+    "p_ref": 101325.0,
+    "T_min": 290.0,
+    "T_max": 600.0,
+    "tolerance": 0.01,
+    "max_degree": 4
+   },
+   "properties": {
+    "density": {
+     "method": "polynomial",
+     "coefficients": [
+      2.0356926616577375,
+      -0.007234022138280623,
+      1.1126301867452975e-05,
+      -6.276710708622046e-09
+     ],
+     "valid_min": 290.0,
+     "valid_max": 600.0
+    },
+    "viscosity": {
+     "method": "log_polynomial",
+     "coefficients": [
+      -19.202565509721932,
+      1.575477874864055,
+      -0.039413504695332446
+     ],
+     "valid_min": 290.0,
+     "valid_max": 600.0
+    },
+    "specific_heat": {
+     "method": "janaf",
+     "coefficients": [
+      5.755111707738276,
+      -0.012415444125833291,
+      3.3473518503747787e-05,
+      -2.2889054635023054e-08,
+      0.0,
+      -1414.5659600034326,
+      -30.374214791936357,
+      5.755111707738276,
+      -0.012415444125833291,
+      3.3473518503747787e-05,
+      -2.2889054635023054e-08,
+      0.0,
+      -1414.5659600034326,
+      -30.374214791936357
+     ],
+     "breakpoints": [
+      290.0,
+      445.0,
+      600.0
+     ],
+     "formation_entropy": 0.0,
+     "valid_min": 290.0,
+     "valid_max": 600.0
+    },
+    "thermal_conductivity": {
+     "method": "polynomial",
+     "coefficients": [
+      0.051566723102260764,
+      -0.00032579310547370947,
+      9.934896397061262e-07,
+      -6.715097197358903e-10
+     ],
+     "valid_min": 290.0,
+     "valid_max": 600.0
+    },
+    "molar_mass": {
+     "method": "constant",
+     "value": 0.01703052
+    },
+    "formation_enthalpy": {
+     "method": "constant",
+     "value": 0.0
+    }
+   },
+   "generated": {
+    "provider": "coolprop",
+    "library": "CoolProp",
+    "version": "8.0.0",
+    "revision": "ae81610e7d23efc57f9d051c8e70a4d66e87537f",
+    "backend": "HEOS",
+    "fluid": "Ammonia",
+    "phase": "gas",
+    "p": 101325.0,
+    "points": 101,
+    "verification_points": 201,
+    "date": "2026-12-22",
+    "references": {
+     "eos": "Gao-JPCRD-2020",
+     "viscosity": "Fenghour-JPCRD-1995",
+     "conductivity": "Tufeu-BBPC-1984"
+    },
+    "fits": {
+     "density": {
+      "method": "polynomial",
+      "degree": 3,
+      "max_rel_err": 0.005174024472648287,
+      "rms_rel_err": 0.0015187323653037764
+     },
+     "viscosity": {
+      "method": "log_polynomial",
+      "degree": 2,
+      "max_rel_err": 0.0032816618797345586,
+      "rms_rel_err": 0.000992002673067344
+     },
+     "specific_heat": {
+      "method": "janaf",
+      "degree": 3,
+      "max_rel_err": 0.00477874175334119,
+      "rms_rel_err": 0.001206104346649079
+     },
+     "thermal_conductivity": {
+      "method": "polynomial",
+      "degree": 3,
+      "max_rel_err": 0.0014461109805954083,
+      "rms_rel_err": 0.0005072865765179844
+     }
+    }
+   },
+   "check": {
+    "source": "CoolProp 8.0.0 (HEOS::Ammonia) at 101325.0 Pa",
+    "T": [
+     290.0,
+     352.0,
+     414.0,
+     476.0,
+     538.0,
+     600.0
+    ],
+    "density": [
+     0.7242126249816246,
+     0.5929083024623586,
+     0.5028580779255626,
+     0.4368212636643931,
+     0.38621736083119107,
+     0.34616645609227814
+    ],
+    "viscosity": [
+     9.795826754146518e-06,
+     1.2115233938996858e-05,
+     1.4516529162047242e-05,
+     1.6932511035352185e-05,
+     1.932663283988516e-05,
+     2.168200027305377e-05
+    ],
+    "specific_heat": [
+     2164.085222490457,
+     2210.514338412877,
+     2311.1874101684734,
+     2422.7082573386383,
+     2535.72875447814,
+     2648.2794631452175
+    ],
+    "thermal_conductivity": [
+     0.024226716139298794,
+     0.030712308240698018,
+     0.039298036040952763,
+     0.049163236843486544,
+     0.05931977215447905,
+     0.0686073673819942
+    ]
+   }
+  },
+  {
+   "id": "propane",
+   "name": "Propane (gas)",
+   "kind": "fluid",
+   "phase": "gas",
+   "formula": "C3H8",
+   "cas": "74-98-6",
+   "aliases": [
+    "propane",
+    "C3H8",
+    "R290"
+   ],
+   "description": "Propane (gas), 101325 Pa, 290 K to 600 K; fitted to CoolProp 8.0.0 (HEOS::n-Propane) at 101325.0 Pa.",
+   "state": {
+    "T_ref": 300.0,
+    "p_ref": 101325.0,
+    "T_min": 290.0,
+    "T_max": 600.0,
+    "tolerance": 0.01,
+    "max_degree": 4
+   },
+   "properties": {
+    "density": {
+     "method": "polynomial",
+     "coefficients": [
+      5.3498209478922405,
+      -0.019136557843659616,
+      2.9528245410967812e-05,
+      -1.6686562740226796e-08
+     ],
+     "valid_min": 290.0,
+     "valid_max": 600.0
+    },
+    "viscosity": {
+     "method": "sutherland",
+     "sutherland_coefficient": 9.724150755599478e-07,
+     "sutherland_temperature": 318.06591788064827,
+     "valid_min": 290.0,
+     "valid_max": 600.0
+    },
+    "specific_heat": {
+     "method": "janaf",
+     "coefficients": [
+      0.7900993797526157,
+      0.029898565100147167,
+      -9.003137809673888e-06,
+      0.0,
+      0.0,
+      -1484.9225770568078,
+      -13.015764949090041,
+      0.7900993797526157,
+      0.029898565100147167,
+      -9.003137809673888e-06,
+      0.0,
+      0.0,
+      -1484.9225770568078,
+      -13.015764949090041
+     ],
+     "breakpoints": [
+      290.0,
+      445.0,
+      600.0
+     ],
+     "formation_entropy": 0.0,
+     "valid_min": 290.0,
+     "valid_max": 600.0
+    },
+    "thermal_conductivity": {
+     "method": "polynomial",
+     "coefficients": [
+      -0.001585129302179862,
+      2.3642442941106687e-05,
+      1.4452306219662214e-07
+     ],
+     "valid_min": 290.0,
+     "valid_max": 600.0
+    },
+    "molar_mass": {
+     "method": "constant",
+     "value": 0.04409562
+    },
+    "formation_enthalpy": {
+     "method": "constant",
+     "value": 0.0
+    }
+   },
+   "generated": {
+    "provider": "coolprop",
+    "library": "CoolProp",
+    "version": "8.0.0",
+    "revision": "ae81610e7d23efc57f9d051c8e70a4d66e87537f",
+    "backend": "HEOS",
+    "fluid": "n-Propane",
+    "phase": "gas",
+    "p": 101325.0,
+    "points": 101,
+    "verification_points": 201,
+    "date": "2026-12-22",
+    "references": {
+     "eos": "Lemmon-JCED-2009",
+     "viscosity": "Vogel-JPCRD-1998",
+     "conductivity": "Marsh-JCED-2002"
+    },
+    "fits": {
+     "density": {
+      "method": "polynomial",
+      "degree": 3,
+      "max_rel_err": 0.00521200100561038,
+      "rms_rel_err": 0.0015492134544951458
+     },
+     "viscosity": {
+      "method": "sutherland",
+      "degree": 0,
+      "max_rel_err": 0.003606765347145492,
+      "rms_rel_err": 0.0011052037579158743
+     },
+     "specific_heat": {
+      "method": "janaf",
+      "degree": 2,
+      "max_rel_err": 0.00603837264496764,
+      "rms_rel_err": 0.0017069426284338776
+     },
+     "thermal_conductivity": {
+      "method": "polynomial",
+      "degree": 2,
+      "max_rel_err": 0.00015177513765630158,
+      "rms_rel_err": 4.5870942313705845e-05
+     }
+    }
+   },
+   "check": {
+    "source": "CoolProp 8.0.0 (HEOS::n-Propane) at 101325.0 Pa",
+    "T": [
+     290.0,
+     352.0,
+     414.0,
+     476.0,
+     538.0,
+     600.0
+    ],
+    "density": [
+     1.8864079939835876,
+     1.5413331053867356,
+     1.3053883900346466,
+     1.1329381377007661,
+     1.0010938240348792,
+     0.8969132354053914
+    ],
+    "viscosity": [
+     7.926240543869972e-06,
+     9.577150129958908e-06,
+     1.1174729681613409e-05,
+     1.2711969903449693e-05,
+     1.4183217531601435e-05,
+     1.558486546884158e-05
+    ],
+    "specific_heat": [
+     1651.0644004906208,
+     1918.2929452455023,
+     2191.5831420686736,
+     2451.9567251404565,
+     2692.4474506318916,
+     2912.3030378849035
+    ],
+    "thermal_conductivity": [
+     0.017422924314740754,
+     0.024645557156180876,
+     0.03297326882279049,
+     0.0424120371738956,
+     0.052965098835182356,
+     0.06463438184235375
+    ]
+   }
+  },
+  {
+   "id": "r134a",
+   "name": "R134a (gas)",
+   "kind": "fluid",
+   "phase": "gas",
+   "formula": "C2H2F4",
+   "cas": "811-97-2",
+   "aliases": [
+    "R134a",
+    "refrigerant",
+    "1,1,1,2-tetrafluoroethane"
+   ],
+   "description": "R134a (gas), 101325 Pa, 290 K to 450 K; fitted to CoolProp 8.0.0 (HEOS::R134a) at 101325.0 Pa.",
+   "state": {
+    "T_ref": 300.0,
+    "p_ref": 101325.0,
+    "T_min": 290.0,
+    "T_max": 450.0,
+    "tolerance": 0.01,
+    "max_degree": 4
+   },
+   "properties": {
+    "density": {
+     "method": "polynomial",
+     "coefficients": [
+      10.92418632167212,
+      -0.03088092713352155,
+      2.8447809650527172e-05
+     ],
+     "valid_min": 290.0,
+     "valid_max": 450.0
+    },
+    "viscosity": {
+     "method": "sutherland",
+     "sutherland_coefficient": 1.4059046927780813e-06,
+     "sutherland_temperature": 315.24297987028984,
+     "valid_min": 290.0,
+     "valid_max": 450.0
+    },
+    "specific_heat": {
+     "method": "janaf",
+     "coefficients": [
+      4.760809888284545,
+      0.01906788347135753,
+      0.0,
+      0.0,
+      0.0,
+      -2266.9401789921126,
+      -32.81026423992424,
+      4.760809888284545,
+      0.01906788347135753,
+      0.0,
+      0.0,
+      0.0,
+      -2266.9401789921126,
+      -32.81026423992424
+     ],
+     "breakpoints": [
+      290.0,
+      370.0,
+      450.0
+     ],
+     "formation_entropy": 0.0,
+     "valid_min": 290.0,
+     "valid_max": 450.0
+    },
+    "thermal_conductivity": {
+     "method": "polynomial",
+     "coefficients": [
+      -0.01046414942973229,
+      8.000594116248804e-05
+     ],
+     "valid_min": 290.0,
+     "valid_max": 450.0
+    },
+    "molar_mass": {
+     "method": "constant",
+     "value": 0.102032
+    },
+    "formation_enthalpy": {
+     "method": "constant",
+     "value": 0.0
+    }
+   },
+   "generated": {
+    "provider": "coolprop",
+    "library": "CoolProp",
+    "version": "8.0.0",
+    "revision": "ae81610e7d23efc57f9d051c8e70a4d66e87537f",
+    "backend": "HEOS",
+    "fluid": "R134a",
+    "phase": "gas",
+    "p": 101325.0,
+    "points": 101,
+    "verification_points": 201,
+    "date": "2026-12-22",
+    "references": {
+     "eos": "TillnerRoth-JPCRD-1994",
+     "viscosity": "Huber-IECR-2003",
+     "conductivity": "McLinden-IJR-2000"
+    },
+    "fits": {
+     "density": {
+      "method": "polynomial",
+      "degree": 2,
+      "max_rel_err": 0.006015391206557144,
+      "rms_rel_err": 0.002087975935133785
+     },
+     "viscosity": {
+      "method": "sutherland",
+      "degree": 0,
+      "max_rel_err": 0.00234971308721541,
+      "rms_rel_err": 0.0010650634077959949
+     },
+     "specific_heat": {
+      "method": "janaf",
+      "degree": 1,
+      "max_rel_err": 0.0010010474271943699,
+      "rms_rel_err": 0.0003834419890368453
+     },
+     "thermal_conductivity": {
+      "method": "polynomial",
+      "degree": 1,
+      "max_rel_err": 0.00011851767262734262,
+      "rms_rel_err": 3.954757365824747e-05
+     }
+    }
+   },
+   "check": {
+    "source": "CoolProp 8.0.0 (HEOS::R134a) at 101325.0 Pa",
+    "T": [
+     290.0,
+     322.0,
+     354.0,
+     386.0,
+     418.0,
+     450.0
+    ],
+    "density": [
+     4.38757120178557,
+     3.9220385895949095,
+     3.5511734755103315,
+     3.2470604997645425,
+     2.9923760243532107,
+     2.7755757996641344
+    ],
+    "viscosity": [
+     1.1498595189329626e-05,
+     1.2747127937362964e-05,
+     1.3976080214798862e-05,
+     1.5189378639044004e-05,
+     1.6389384948550177e-05,
+     1.7577657043368163e-05
+    ],
+    "specific_heat": [
+     839.1598140286577,
+     887.9021944150561,
+     938.1205459455251,
+     988.1984111143344,
+     1037.5870435599359,
+     1086.0836447325264
+    ],
+    "thermal_conductivity": [
+     0.012739083313895009,
+     0.015297397067236367,
+     0.01785715254222236,
+     0.020417706694905353,
+     0.022978768555853693,
+     0.02554018353056719
+    ]
+   }
+  },
+  {
    "id": "aluminium",
    "name": "Aluminium (pure)",
    "kind": "solid",
@@ -1838,11 +3000,15 @@
     },
     "specific_heat": {
      "method": "constant",
-     "value": 898.6515016504767
+     "value": 898.6515016504767,
+     "valid_min": 273.15,
+     "valid_max": 373.15
     },
     "thermal_conductivity": {
      "method": "constant",
-     "value": 237.0
+     "value": 237.0,
+     "valid_min": 273.15,
+     "valid_max": 373.15
     },
     "molar_mass": {
      "method": "constant",
@@ -1943,11 +3109,15 @@
     },
     "specific_heat": {
      "method": "constant",
-     "value": 384.94948541214234
+     "value": 384.94948541214234,
+     "valid_min": 273.15,
+     "valid_max": 373.15
     },
     "thermal_conductivity": {
      "method": "constant",
-     "value": 401.0
+     "value": 401.0,
+     "valid_min": 273.15,
+     "valid_max": 373.15
     },
     "molar_mass": {
      "method": "constant",
@@ -2046,11 +3216,15 @@
     },
     "specific_heat": {
      "method": "constant",
-     "value": 528.0464620719912
+     "value": 528.0464620719912,
+     "valid_min": 273.15,
+     "valid_max": 373.15
     },
     "thermal_conductivity": {
      "method": "constant",
-     "value": 21.9
+     "value": 21.9,
+     "valid_min": 273.15,
+     "valid_max": 373.15
     },
     "molar_mass": {
      "method": "constant",
@@ -2265,11 +3439,15 @@
     },
     "specific_heat": {
      "method": "constant",
-     "value": 510.02959999999996
+     "value": 510.02959999999996,
+     "valid_min": 273.15,
+     "valid_max": 373.15
     },
     "thermal_conductivity": {
      "method": "constant",
-     "value": 15.31
+     "value": 15.31,
+     "valid_min": 273.15,
+     "valid_max": 373.15
     },
     "molar_mass": {
      "method": "constant",
@@ -2365,11 +3543,15 @@
     },
     "specific_heat": {
      "method": "constant",
-     "value": 498.73280000000005
+     "value": 498.73280000000005,
+     "valid_min": 273.15,
+     "valid_max": 373.15
     },
     "thermal_conductivity": {
      "method": "constant",
-     "value": 15.31
+     "value": 15.31,
+     "valid_min": 273.15,
+     "valid_max": 373.15
     },
     "molar_mass": {
      "method": "constant",
@@ -2463,11 +3645,15 @@
     },
     "specific_heat": {
      "method": "constant",
-     "value": 880.0
+     "value": 880.0,
+     "valid_min": 273.15,
+     "valid_max": 373.15
     },
     "thermal_conductivity": {
      "method": "constant",
-     "value": 0.937
+     "value": 0.937,
+     "valid_min": 273.15,
+     "valid_max": 373.15
     },
     "molar_mass": {
      "method": "constant",
@@ -2562,11 +3748,15 @@
     },
     "specific_heat": {
      "method": "constant",
-     "value": 1470.0
+     "value": 1470.0,
+     "valid_min": 273.15,
+     "valid_max": 373.15
     },
     "thermal_conductivity": {
      "method": "constant",
-     "value": 0.19
+     "value": 0.19,
+     "valid_min": 273.15,
+     "valid_max": 373.15
     },
     "molar_mass": {
      "method": "constant",
@@ -2662,7 +3852,9 @@
     },
     "specific_heat": {
      "method": "constant",
-     "value": 1249.1598655784924
+     "value": 1249.1598655784924,
+     "valid_min": 281.0,
+     "valid_max": 313.0
     },
     "thermal_conductivity": {
      "method": "polynomial",

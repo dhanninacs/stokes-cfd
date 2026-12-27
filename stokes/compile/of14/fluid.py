@@ -35,6 +35,7 @@ from stokes.compile.snapshot import (
     THERMAL_KINDS,
     PatchCondition,
     SolveSnapshot,
+    gradient_schemes,
     laplacian_scheme,
     sn_grad_scheme,
 )
@@ -70,8 +71,10 @@ _DIMS_TEMPERATURE = Raw("[0 0 0 1 0 0 0]")
 _DIMS_ACCELERATION = Raw("[0 1 -2 0 0 0 0]")
 
 
-def write(snap: SolveSnapshot) -> dict[str, str]:
+def write(snap: SolveSnapshot, heat_target: float | None = None) -> dict[str, str]:
     """The case files, with the thermodynamic formulation and turbulence fields it needs.
+
+    ``heat_target`` is the energy's own residual target, for a flow that waits for its solids.
 
     Raises `CompileUnsupported` for unsupported physics and `CompileInvalid` for invalid values.
     """
@@ -79,7 +82,9 @@ def write(snap: SolveSnapshot) -> dict[str, str]:
     written: dict[str, str] = {
         "system/controlDict": render_file("controlDict", _control_dict(snap), location="system"),
         "system/fvSchemes": render_file("fvSchemes", _fv_schemes(snap), location="system"),
-        "system/fvSolution": render_file("fvSolution", _fv_solution(snap), location="system"),
+        "system/fvSolution": render_file(
+            "fvSolution", _fv_solution(snap, heat_target), location="system"
+        ),
         "constant/physicalProperties": render_file(
             "physicalProperties", _physical_properties(snap), location="constant"
         ),
@@ -563,11 +568,9 @@ def _device_heat(snap: SolveSnapshot) -> tuple[Entry, ...]:
 
 
 def _grad_schemes(snap: SolveSnapshot) -> tuple[Entry, ...]:
-    """`Gauss linear`, with the velocity gradient cell-limited on a non-orthogonal mesh."""
-    default = Entry("default", Raw("Gauss linear"))
-    if not snap.non_orthogonal:
-        return (default,)
-    return (default, Entry("grad(U)", Raw("cellLimited Gauss linear 1")))
+    """`Gauss linear`, with the velocity gradient cell-limited on a non-orthogonal mesh; others on
+    tetrahedra (`gradient_schemes`)."""
+    return tuple(Entry(name, Raw(scheme)) for name, scheme in gradient_schemes(snap, rebuilt=True))
 
 
 def _non_orthogonal_correctors(snap: SolveSnapshot) -> int:
@@ -614,7 +617,7 @@ def _fv_schemes(snap: SolveSnapshot) -> Dict:
     energy = fluid_thermo.energy_field(snap)
     convection = "Gauss" if snap.transient else "bounded Gauss"
     on_gpu = gpu_fluid.on_gpu_fluid(snap)
-    momentum = gpu_fluid.CONVECTION if on_gpu else "linearUpwind grad(U)"
+    momentum = gpu_fluid.MOMENTUM if on_gpu else "linearUpwind grad(U)"
     div_schemes = [
         Entry("default", Word("none")),
         Entry("div(phi,U)", Raw(f"{convection} {momentum}")),
@@ -651,7 +654,7 @@ def _fv_schemes(snap: SolveSnapshot) -> Dict:
     return radiation.augment_schemes(turbulence.augment_schemes(base, snap), snap)
 
 
-def _fv_solution(snap: SolveSnapshot) -> Dict:
+def _fv_solution(snap: SolveSnapshot, heat_target: float | None = None) -> Dict:
     """PIMPLE controls with a separate final solve and no early stop for physical transients."""
     pressure = fluid_thermo.pressure_field(snap)
     energy = fluid_thermo.energy_field(snap)
@@ -728,7 +731,11 @@ def _fv_solution(snap: SolveSnapshot) -> Dict:
             Entry(
                 "residualControl",
                 Dict(
-                    tuple(Entry(field, snap.residual_target) for field in (pressure, "U", energy))
+                    (
+                        Entry(pressure, snap.residual_target),
+                        Entry("U", snap.residual_target),
+                        Entry(energy, heat_target or snap.residual_target),
+                    )
                 ),
             )
         )

@@ -78,8 +78,10 @@ export class TopologyOverlay {
     const color = new THREE.Color(accent);
     // World-space overlays: `resolution` is what LineMaterial needs to keep its width in pixels,
     // and the scene sets it with the canvas size (setResolution).
-    this.hoverMaterial = new LineMaterial({ color, linewidth: LINE_WIDTH_PX, worldUnits: false, depthTest: true, transparent: true });
-    this.pickedMaterial = new LineMaterial({ color, linewidth: LINE_WIDTH_PX, worldUnits: false, depthTest: true, transparent: true });
+    // Over the surface: an edge lies on the faces it bounds, which hid half of its width, and a back edge can be
+    // picked (ADR-0022 §15.3), so a fillet's edge behind the body has to show too.
+    this.hoverMaterial = new LineMaterial({ color, linewidth: LINE_WIDTH_PX, worldUnits: false, depthTest: false, transparent: true, opacity: 0.7 });
+    this.pickedMaterial = new LineMaterial({ color, linewidth: LINE_WIDTH_PX, worldUnits: false, depthTest: false, transparent: true });
 
     this.hover = makeLines(this.hoverMaterial, "topology:hover-edges", host);
     this.picked = makeLines(this.pickedMaterial, "topology:picked-edges", host);

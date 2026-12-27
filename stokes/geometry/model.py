@@ -73,6 +73,7 @@ from stokes.model.ids import is_id
 
 if TYPE_CHECKING:
     from stokes.model.nodes import Node
+    from stokes.model.project import Project
     from stokes.model.schema import NodeSpec, NodeTypeRegistry
 
 GEOMETRY_PATH = "/geometry"
@@ -204,15 +205,30 @@ OPERATION_TYPES: tuple[OperationType, ...] = (
     OperationType("boolean", "Boolean", part_params=("tools",)),
     OperationType("enclosure", "Enclosure"),
     OperationType("extract_fluid", "Extract fluid", tag_params=("caps",)),
+    OperationType("flow_volume", "Fluid volume"),
     OperationType("heal", "Heal"),
     OperationType("sew", "Sew"),
     OperationType("cap", "Close openings", tag_params=("loop",)),
     OperationType("unify", "Unify faces", tag_params=("keep",)),
     OperationType("slivers", "Drop slivers"),
     OperationType("defeature", "Remove faces"),
+    OperationType("clean_up", "Clean up"),
     OperationType("orient", "Fix orientation"),
     OperationType("solidify", "Make solid"),
     OperationType("transform", "Transform"),
+    OperationType("to_solid", "To solid"),
+    # Solid modelling (ADR-0065): exact B-rep features, on bodies made here or imported.
+    OperationType("solid_sketch", "Solid sketch", min_inputs=0),
+    OperationType("pipe", "Pipe", min_inputs=0),
+    OperationType("transition", "Transition", min_inputs=0),
+    OperationType("coil", "Coil", min_inputs=0),
+    OperationType("edge_blend", "Fillet or chamfer"),
+    OperationType("hollow", "Shell"),
+    OperationType("thicken", "Thicken"),
+    OperationType("push_pull", "Push or pull"),
+    OperationType("hole", "Hole"),
+    OperationType("split_solid", "Split"),
+    OperationType("pattern_solid", "Pattern"),
     # The modeller's labels are words a CAD user reads on a card (review finding B9), not the type
     # names; the card and the page title an operation by its kind ("Cylinder", "Subtract").
     OperationType("implicit_primitive", "Shape", min_inputs=0),
@@ -223,9 +239,12 @@ OPERATION_TYPES: tuple[OperationType, ...] = (
     OperationType("implicit_offset", "Offset or shell"),
     OperationType("implicit_pattern", "Pattern"),
     OperationType("implicit_lattice", "Lattice"),
+    OperationType("implicit_convert", "To implicit"),
 )
 """Every operation type, in the order the Prepare menu lists them (ADR-0021 decisions 5 to 7)."""
 OPERATION_TYPE_NAMES: tuple[str, ...] = tuple(t.type for t in OPERATION_TYPES)
+SKETCH_TYPES: tuple[str, ...] = ("implicit_sketch", "solid_sketch")
+"""The operations that read a drawn sketch: the same parameters, an implicit or an exact body."""
 IMPLICIT_PREFIX = "implicit_"
 """Operation types whose names start with this build implicit parts (ADR-0035 decision 7): they
 read implicit parts only, and the B-rep operations refuse implicit parts."""
@@ -265,6 +284,51 @@ def is_implicit_operation(op_type: str) -> bool:
     return op_type.startswith(IMPLICIT_PREFIX)
 
 
+_REPLACING = frozenset(
+    {
+        "transform",
+        "boolean",
+        "solid_sketch",
+        "edge_blend",
+        "hollow",
+        "thicken",
+        "push_pull",
+        "hole",
+        "split_solid",
+        "pattern_solid",
+        "defeature",
+        "clean_up",
+        "unify",
+        "to_solid",
+    }
+)
+
+
+def replaces_inputs(op_type: str) -> bool:
+    """Whether the bodies ``op_type`` makes stand in for the ones it reads, which are then steps of
+    the model and not bodies to mesh (ADR-0035 for implicit parts, ADR-0065 for solids)."""
+    return is_implicit_operation(op_type) or op_type in _REPLACING
+
+
+def is_rebuildable(op_type: str) -> bool:
+    """Whether a study can run ``op_type`` again with another dimension: the modelling operations,
+    implicit and solid. Repairs and fluid extraction read what an import happened to hold."""
+    return replaces_inputs(op_type) or op_type in (
+        "primitive",
+        "pipe",
+        "transition",
+        "coil",
+        "flow_volume",
+        "enclosure",
+    )
+
+
+def rebuilt_by(project: Project, part: Node) -> bool:
+    """Whether a modelling operation made ``part`` (so changing a dimension makes it again)."""
+    maker = project.find(str(part.params.get("derived") or ""))
+    return maker is not None and is_rebuildable(maker.type)
+
+
 _SHAPING = frozenset(
     {
         "implicit_transform",
@@ -272,6 +336,7 @@ _SHAPING = frozenset(
         "implicit_pattern",
         "implicit_boolean",
         "implicit_lattice",
+        "implicit_convert",
     }
 )
 """Implicit operations that change a body they read: their result is called after that body."""
@@ -614,6 +679,13 @@ def _check_profiles(node: Any, value: Any) -> Any:  # Any: Node and JSON
 def _boundary_spec() -> NodeSpec:
     """ADR-0022 decision 2.4's parameters, in its order; each doc names the kinds that use it."""
     from stokes.geometry.two_fluids import opening_params, wall_params
+    from stokes.mesh.controls import (
+        align_cells_spec,
+        auto_sizes_spec,
+        sharp_edges_spec,
+        thin_places_spec,
+        wall_layer_specs,
+    )
     from stokes.model.schema import NodeSpec, ParamSpec, validate_emissivity, validate_layer_count
 
     def quantity(name: str, label: str, dimension: str, default: float, doc: str) -> ParamSpec:
@@ -951,6 +1023,11 @@ def _boundary_spec() -> NodeSpec:
                 doc="Layer override on this wall: empty inherits (the body's default, else "
                 "the mesh settings'), 0 none, n asks for n. Walls only.",
             ),
+            *wall_layer_specs(),  # ADR-0070
+            thin_places_spec(),
+            sharp_edges_spec(),
+            align_cells_spec(),
+            auto_sizes_spec(),
             ParamSpec(
                 "mesh_size",
                 # **The per-boundary surface size** (brief M-503): the size snappyHexMesh aims for
@@ -1248,20 +1325,9 @@ def _operation_specs() -> tuple[NodeSpec, ...]:
             length("size", "Size", 1e-4, "Spot and strip faces and edges below it go."),
             switch("holes", "Holes", False, "Also remove inner loops below size squared in area."),
         ),
-        "defeature": (
-            ParamSpec(
-                "faces",
-                "json",
-                label="Faces",
-                default=[],
-                max_bytes=JSON_MEMBERS_BYTES,
-                validate=validate_tag_members,
-                doc='The faces to remove, as members: [{"part": <input id>, "faces": [[first, '
-                "last], ...]}].",
-            ),
-            switch("unify", "Unify faces", True, "Unify the faces of the result."),
-        ),
         "orient": (),
+        "to_solid": (),
+        "implicit_convert": (),
         "implicit_primitive": (
             choice(
                 "kind",
@@ -1423,7 +1489,15 @@ def _operation_specs() -> tuple[NodeSpec, ...]:
         ),
         "implicit_transform": transform,
         # The B-rep transform takes the implicit one's parameters, with the same meaning.
-        "transform": transform,
+        "transform": (
+            *transform,
+            switch(
+                "copy",
+                "Keep the original",
+                False,
+                "Leave the body where it is and make the moved one beside it.",
+            ),
+        ),
         "implicit_boolean": (
             choice(
                 "op",
@@ -1543,6 +1617,11 @@ def _operation_specs() -> tuple[NodeSpec, ...]:
             switch("avoid_internal", "Avoid internal faces", True, "Leave internal faces out."),
         ),
     }
+    from stokes.geometry.solid_params import solid_specs
+
+    own.update(
+        solid_specs(own["implicit_sketch"], validate_tag_members, JSON_MEMBERS_BYTES, AXES, FLOWS)
+    )
     common = (
         ParamSpec(
             "inputs",

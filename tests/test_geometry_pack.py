@@ -299,6 +299,7 @@ def _store(folder: Path, ids: list[str]) -> GeometryStore:
     store._closed = False
     store._entries = {}
     store._reading = {}
+    store._details = {}
     store._errors = {}
     store._cached = set()
     return store

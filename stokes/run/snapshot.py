@@ -120,6 +120,12 @@ def build_solve_snapshot(
     require_mesh(mesh_status)
     project = session.require_project()
     merged = _with_patch_meta(project, mesh_status)
+    if merged.get("preview"):
+        raise SolveInvalid(
+            "this mesh is a preview that stopped early: set Preview back to finished and generate "
+            "it again",
+            code="solve.mesh_preview",
+        )
     refuse_regions(settings, merged)
     if len(merged.get("regions") or ()) > 1:
         from stokes.run.regions import build_multi_region
@@ -243,6 +249,7 @@ def build_region_snapshot(
         cores=core_count(params.get("cores", 1)),
         non_orthogonal=_mesh_non_ortho(mesh_status) > NON_ORTHO_LIMIT,
         orthogonal=_mesh_orthogonal(mesh_status),
+        tetrahedral=_mesh_tetrahedral(mesh_status),
         cells=_mesh_cells(mesh_status),
         engine="of14.incompressibleFluid"
         if params.get("engine") == "of14.kOmegaSST"
@@ -698,6 +705,16 @@ def _mesh_orthogonal(mesh_status: dict[str, Any]) -> bool:
         return False
 
 
+def _mesh_tetrahedral(mesh_status: dict[str, Any]) -> bool:
+    """Whether a tenth of the built mesh's cells or more are tetrahedra, by its check."""
+    quality = mesh_status.get("quality")
+    counts = quality.get("cell_types") if isinstance(quality, dict) else None
+    if not isinstance(counts, dict):
+        return False
+    numbers = {k: v for k, v in counts.items() if isinstance(v, int) and not isinstance(v, bool)}
+    return 10 * numbers.get("tet", 0) >= max(sum(numbers.values()), 1)
+
+
 def _mesh_cells(mesh_status: dict[str, Any]) -> int:
     """The built mesh's cell count from `mesh.status`, or its quality block; 0 unknown."""
     quality = mesh_status.get("quality")
@@ -829,18 +846,30 @@ def _tag_for(project: Any, patch: str) -> str:
     at all —
     a silent wrong answer rather than an error.
 
-    **The join is the boundary's own name.** `MeshSnapshot.sides` maps a side to "the NAME of
+    **The join is the tag's name.** `MeshSnapshot.sides` maps a side to "the NAME of
     the tag
     whose faces lie on it — that name becomes the patch's name", so a patch named `inlet`
     comes from the
     tag named `inlet`, and the boundary node of that tag is what carries the condition.
     Matching by name
     needs no new field on the result and no assumption about the driver's side ordering.
+
+    **The boundary's own name is only the second choice.** It used to be the only one, which holds
+    while a boundary is called what its tag is called. `inlet` given to the tag `opening_1` of an
+    extracted fluid was then refused as a boundary "the mesher lost" (2026-12-22). It is still
+    tried, for a tag renamed since the mesh was made.
     """
+    by_name = ""
     for node in project.root.walk():
-        if getattr(node, "type", "") == "boundary" and str(node.name) == patch:
-            return str(node.params.get("tag") or "")
-    return ""
+        if getattr(node, "type", "") != "boundary":
+            continue
+        tag_id = str(node.params.get("tag") or "")
+        tag = project.find(tag_id) if tag_id else None
+        if tag is not None and str(tag.name) == patch:
+            return tag_id
+        if str(node.name) == patch:
+            by_name = tag_id
+    return by_name
 
 
 def _kind_of(project: Any, mesh_status: dict[str, Any], patch: str) -> str:
@@ -1088,7 +1117,7 @@ def _device_values(project: Any, node: Any, kind: str) -> dict[str, Any]:
     """A device half's airflow, its partner's patch and (the exhaust) its heat.
 
     **The exhaust holds the numbers** and the intake reads them through its partner, so the two
-    halves cannot disagree about the airflow. The patch of a boundary is the boundary's name
+    halves cannot disagree about the airflow. The patch of a boundary is named after its tag
     (`_tag_for`). A partner that is missing or of the wrong kind leaves the values out and the
     writer refuses the patch by name; `setup.check` has already said why (`setup.partner_missing`).
     """
@@ -1097,8 +1126,9 @@ def _device_values(project: Any, node: Any, kind: str) -> dict[str, Any]:
     if partner is None or getattr(partner, "type", "") != "boundary":
         return {}
     exhaust = node if kind == "device_exhaust" else partner
+    tag = project.find(str(partner.params.get("tag") or ""))
     values: dict[str, Any] = {
-        "partner_patch": str(partner.name),
+        "partner_patch": str(partner.name if tag is None else tag.name),
         "volume_flow": _number(exhaust.params.get("volume_flow")),
     }
     if kind == "device_exhaust":
@@ -1327,6 +1357,8 @@ def solve_basis(snap: SolveSnapshot, mesh_basis: str, mesh_job: str, engine_stri
         physical_snapshot.pop("non_orthogonal", None)
     if not physical_snapshot.get("orthogonal"):
         physical_snapshot.pop("orthogonal", None)
+    if not physical_snapshot.get("tetrahedral"):
+        physical_snapshot.pop("tetrahedral", None)
     if not snap.energy:
         for name in ENERGY_FIELDS:
             physical_snapshot.pop(name, None)

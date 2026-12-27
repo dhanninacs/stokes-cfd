@@ -20,6 +20,8 @@ in. No OCP, no numpy.
 from __future__ import annotations
 
 import json
+import math
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -29,9 +31,12 @@ from stokes.geometry.model import (
     BREPLESS_FAMILIES,
     OPERATION_COMMON,
     OPERATIONS_PATH,
+    SKETCH_TYPES,
     TAG_TYPE,
     is_implicit_operation,
+    is_rebuildable,
     operation_type,
+    rebuilt_by,
 )
 from stokes.model.ids import is_id
 from stokes.model.nodes import QuantityValue
@@ -80,6 +85,39 @@ def consumed(node: Node) -> list[str]:
     return list(dict.fromkeys(ids))
 
 
+def is_model_step(project: Project, part: Node) -> bool:
+    """Whether ``part`` is a step of the model: hidden because an operation whose result stands in
+    for its inputs read it. Such a part is not a body to mesh, whatever role it had before."""
+    from stokes.geometry.model import OPERATIONS_PATH, replaces_inputs
+
+    if part.type != "part" or part.params.get("visible") is not False:
+        return False
+    if part.params.get("family") == "implicit":
+        return True
+    group = project.find(OPERATIONS_PATH)
+    ops = group.walk() if group is not None else ()
+    return any(replaces_inputs(op.type) and part.id in consumed(op) for op in ops)
+
+
+def fluid_after(project: Project, op: Node, gone: Sequence[str]) -> list[tuple[str, str, Any]]:
+    """What to set, as ``(node, parameter, value)``, when ``op``'s outputs ``gone`` leave the
+    project and one of them is the fluid: the body it was made from takes the role back. The mesh
+    settings refer to the fluid, and a body referred to cannot be removed."""
+    from stokes.mesh.model import SETTINGS_PATH
+
+    settings = project.find(SETTINGS_PATH)
+    if settings is None or settings.params.get("domain_part") not in gone:
+        return []
+    before = [str(op.meta.get("fluid_was") or ""), *consumed(op)]
+    heir = next(
+        (p for p in before if (n := project.find(p)) is not None and n.type == "part"), None
+    )
+    changes: list[tuple[str, str, Any]] = [(settings.id, "domain_part", heir)]
+    if heir is not None:
+        changes.append((heir, "simulate", True))
+    return changes
+
+
 def referenced_tags(node: Node) -> list[str]:
     """The tag ids an operation node's tag references point at."""
     kind = operation_type(node.type)
@@ -115,6 +153,8 @@ def build_plan(
     if check_cache and not implicit:
         for n in nodes:
             upstream = str(n.params.get("derived") or "")
+            if n.params.get("family") == "implicit":
+                continue  # rebuilt from its recipe: it has no cached B-rep to be gone
             if upstream and not fresh(brep_path(folder, n.id), bases[n.id]):
                 rebuild.append(upstream)
     seed = seed_of(
@@ -129,7 +169,9 @@ def build_plan(
         bases,
         seed,
         [
-            _implicit_spec(project, n) if implicit else part_spec(n, folder, bases[n.id])
+            _implicit_spec(project, n)
+            if implicit or n.params.get("family") == "implicit"
+            else part_spec(n, folder, bases[n.id])
             for n in nodes
         ],
         folder,
@@ -200,15 +242,20 @@ def _params(project: Project, node: Node) -> tuple[dict[str, Any], list[str]]:
                 current: Any = _parse(raw) if isinstance(raw, str) else raw or []  # Any: JSON
                 members = _on_reads(current, reads)
             params[f"{spec.name}_members"] = members
-    if node.type == "implicit_sketch" and isinstance(params.get("dimensions"), dict):
-        # A drawn sketch's coordinates may be expressions of its dimensions (ADR-0037): the run
-        # receives them as numbers.
-        from stokes.geometry.sketchexpr import resolve_entities
+    if (node.type in SKETCH_TYPES or node.type == "pipe") and isinstance(
+        params.get("dimensions"), dict
+    ):
+        # A drawn sketch's coordinates may be expressions of its dimensions (ADR-0037), and so may
+        # a pipe's path: the run receives them as numbers.
+        from stokes.geometry.sketchexpr import resolve_entities, resolve_path
 
         dims = {
             name: project.value_of(node.id, f"dimensions.{name}") for name in params["dimensions"]
         }
-        params["entities"] = resolve_entities(params.get("entities"), dims)
+        if node.type == "pipe":
+            params["path"] = resolve_path(params.get("path"), dims)
+        else:
+            params["entities"] = resolve_entities(params.get("entities"), dims)
     return params, refs
 
 
@@ -239,19 +286,15 @@ def _input(project: Project, op: Node, part: str) -> Node:
         )
     family = found.params.get("family")
     if is_implicit_operation(op.type):
-        if family != "implicit":
+        if family != "implicit" and not rebuilt_by(project, found):
             raise OperationInvalid(
-                f"{op.path} reads {found.path}, which is not an implicit part: implicit "
-                "operations combine parts made with Create only",
+                f"{op.path} reads {found.path}, which was not made with the tools here: an "
+                "imported body has no implicit form",
                 details={"op": op.id, "part": part},
             )
         return found
     if family == "implicit":
-        raise MeshOnly(
-            f"{found.path} is an implicit part (no B-rep): {op.type} needs a B-rep part; "
-            "use the implicit operations on it",
-            details={"op": op.id, "part": part},
-        )
+        return found  # its exact solid is built in the worker (operations.exact_of)
     if family in BREPLESS_FAMILIES:
         raise MeshOnly(
             f"{found.path} is a mesh-only part (no B-rep): {op.type} needs a B-rep part; "
@@ -286,9 +329,10 @@ def implicit_recipe(project: Project, part: Node, depth: int = 0) -> dict[str, A
             details={"part": part.id},
         )
     op = project.find(str(part.params.get("derived") or ""))
-    if op is None or not is_implicit_operation(op.type):
+    if op is None or not is_rebuildable(op.type):
         raise OperationInvalid(
-            f"{part.path} has no implicit operation that makes it", details={"part": part.id}
+            f"{part.path} was not made with the tools here, so it has no implicit form",
+            details={"part": part.id},
         )
     params, _refs = _params(project, op)
     kind = operation_type(op.type)
@@ -305,6 +349,16 @@ def implicit_recipe(project: Project, part: Node, depth: int = 0) -> dict[str, A
         return out
 
     outputs = [str(v) for v in op.params.get("outputs") or []]
+    if not is_implicit_operation(op.type):
+        from stokes.geometry.implicit_of import recipe_of
+
+        box = part.params.get("bbox")
+        ends = [float(v) for v in box] if isinstance(box, list | tuple) else [0.0] * 3 + [1.0] * 3
+        report = (op.meta.get("run") or {}).get("report") or {}
+        index = outputs.index(part.id) if part.id in outputs else 0
+        reach = 2.0 * math.dist(ends[:3], ends[3:])
+        read, cut = recipes(input_ids), recipes(tool_ids)
+        return recipe_of(op.type, params, read, cut, index, report, reach)
     return {
         "type": op.type,
         "params": params,

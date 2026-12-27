@@ -48,6 +48,8 @@ export interface CreateEntry {
   entries?: readonly CreateEntry[];
   enabled: boolean;
   why?: string;
+  /** The pick mode that gives the tool what it lacks (the solid tools): pressing it without turns that on. */
+  needs?: "body" | "face" | "edge";
 }
 
 export const CREATE_SHAPE_ACTION = "create.shape";

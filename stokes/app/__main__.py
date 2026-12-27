@@ -153,12 +153,13 @@ def main(argv: list[str] | None = None) -> int:
 
     import stokes.app.demo  # noqa: F401  (registers the Flanged pipe sample's builder)
     from stokes.api import Session
+    from stokes.api.caller import GUI
     from stokes.server.app import create_app, new_token
     from stokes.server.runner import ServerThread
 
     # Without --project no project is opened: the window shows the start screen, so a
     # fresh launch never loads the demo case on its own.
-    session = Session()
+    session = Session(caller=GUI)
     if args.project:
         session.execute("project.open", path=args.project)
     token = new_token()

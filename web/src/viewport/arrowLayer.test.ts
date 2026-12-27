@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as THREE from "three";
-import { arrowMesh, legible } from "./arrowLayer";
+import { COLORMAPS } from "../state/colormap";
+import { arrowMesh, arrowRange, legible } from "./arrowLayer";
 
 /**
  * The arrow mesh (results item 2 of claude-win2's list), tested on the instance data rather than a
@@ -19,6 +20,17 @@ describe("arrowMesh", () => {
     expect(mesh).not.toBeNull();
     expect(mesh!.count).toBe(3);
     expect(mesh!.isInstancedMesh).toBe(true);
+  });
+
+  it("is coloured by the instance alone, in linear light", () => {
+    // Asking for a colour per vertex as well, which the geometry has not, drew every arrow black.
+    const mesh = arrowMesh([seed(1)], 0.002, { min: 0, max: 1 }, "turbo")!;
+    expect((mesh.material as THREE.MeshBasicMaterial).vertexColors).toBe(false);
+    const colour = new THREE.Color();
+    mesh.getColorAt(0, colour);
+    const [r, g, b] = legible(COLORMAPS.turbo.stops.at(-1)! as [number, number, number]);
+    const wanted = new THREE.Color().setRGB(r / 255, g / 255, b / 255, THREE.SRGBColorSpace);
+    for (const k of ["r", "g", "b"] as const) expect(colour[k]).toBeCloseTo(wanted[k], 5);
   });
 
   it("orients an arrow along its velocity", () => {
@@ -87,5 +99,13 @@ describe("arrowMesh", () => {
     const slow = c.getHex();
     mesh.getColorAt(1, c);
     expect(c.getHex()).not.toBe(slow);
+  });
+});
+
+describe("arrowRange", () => {
+  it("is the legend's range, and the arrows' own only without one", () => {
+    expect(arrowRange({ min: 0, max: 2.16 }, [1.9, 2.1])).toEqual({ min: 0, max: 2.16 });
+    expect(arrowRange(null, [1.9, 2.1])).toEqual({ min: 1.9, max: 2.1 });
+    expect(arrowRange(null, [])).toEqual({ min: 0, max: 0 });
   });
 });

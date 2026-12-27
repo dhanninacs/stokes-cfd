@@ -233,7 +233,10 @@ export function ownParams(params: Record<string, unknown>): Record<string, unkno
 }
 
 /** How a run reads the pick: a boolean takes the first body and the rest as its `tools`. */
-export function operationInputs(type: string, parts: readonly string[]): { inputs: string[]; tools: string[] } {
+export function operationInputs(type: string, parts: readonly string[], params: Record<string, unknown> = {}): { inputs: string[]; tools: string[] } {
+  // A solid shape stands alone unless it is joined to or cut from the picked bodies (ADR-0065).
+  if (type === "solid_sketch" && (params.combine === undefined || params.combine === "new")) return { inputs: [], tools: [] };
+  if (type === "pipe" || type === "transition" || type === "coil") return { inputs: [], tools: [] };
   if ((type === "boolean" || type === "implicit_boolean") && parts.length > 1) return { inputs: parts.slice(0, 1), tools: parts.slice(1) };
   // A shape or a sketch reads no part (ADR-0035): whatever is picked stays out of it.
   if (type === "implicit_primitive" || type === "implicit_sketch") return { inputs: [], tools: [] };
@@ -242,6 +245,9 @@ export function operationInputs(type: string, parts: readonly string[]): { input
 
 /** The picked faces as tag members (`state/store`'s `OperationDraft.faces`). */
 export type PickedFaces = Array<{ part: string; faces: "all" | Array<number | [number, number]> }>;
+
+/** The picked edges as tag members: what a fillet or a chamfer reads. */
+export type PickedEdges = Array<{ part: string; edges: Array<number | [number, number]> }>;
 
 /**
  * The payload a card's Run sends: the `params` `operation.create` takes, and the `inputs` it takes
@@ -264,12 +270,26 @@ export function operationCreatePayload(
   parts: readonly string[],
   faces: PickedFaces | null,
   schema: NodeTypeSchema | undefined,
+  edges: PickedEdges | null = null,
 ): OperationCreatePayload {
-  const { inputs, tools } = operationInputs(type, parts);
+  const { inputs, tools } = operationInputs(type, parts, params);
   const out = ownParams({ ...params, inputs });
   if (tools.length > 0 && schema?.properties?.tools !== undefined) out.tools = tools;
   if (faces !== null && faces.length > 0 && schema?.properties?.faces !== undefined) out.faces = faces;
+  if (edges !== null && edges.length > 0 && schema?.properties?.edges !== undefined) out.edges = edges;
+  // The openings of a fluid volume are whichever of the two was picked.
+  const openings = edges !== null && edges.length > 0 ? edges : faces;
+  if (openings !== null && openings.length > 0 && schema?.properties?.openings !== undefined) out.openings = openings;
   return { inputs, params: out };
+}
+
+/** A pick rule in words (`where`, ADR-0065): "at z_max, curve circle or at z_min". */
+export function ruleText(rules: readonly Record<string, unknown>[]): string {
+  const said = (value: unknown): string => {
+    if (Array.isArray(value)) return value.every(isRecord) ? `(${ruleText(value)})` : value.map(said).join(" ");
+    return isRecord(value) ? ruleText([value]) : String(value);
+  };
+  return rules.map((rule) => Object.entries(rule).map(([name, value]) => (value === true ? name : `${name.replace(/_/g, " ")} ${said(value)}`)).join(", ")).join(" or ");
 }
 
 /**
@@ -281,21 +301,27 @@ export function operationCreatePayload(
 export function operationJsonText(value: unknown): string | null {
   if (!Array.isArray(value) || value.length === 0) return null;
   const members = value.filter(isRecord);
+  if (members.length === value.length && members.every((m) => m.part === undefined)) return ruleText(members);
   if (members.length === value.length) {
     let faces = 0;
+    let edges = 0;
     let bodies = 0;
     for (const member of members) {
       if (typeof member.part !== "string") return null;
       bodies++;
-      const ids = member.faces;
-      if (!Array.isArray(ids)) continue;
-      for (const entry of ids) {
-        if (typeof entry === "number") faces++;
-        else if (Array.isArray(entry) && entry.length === 2 && entry.every((n) => typeof n === "number")) faces += Math.max(0, entry[1] - entry[0] + 1);
-        else if (entry === "all") continue;
-        else return null;
+      for (const [key, ids] of [["faces", member.faces], ["edges", member.edges]] as const) {
+        if (!Array.isArray(ids)) continue;
+        for (const entry of ids) {
+          let count = 0;
+          if (typeof entry === "number") count = 1;
+          else if (Array.isArray(entry) && entry.length === 2 && entry.every((n) => typeof n === "number")) count = Math.max(0, entry[1] - entry[0] + 1);
+          else if (entry !== "all") return null;
+          if (key === "faces") faces += count;
+          else edges += count;
+        }
       }
     }
+    if (edges > 0 && faces === 0) return `${edges} edge${edges === 1 ? "" : "s"} of ${bodies} bod${bodies === 1 ? "y" : "ies"}`;
     return `${faces} face${faces === 1 ? "" : "s"} of ${bodies} bod${bodies === 1 ? "y" : "ies"}`;
   }
   if (value.every((entry) => typeof entry === "string" && NODE_ID.test(entry))) {

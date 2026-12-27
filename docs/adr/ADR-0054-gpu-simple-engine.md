@@ -23,8 +23,9 @@ pressure solver (`gpuAMG yes;` in the `p` dictionary), 1.5-4x faster than AmgX's
 3. It is refused at compile time, with "choose the OpenFOAM 14 incompressible engine", for: transient runs, more
    than one core, energy, turbulence other than laminar, kEpsilon or realizableKE, patch kinds other than velocity
    inlet, pressure outlet, wall, slip wall and symmetry, normal-speed inlets and profile boundary conditions.
-4. `pressure_solver` chooses its pressure solver: `gpu_amg` writes `gpuAMG yes;`, anything else leaves AmgX (it has
-   no CPU pressure). The Run card offers only the two GPU choices for it, and choosing the engine sets one core.
+4. `pressure_solver` chooses its pressure solver: `gpu_amg` writes `gpuAMG yes;`, anything else `gpuAMG no;`, AmgX
+   (it has no CPU pressure). The `no` is written since 2026-12-23: the program's own default is AmgX in FoamWin up
+   to win.21 and may be gpuAMG in later builds. The Run card offers only the two GPU choices for it, and choosing the engine sets one core.
 5. The agent finds it as the tool `gpuSimpleFoam`: FoamWin's `bin/amgx/gpuSimpleFoam.exe` when `gpuSimple.dll` is
    beside it and the CUDA 12 runtime is found (as for `coupled.gpu`), or `gpuSimpleFoam` on the Linux PATH. It takes
    no argument (`flags.py`) and runs the `controlDict` functions itself, so it is parsed as `foamRun` and executed by

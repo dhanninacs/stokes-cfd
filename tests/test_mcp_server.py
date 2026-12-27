@@ -1,4 +1,4 @@
-"""The MCP server: protocol framing, the four tools, the feature gate."""
+"""The MCP server: protocol framing, the five tools, no licence needed."""
 
 from __future__ import annotations
 
@@ -6,8 +6,9 @@ import io
 import json
 from pathlib import Path
 
+import pytest
+
 from stokes.api import Session
-from stokes.license import Features
 from stokes.mcp.server import build_server
 
 
@@ -23,12 +24,8 @@ def _call(server, name, arguments=None, ident=1):  # type: ignore[no-untyped-def
     return reply["result"], json.loads(reply["result"]["content"][0]["text"])
 
 
-def _licensed() -> Session:
-    return Session(features=Features({"assistant"}))
-
-
 def test_initialize_carries_instructions_and_lists_five_tools() -> None:
-    server = build_server(_licensed())
+    server = build_server(Session())
     init = server.handle(
         {
             "jsonrpc": "2.0",
@@ -51,7 +48,7 @@ def test_initialize_carries_instructions_and_lists_five_tools() -> None:
 
 
 def test_run_a_command_and_read_its_events(tmp_path: Path) -> None:
-    server = build_server(_licensed())
+    server = build_server(Session())
     _, found = _call(server, "stokes_search", {"query": "project new"})
     assert any(m["command"] == "project.new" for m in found["matches"])
     _, schema = _call(server, "stokes_describe", {"command": "project.new"})
@@ -67,21 +64,37 @@ def test_run_a_command_and_read_its_events(tmp_path: Path) -> None:
 
 
 def test_errors_are_results_not_crashes() -> None:
-    server = build_server(_licensed())
+    server = build_server(Session())
     result, body = _call(server, "stokes_run", {"command": "parameter.set", "params": {}})
     assert result["isError"] is True and "code" in body["error"]
     assert server.handle({"jsonrpc": "2.0", "id": 3, "method": "nope"})["error"]["code"] == -32601
 
 
-def test_free_tier_is_told_what_is_missing() -> None:
-    server = build_server(Session(features=Features.free()))
-    result, body = _call(server, "stokes_search", {"query": "mesh"})
-    assert result["isError"] is True
-    assert body["error"]["code"] == "licence_feature_missing"
+@pytest.mark.parametrize("licence", [None, "missing.json"])
+def test_every_tool_answers_without_a_licence_file(
+    licence: str | None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-0068: the server as `stokes-mcp` starts it, with no file named and with a bad one."""
+    monkeypatch.delenv("STOKES_LICENSE_FILE", raising=False)
+    if licence is not None:
+        monkeypatch.setenv("STOKES_LICENSE_FILE", str(tmp_path / licence))
+    server = build_server()
+    for tool, arguments in (
+        ("stokes_search", {"query": "mesh"}),
+        ("stokes_describe", {"command": "project.new"}),
+        (
+            "stokes_run",
+            {"command": "project.new", "params": {"path": str(tmp_path / "p"), "name": "p"}},
+        ),
+        ("stokes_events", {}),
+        ("stokes_wait", {"timeout_s": 1}),
+    ):
+        result, body = _call(server, tool, arguments)
+        assert not result.get("isError"), (tool, body)
 
 
 def test_serve_survives_garbage_frames() -> None:
-    server = build_server(_licensed())
+    server = build_server(Session())
     out = io.StringIO()
     server.serve(io.StringIO('not json\n[1]\n{"jsonrpc":"2.0","id":5,"method":"ping"}\n'), out)
     lines = [json.loads(x) for x in out.getvalue().splitlines()]

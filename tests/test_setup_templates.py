@@ -224,7 +224,7 @@ def test_conjugate_cooling_sets_up_both_bodies(box: Session) -> None:
     (wall,) = solid_walls(project, parts[1], types)
     assert (wall.name, wall.thermal, wall.heat_flux) == ("heated_face", "heatFlux", 1e4)
     region = RegionCase("solid", "solid", patches=tuple(types), walls=(wall,))
-    text = " ".join(_solid_files(region, {})["0/solid/T"].split())
+    text = " ".join(_solid_files(region, {}, 1e-5)["0/solid/T"].split())
     assert "heated_face { type externalTemperature; q constant 10000.0;" in text
     assert "coolant_in { type zeroGradient; }" in text
     project.set_param(heated.id, "kind", "velocity_inlet")

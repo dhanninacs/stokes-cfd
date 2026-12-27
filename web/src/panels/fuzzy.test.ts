@@ -78,3 +78,15 @@ describe("the word Fast finds the panel before the raw commands", () => {
     expect(rankCommands(entries, "fast mode", [], (i) => i.name)[0]?.command.name).toBe("Fast mode");
   });
 });
+
+describe("worded entries lead identifiers", () => {
+  it("puts Generate mesh above mesh.layer_height for 'mesh'", () => {
+    const items = [
+      { name: "mesh.layer_height", label: "mesh layer height", description: "The first-layer thickness that gives the wanted y+." },
+      { name: "mesh.log", label: "mesh log", description: "The tail of the running step's log." },
+      { name: "Generate mesh", description: "mesh.generate" },
+    ];
+    expect(rankCommands(items, "mesh", [], (i) => i.name)[0]?.command.name).toBe("Generate mesh");
+    expect(rankCommands([...items, { name: "mesh.generate", label: "mesh generate", description: "Build the mesh." }], "mesh.generate", [], (i) => i.name)[0]?.command.name).toBe("mesh.generate");
+  });
+});

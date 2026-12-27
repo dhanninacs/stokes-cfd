@@ -213,3 +213,76 @@ def test_the_stored_gpu_python_is_refused_unless_it_works(tmp_path: Path) -> Non
     assert session.execute("compute.set_confirm_python", path="")["confirm_gpu_python"] == ""
     check = session.execute("fast.check")
     assert check["confirm"]["gpu"] is False and check["confirm"]["cpu_max"] == CPU_MAX_UNKNOWNS
+
+
+def _silent_solver(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Problem:
+    """A solver that writes nothing for a minute, as the real one does inside a long step."""
+    import stokes.fast.confirm as confirm
+
+    script = tmp_path / "silent_solver.py"
+    script.write_text("import time\ntime.sleep(60)\n", encoding="utf-8")
+    monkeypatch.setattr(confirm, "SOLVER", script)
+    return Problem({"x": np.zeros(1)}, np.zeros(0, np.int64), 1, 1)
+
+
+def test_a_stop_ends_a_silent_solve_without_waiting_for_its_next_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The stop was read only when the solver wrote a line, so a stopped Confirm kept its solver
+    (every core, gigabytes of LU) running through a step of minutes, into whatever came next.
+    ``run`` returns only after the solver has exited, so returning in seconds is the proof."""
+    import threading
+    import time
+
+    from stokes.fast.confirm import FastConfirmFailed
+
+    problem = _silent_solver(tmp_path, monkeypatch)
+    cancel = threading.Event()
+    threading.Timer(1.0, cancel.set).start()
+    started = time.monotonic()
+    with pytest.raises(FastConfirmFailed, match="stopped") as caught:
+        run(problem, "cpu", cancel=cancel)
+    assert caught.value.details == {"stopped": True}
+    assert time.monotonic() - started < 20.0
+
+
+def test_a_folder_still_held_does_not_hide_why_the_solve_ended(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """On Windows the solver outlives its launcher by a moment and holds its folder."""
+    import shutil
+
+    import stokes.fast.confirm as confirm
+
+    remove, tries = shutil.rmtree, []
+
+    def held(folder: str) -> None:
+        tries.append(folder)
+        if len(tries) < 3:
+            raise PermissionError(32, "in use")
+        remove(folder)
+
+    monkeypatch.setattr(confirm.shutil, "rmtree", held)
+    with pytest.raises(ValueError, match="stopped"), confirm._scratch() as folder:
+        raise ValueError("stopped")
+    assert len(tries) == 3 and not Path(folder).exists()
+    # Held for good, it is left and said so in the log; the reason still comes through
+    monkeypatch.setattr(confirm, "_REMOVE_SECONDS", 0.0)
+    tries.clear()
+    with pytest.raises(ValueError, match="stopped"), confirm._scratch() as folder:
+        raise ValueError("stopped")
+    remove(folder)
+
+
+def test_the_timeout_ends_a_silent_solve(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The time limit, like the stop, holds while the solver writes nothing."""
+    import time
+
+    import stokes.fast.confirm as confirm
+
+    problem = _silent_solver(tmp_path, monkeypatch)
+    monkeypatch.setattr(confirm, "TIMEOUT", 1.0)
+    started = time.monotonic()
+    with pytest.raises(confirm.FastConfirmFailed, match="longer than"):
+        run(problem, "cpu")
+    assert time.monotonic() - started < 20.0

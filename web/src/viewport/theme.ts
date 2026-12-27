@@ -42,22 +42,22 @@ export interface SceneTheme {
 
 const DARK: SceneTheme = {
   isDark: true,
-  accent: "#19c0a8",
-  gridMinor: { color: "#9db2c9", alpha: 0.1 },
-  gridMajor: { color: "#b9cce2", alpha: 0.2 },
+  accent: "#2cb5dc",
+  gridMinor: { color: "#d5d8dd", alpha: 0.09 },
+  gridMajor: { color: "#e3e5e9", alpha: 0.18 },
   axisX: { color: "#ff6b6b", alpha: 0.42 },
   axisZ: { color: "#5b9bff", alpha: 0.42 },
-  axisY: "#3ddc84",
-  floor: { color: "#8aa3bf", alpha: 0.1 },
+  axisY: "#59cf7b",
+  floor: { color: "#c9cdd4", alpha: 0.08 },
   shadow: { color: "#000000", alpha: 0.78 },
-  edge: "#0b1016",
+  edge: "#121315",
   exposure: 1.0,
   environment: 0.9,
 };
 
 const LIGHT: SceneTheme = {
   isDark: false,
-  accent: "#0f9d8a",
+  accent: "#0c87ac",
   gridMinor: { color: "#27384d", alpha: 0.1 },
   gridMajor: { color: "#1c2b3f", alpha: 0.2 },
   axisX: { color: "#d8433d", alpha: 0.5 },

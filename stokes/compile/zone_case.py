@@ -19,7 +19,7 @@ class ZoneCase:
     """
 
     name: str
-    #: `heat_source`, `porous_zone` or `rotating_zone`.
+    #: `heat_source`, `porous_zone`, `rotating_zone` or `heat_exchanger`.
     kind: str
     #: The mesh's cell zone, or `ALL` for the whole region.
     cell_zone: str = ALL
@@ -35,3 +35,10 @@ class ZoneCase:
     origin: Vector | None = None
     axis: Vector | None = None
     speed: float | None = None
+    #: True when the zone's mesh turns with it (`sliding`), None for a frozen rotor: out of the
+    #: basis then, so a run made before the choice keeps its own.
+    sliding: bool | None = None
+    #: A heat exchanger: UA over its volume (W/(m3 K)) and the other side's temperature (K). None,
+    #: and out of the basis, for every other kind.
+    conductance: float | None = None
+    other_temperature: float | None = None

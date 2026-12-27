@@ -1,6 +1,7 @@
 import type { PropertySchema } from "../api/types";
 import { FREE_SURFACE_ENGINE, isFreeSurfaceEngine } from "./freeSurfaceModel";
-import { followsShape } from "./mesherKinds";
+import { followsShape, isImportedMesh } from "./mesherKinds";
+import { AUTOMATIC_SIZE_FIELDS, BODIES_FIELDS, FILL_FIELDS, FINER_LAYER_FIELDS, FINISH_FIELDS, SURFACE_FIELDS, SWEEP_FIELDS, finerSettingIncluded, type FinerMeshContext } from "./meshControls";
 import { RADIATION_FIELDS, radiationIncluded, radiationOn } from "./radiationModel";
 
 export interface SettingsSectionSpec {
@@ -185,10 +186,8 @@ export const SOLVER_SETTINGS_SECTIONS: readonly SettingsSectionSpec[] = [
   { id: "solver-result", title: "Result slice", description: "Position a cutting plane for inspecting the solution.", fields: ["slice_origin", "slice_normal"], defaultOpen: false },
 ];
 
-export interface MeshSettingsContext {
-  mesher: string;
+export interface MeshSettingsContext extends FinerMeshContext {
   domain: string;
-  layerMode: string;
 }
 
 export const MESH_SETTINGS_SECTIONS: readonly SettingsSectionSpec[] = [
@@ -201,16 +200,40 @@ export const MESH_SETTINGS_SECTIONS: readonly SettingsSectionSpec[] = [
     fields: ["two_d", "plane", "thickness", "wedge_angle"],
     defaultOpen: false,
   },
+  { id: "mesh-bodies", title: "Bodies", description: "Whether a flow and its solids each get their own mesh.", fields: BODIES_FIELDS },
+  { id: "mesh-fill", title: "Fill", description: "What fills the space inside the surface mesh, and how fast its cells grow.", fields: FILL_FIELDS },
+  { id: "mesh-sweep", title: "Sweep", description: "How the outline is carried from one end of the body to the other.", fields: SWEEP_FIELDS },
   { id: "mesh-sizing", title: "Sizing", description: "Smaller cells capture more detail but need more memory and time.", fields: ["base_size", "surface_size", "max_cells"] },
+  {
+    id: "mesh-automatic",
+    title: "Automatic sizes",
+    description: "Smaller cells where the shape needs them: on tight curves and in narrow gaps. Each rule is off at 0.",
+    fields: AUTOMATIC_SIZE_FIELDS,
+    defaultOpen: false,
+  },
+  {
+    id: "mesh-surface",
+    title: "Surface preparation",
+    description: "Before meshing: keep sharp edges, even out the triangles, or wrap a leaky part and close its gaps.",
+    fields: SURFACE_FIELDS,
+    defaultOpen: false,
+  },
   { id: "mesh-edges", title: "Sharp edges", description: "Control which corners and edges receive extra detail.", fields: ["feature_angle"], defaultOpen: false },
   {
     id: "mesh-layers",
     title: "Boundary layers",
     description: "Add thin cells next to walls to resolve near-wall flow.",
-    fields: ["layers", "layer_mode", "expansion_ratio", "final_ratio", "first_layer_height", "min_thickness_ratio", "layer_feature_angle"],
+    fields: ["layers", "layer_mode", "expansion_ratio", "final_ratio", "first_layer_height", "min_thickness_ratio", "layer_feature_angle", ...FINER_LAYER_FIELDS],
     defaultOpen: false,
   },
-  { id: "mesh-quality", title: "Quality", description: "Advanced cell-quality limits and boundary assignment checks.", fields: ["max_non_ortho", "max_skewness", "accept_unassigned"], defaultOpen: false },
+  {
+    id: "mesh-finish",
+    title: "Finishing",
+    description: "After meshing: improve cells outside the quality limits, or change what kind of cells the mesh is made of.",
+    fields: FINISH_FIELDS,
+    defaultOpen: false,
+  },
+  { id: "mesh-quality", title: "Quality", description: "Advanced cell-quality limits and boundary assignment checks.", fields: ["mesh_check", "max_non_ortho", "max_skewness", "accept_unassigned"], defaultOpen: false },
   { id: "mesh-execution", title: "Execution", fields: ["host", "cores", "speed"], defaultOpen: false },
 ];
 
@@ -279,7 +302,13 @@ export function solverSettingIncluded(name: string, context: SolverContext): boo
   return true;
 }
 
+/** What decides how cells are made: nothing an imported mesh asks. */
+const MADE_WITH = ["base_size", "max_cells", "cores", "domain", "two_d", "margin", "box"];
+
 export function meshSettingIncluded(name: string, context: MeshSettingsContext): boolean {
+  const finer = finerSettingIncluded(name, context);
+  if (finer !== undefined) return finer;
+  if (isImportedMesh(context.mesher) && MADE_WITH.includes(name)) return false;
   if (name === "box") return context.domain === "box";
   if (name === "domain_part") return context.domain !== "box";
   // cfMesh meshes a part's own volume (ADR-0032), so it has no margin; blockMesh and a snappy box do.
@@ -287,14 +316,14 @@ export function meshSettingIncluded(name: string, context: MeshSettingsContext):
   if (["surface_size", "layers", "layer_mode", "expansion_ratio"].includes(name)) return followsShape(context.mesher);
   // The feature angle reaches snappy's dictionaries, the poly-hexcore dual's argument and Gmsh's surface
   // classification (ADR-0043); the other cfMesh fills ignore it.
-  if (name === "feature_angle") return context.mesher === "snappy" || context.mesher === "polyhex" || context.mesher === "gmsh";
+  if (name === "feature_angle") return context.mesher === "snappy" || context.mesher === "polyhex" || context.mesher === "gmsh" || context.mesher === "filled";
   // The speed profile is snappy's: it changes snappy's refinement gap and snap/layer loops.
   if (name === "speed") return context.mesher === "snappy";
   // snappy-only layer controls: cfMesh sizes its layers from the local cell and has no equivalent.
   if (["min_thickness_ratio", "layer_feature_angle"].includes(name)) return context.mesher === "snappy";
   // Gmsh sizes its last layer from the wall cell size, as snappy's relative sizes do.
-  if (name === "final_ratio") return (context.mesher === "snappy" || context.mesher === "gmsh") && context.layerMode === "final_ratio";
-  if (name === "first_layer_height") return followsShape(context.mesher) && context.layerMode === "first_height";
+  if (name === "final_ratio") return ["snappy", "gmsh", "filled"].includes(context.mesher) && context.layerMode === "final_ratio";
+  if (name === "first_layer_height") return followsShape(context.mesher) && ["first_height", "first_and_total"].includes(context.layerMode);
   return true;
 }
 

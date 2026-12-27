@@ -118,6 +118,7 @@ def test_current_profile_lists_are_unchanged() -> None:
         "extrudeMesh",  # ADR-0031: the 2D snappy recipe
         # ADR-0032: the cfMesh volume fills and the polyhedral dual.
         "cartesianMesh",
+        "cartesian2DMesh",  # ADR-0070: a swept body's outline
         "tetMesh",
         "pMesh",
         "polyDualMesh",
@@ -125,6 +126,10 @@ def test_current_profile_lists_are_unchanged() -> None:
         # (`foamDictionary` is pinned to that one edit by `flags.py`).
         "improveSymmetryPlanes",
         "foamDictionary",
+        # ADR-0070: StokesMesh; whole argument lists are matched (`flags.ARGV_PATTERNS`).
+        "surfaceFeatureEdges",
+        "stokesmesh",
+        "generateBoundaryLayers",  # layers in a flow whose walls are shared; no arguments
         # ADR-0038: Foundation 14's adjoint, on a case Stokes wrote; no flags.
         "adjointShapeOptimisationFoam",
         # ADR-0041: the open-source adjoint, for the flow split; no flags.
@@ -133,6 +138,10 @@ def test_current_profile_lists_are_unchanged() -> None:
         "topoSet",
         "splitMeshRegions",
         "foamMultiRun",
+        # ADR-0057 addendum: a sliding mesh; the first two take nothing, the third two patch names.
+        "createBaffles",
+        "splitBaffles",
+        "createNonConformalCouples",
         # ADR-0043: Gmsh on the case's own script and its conversion, each with one pinned path.
         "gmsh",
         "gmshToFoam",

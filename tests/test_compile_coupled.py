@@ -65,7 +65,7 @@ def duct(**over: Any) -> SolveSnapshot:
 def test_the_engine_is_listed_with_its_models_and_its_limits() -> None:
     spec = next(e for e in ENGINES if e.id == COUPLED_ENGINE)
     assert spec.built and spec.turbulence == ("laminar", "kEpsilon", "kOmegaSST")
-    assert "Linux or WSL host" in spec.why and "steady only" in spec.why
+    assert "Linux or WSL host" in spec.why and "transient with a fixed time step" in spec.why
     assert solves_energy(COUPLED_ENGINE) and solves_energy("of14.fluid")
     assert not solves_energy("of14.incompressibleFluid")
 
@@ -125,7 +125,16 @@ def test_the_steps_solve_then_evaluate_the_monitors() -> None:
 @pytest.mark.parametrize(
     ("change", "error", "words"),
     [
-        ({"transient": True, "delta_t": 0.01, "end_time": 1.0}, CompileUnsupported, "steady"),
+        (
+            {"transient": True, "delta_t": 0.01, "end_time": 1.0, "max_courant": 2.0},
+            CompileUnsupported,
+            "fixed time step",
+        ),
+        (
+            {"transient": True, "delta_t": 0.01, "end_time": 1.0, "engine": "coupled.gpu"},
+            CompileUnsupported,
+            "steady-state only",
+        ),
         ({"cores": 0}, CompileInvalid, "cores"),
         (
             {
@@ -145,6 +154,26 @@ def test_what_the_solver_cannot_do_is_refused(
 ) -> None:
     with pytest.raises(error, match=words):
         coupled.write(dataclasses.replace(duct(), **change))
+
+
+def test_a_transient_run_writes_the_time_loop() -> None:
+    """coupledSimpleFoam's transient mode (its USAGE.md 4.9): `transient yes` with correctors a
+    step in `COUPLED`, the of14 case's Euler scheme and time controls, and no steady loop."""
+    snap = dataclasses.replace(duct(), transient=True, delta_t=0.01, end_time=2.0)
+    files = coupled.write(snap)
+    solution = files["system/fvSolution"]
+    coupled_block = solution[solution.index("COUPLED") :]
+    assert "transient       yes;" in coupled_block or "transient yes;" in coupled_block
+    assert "nOuterCorrectors" in coupled_block and "ddtCorr" in coupled_block
+    assert "nOuterIterations" not in coupled_block and "residualControl" not in coupled_block
+    assert "pseudoTransient" not in coupled_block
+    assert "solveEnergy" in coupled_block
+    assert "Euler" in files["system/fvSchemes"]
+    assert "steadyState" not in files["system/fvSchemes"]
+    control = files["system/controlDict"]
+    assert "endTime         2" in control or "endTime 2" in control
+    steps = coupled.steps(snap)
+    assert steps[0]["parse_params"] == {"end_time": 2.0}
 
 
 # ------------------------------------------------------------------ the agent boundary

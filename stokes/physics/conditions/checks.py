@@ -423,7 +423,7 @@ def _region_structure(report: _Report, region: _Region, stale: Collection[str]) 
             "setup.stale_tag",
             "warning",
             f"the bodies of {node.path} were picked at an earlier version of their part",
-            suggestion="run tag.rematch",
+            suggestion="match the pick to the part again",
             nodes=(node.id,),
             fix=_rematch(region.tag.id),
         )
@@ -781,7 +781,7 @@ def _boundary(report: _Report, node: Node, stale: Collection[str]) -> None:
                 "setup.stale_tag",
                 "warning",
                 f"the faces of {node.path} were picked at an earlier version of their part",
-                suggestion="run tag.rematch",
+                suggestion="match the pick to the part again",
                 nodes=(node.id,),
                 fix=_rematch(tag.id),
             )

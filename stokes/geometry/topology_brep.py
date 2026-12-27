@@ -15,10 +15,10 @@ adjacency). The two must not be confused:
 first unique occurrence wins. Faces keep their existing ``TopExp_Explorer`` numbering (which counts
 repeats) — :mod:`stokes.geometry.operations.faces` says why, and this module must not change it.
 
-**Sampling.** An edge's polyline is sampled with ``GCPnts_QuasiUniformDeflection`` so a curve is
-drawn and picked as the line it looks like. A closed edge may repeat its first point at the end. A
-degenerate edge with no useful curve is reported but marked unpickable rather than given an
-invented shape.
+**Sampling.** An edge's polyline is sampled with ``GCPnts_TangentialDeflection`` so a curve is
+drawn and picked as the line it looks like, whatever its size beside the part's. A closed edge may
+repeat its first point at the end. A degenerate edge with no useful curve is reported but marked
+unpickable rather than given an invented shape.
 
 **Fingerprints.** For re-matching across a re-import, an edge records its true B-rep length
 (``BRepGProp.LinearProperties``, never the polyline length), curve centre of mass, endpoints, a
@@ -62,6 +62,11 @@ DEFAULT_DEFLECTION = 0.05
 """Deflection for polyline sampling, as a fraction of the part's bounding-box diagonal. The
 display mesh uses much finer tolerances for shading; a picked edge only has to follow the curve, and
 a coarser, smaller record keeps the lazy endpoint cheap (ADR-0022 15.2)."""
+
+MAX_TURN = math.radians(10.0)
+"""How far a polyline may turn from one segment to the next. The deflection alone is a fraction of
+the whole part, so a small circle on a large plate was four points: drawn as a square, and missed
+by a click anywhere between its corners. A straight edge is two points either way."""
 
 MAX_POLYLINE_POINTS = 512
 """Cap on the points sampled for one edge, so a pathological curve cannot grow the record
@@ -287,10 +292,10 @@ def sampling_policy() -> str:
     The record's *shape* depends on the sampling parameters, not only on the part and its basis: a
     different deflection or point cap produces different polylines from the same B-rep. Recording
     the policy in the sidecar means changing either constant invalidates the cache instead of
-    serving geometry sampled the old way. Bump the name whenever `DEFAULT_DEFLECTION` or
-    `MAX_POLYLINE_POINTS` changes.
+    serving geometry sampled the old way. Bump the name whenever `DEFAULT_DEFLECTION`,
+    `MAX_TURN` or `MAX_POLYLINE_POINTS` changes.
     """
-    return f"d{DEFAULT_DEFLECTION:g}p{MAX_POLYLINE_POINTS}"
+    return f"d{DEFAULT_DEFLECTION:g}t{math.degrees(MAX_TURN):g}p{MAX_POLYLINE_POINTS}"
 
 
 def _deflection(shape: Any, scale: float) -> float:
@@ -312,14 +317,12 @@ def _deflection(shape: Any, scale: float) -> float:
 def _sample(edge: Any, deflection: float) -> F32:
     """The edge's polyline (N, 3) in the shape's own units, float32; empty when it cannot sample."""
     from OCP.BRepAdaptor import BRepAdaptor_Curve
-    from OCP.GCPnts import GCPnts_QuasiUniformDeflection
+    from OCP.GCPnts import GCPnts_TangentialDeflection
 
     curve = BRepAdaptor_Curve(edge)
     try:
-        discretised = GCPnts_QuasiUniformDeflection(curve, deflection)
+        discretised = GCPnts_TangentialDeflection(curve, MAX_TURN, deflection)
     except Exception:  # a curve OCCT cannot discretise: reported unpickable, not fatal
-        return np.zeros((0, 3), dtype=np.float32)
-    if not discretised.IsDone():
         return np.zeros((0, 3), dtype=np.float32)
     count = int(discretised.NbPoints())
     if count <= 0:

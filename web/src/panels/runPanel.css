@@ -72,41 +72,40 @@
   height: 0;
   border-top: 2px solid var(--text-muted);
 }
-.run-swatch.s0,
-.res-line.s0 {
-  border-color: var(--series-1);
-  stroke: var(--series-1);
+/* `s0` to `s7` name the series token a line, its swatch and its dot are drawn in. */
+.s0 {
+  --series: var(--series-1);
+}
+.s1 {
+  --series: var(--series-2);
+}
+.s2 {
+  --series: var(--series-3);
+}
+.s3 {
+  --series: var(--series-4);
+}
+.s4 {
+  --series: var(--series-5);
+}
+.s5 {
+  --series: var(--series-6);
+}
+.s6 {
+  --series: var(--series-7);
+}
+.s7 {
+  --series: var(--series-8);
+}
+.run-swatch[class*=" s"] {
+  border-color: var(--series);
+}
+.res-line {
+  stroke: var(--series);
   fill: none;
 }
-.run-swatch.s1,
-.res-line.s1 {
-  border-color: var(--series-2);
-  stroke: var(--series-2);
-  fill: none;
-}
-.run-swatch.s2,
-.res-line.s2 {
-  border-color: var(--series-3);
-  stroke: var(--series-3);
-  fill: none;
-}
-.run-swatch.s3,
-.res-line.s3 {
-  border-color: var(--series-4);
-  stroke: var(--series-4);
-  fill: none;
-}
-.res-dot.s0 {
-  fill: var(--series-1);
-}
-.res-dot.s1 {
-  fill: var(--series-2);
-}
-.res-dot.s2 {
-  fill: var(--series-3);
-}
-.res-dot.s3 {
-  fill: var(--series-4);
+.res-dot {
+  fill: var(--series);
 }
 .run-chart {
   position: relative;

@@ -45,6 +45,11 @@ _TYPES = frozenset(
         "implicit_offset",
         "implicit_pattern",
         "implicit_lattice",
+        "implicit_convert",
+        # Solids said as fields (stokes.geometry.implicit_of): only ever inside a recipe.
+        "implicit_pipe",
+        "implicit_coil",
+        "implicit_transition",
     }
 )
 
@@ -77,7 +82,7 @@ def _build(recipe: Any, depth: int, budget: list[int]) -> Body:  # Any: JSON rec
     return outputs[index][1]
 
 
-def _outputs(  # noqa: PLR0911 - one return per operation type
+def _outputs(  # noqa: PLR0911, PLR0912 - one return per operation type
     recipe: Any, depth: int, budget: list[int]
 ) -> list[tuple[str, Body]]:  # Any: JSON recipe
     if depth > MAX_RECIPE_DEPTH:
@@ -110,10 +115,14 @@ def _outputs(  # noqa: PLR0911 - one return per operation type
         return [(name, sketch(params))]
     if op_type == "implicit_boolean":
         return [(name, boolean(params, inputs, tools))]
+    if op_type in _SWEEPS:
+        return [(name, _SWEEPS[op_type](params))]
     if len(inputs) != 1 or tools:
         raise OperationInvalid(
             f"{op_type} takes exactly one implicit part", details={"type": op_type}
         )
+    if op_type == "implicit_convert":
+        return [(name, inputs[0])]
     if op_type == "implicit_transform":
         return [(name, transform(params, inputs[0]))]
     if op_type == "implicit_split":
@@ -170,7 +179,8 @@ def _whole(params: dict[str, Any], name: str, default: int) -> int:  # Any: JSON
         raise OperationInvalid(f"{name} is not a whole number", details={"parameter": name})
     if not math.isfinite(value) or abs(value - round(value)) > 1e-9:
         raise OperationInvalid(f"{name} is not a whole number", details={"parameter": name})
-    return round(value)
+    whole: int = round(value)
+    return whole
 
 
 def _choice(params: dict[str, Any], name: str, default: str) -> str:  # Any: JSON
@@ -333,6 +343,76 @@ def lattice(params: dict[str, Any], body: Body) -> Body:  # Any: JSON
         _number(params, "bias", 0.0),
         _three(params, "origin"),
     )
+
+
+def _pipe(params: dict[str, Any]) -> Body:  # Any: JSON
+    from stokes.implicit import sweeps
+
+    path = params.get("path")
+    if not isinstance(path, list):
+        raise OperationInvalid("a pipe's path is not a list of points")
+    points = [_three({"path": p}, "path") for p in path]
+    section = _choice(params, "section", "circle")
+    if section == "circle":
+        across = _mm(params.get("diameter", 0.01), "diameter")
+        size = (across, across)
+    else:
+        size = (_mm(params.get("width", 0.01), "width"), _mm(params.get("height", 0.01), "height"))
+    bend = _mm(params.get("bend_radius", 0.0), "bend_radius")
+    return sweeps.pipe(points, bend, section, size, _mm(params.get("wall", 0.0), "wall"))
+
+
+def _coil(params: dict[str, Any]) -> Body:  # Any: JSON
+    from stokes.implicit import sweeps
+
+    def mm(name: str, default: float) -> float:
+        return _mm(params.get(name, default), name)
+
+    return sweeps.coil(
+        mm("radius", 0.02),
+        mm("pitch", 0.01),
+        _number(params, "turns", 5.0),
+        mm("diameter", 0.005),
+        mm("wall", 0.0),
+        _axis(params, "axis", "z"),
+        _three({"position": params.get("position") or [0, 0, 0]}, "position"),
+    )
+
+
+def _transition(params: dict[str, Any]) -> Body:  # Any: JSON
+    from stokes.implicit import sweeps
+
+    def section(end: str, kind: str, wide: float) -> tuple[str, float, float]:
+        return (
+            _choice(params, f"{end}_section", kind),
+            _mm(params.get(f"{end}_width", wide), f"{end}_width"),
+            _mm(params.get(f"{end}_height", wide), f"{end}_height"),
+        )
+
+    return sweeps.transition(
+        section("start", "circle", 0.02),
+        section("end", "rectangle", 0.03),
+        _mm(params.get("length", 0.05), "length"),
+        _axis(params, "direction", "+z"),
+        _three({"position": params.get("position") or [0, 0, 0]}, "position"),
+        _three({"shift": params.get("shift") or [0, 0, 0]}, "shift"),
+        _mm(params.get("wall", 0.0), "wall"),
+    )
+
+
+def _axis(
+    params: dict[str, Any], name: str, default: str
+) -> tuple[float, float, float]:  # Any: JSON
+    """``z``, ``+z`` or ``-z`` as a unit vector."""
+    text = _choice(params, name, default)
+    vector = frames.AXIS_VECTORS.get(text.lstrip("+-"))
+    if vector is None:
+        raise OperationInvalid(f"unknown direction {text!r}", details={"parameter": name})
+    sign = -1.0 if text.startswith("-") else 1.0
+    return vector[0] * sign, vector[1] * sign, vector[2] * sign
+
+
+_SWEEPS = {"implicit_pipe": _pipe, "implicit_coil": _coil, "implicit_transition": _transition}
 
 
 def run(ctx: Any) -> Any:  # Any: OpContext in, OpResult out; never returns

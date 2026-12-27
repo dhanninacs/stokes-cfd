@@ -1,27 +1,29 @@
 """The `gpu.fluid` engine: a closed buoyant case run by gpuFluidFoam on one GPU (ADR-0062 M4).
 
 gpuFluidFoam (github.com/dhanninacs/gpuSimpleFoam, `src/gpuFluidFoam`) is `foamRun -solver fluid`
-with each time step on the GPU. **It is experimental and is not on that repository's default
-branch yet**: this module mirrors the support matrix of its open changes (the README of the branch
-that adds the benchmark harness, 2026-12), and **one case written here has been run with it** (a
-closed 8,000-cell air cavity, 100 steps: within 5e-5 of each field's range of `foamRun` on the same
-case; ADR-0062, the M4 addendum's check). The fluid writer writes the case; what differs for this
-engine is below.
+with each time step on the GPU. **It is experimental**: it is on that repository's `main` since
+2026-12-20 but in no FoamWin release yet (win.21 ships gpuPimpleFoam only), so on Windows it runs
+only from a build of one's own. This module mirrors the support matrix of `main`'s README, and
+**one case written here has been run with it** (a closed 8,000-cell air cavity, 100 steps, a fixed
+step and upwind: within 5e-5 of each field's range of `foamRun` on the same case; ADR-0062, the M4
+addendum's check). The adaptive step, `linearUpwind` velocity and slip walls below follow the
+README's own checks against `foamRun` (hotRoomBoussinesq, 2026-12-20), not a run of a case written
+here. The fluid writer writes the case; what differs for this engine is below.
 
 It reads far less than `foamRun` does, so this engine takes one kind of case: **a closed volume of
-a Boussinesq fluid in laminar flow, transient, with a fixed time step**. Natural convection in a
-cavity is that case. Everything else is refused here by name, before a file is written:
+a Boussinesq fluid in laminar flow, transient**, with a fixed or an adaptive time step. Natural
+convection in a cavity is that case. Everything else is refused here by name, before a file is
+written:
 
-* **a steady run.** The fluid writer's Boussinesq case solves internal energy (`eConst`), and a
-  steady run of it was accepted by gpuFluidFoam without the pressure work in the energy equation
-  (its fix is a later open change). A steady run that would answer another question is refused.
-* an adaptive time step, time averages, more than one core, several regions;
+* **a steady run.** The fluid writer's Boussinesq case solves internal energy (`eConst`), and
+  gpuFluidFoam's steady path was checked against `foamRun` with enthalpy (`hConst`) only.
+* time averages, more than one core, several regions;
 * a density that is constant (`rhoConst`) or an ideal gas (this writer's is `hePsiThermo` on `p`;
   gpuFluidFoam's own perfect gas is `heRhoThermo` on `p_rgh`, and steady only);
 * a turbulence model. gpuFluidFoam has kEpsilon with wall functions, but the turbulence writer
   starts a model from an inlet or a moving wall (`turbulence.validate`) and gpuFluidFoam takes
   neither, so no turbulent case can reach it from here;
-* any boundary that is not a still wall: inlets, outlets, openings, slip and symmetry, moving and
+* any boundary that is not a still or slip wall: inlets, outlets, openings, symmetry, moving and
   rough walls;
 * a wall temperature that is not one fixed value or adiabatic (a heat flux, convection, a value
   that varies in time, a wall shared with a solid);
@@ -31,10 +33,10 @@ cavity is that case. Everything else is refused here by name, before a file is w
 
 **What the case differs in** (each because the program refuses the fluid writer's own choice):
 
-1. `div(phi,U)` and `div(phi,e)` are `Gauss upwind` (the writer's are `linearUpwind`), and
-   `div(phi,K)` and the pressure work `div(phi,(p|rho))` `Gauss linear` (the writer's pressure
-   work is upwind). **First-order convection smears a thermal plume**: a result here is coarser
-   than the CPU engine's on the same mesh.
+1. `div(phi,e)` is `Gauss upwind` (the writer's is `linearUpwind`), and `div(phi,K)` and the
+   pressure work `div(phi,(p|rho))` `Gauss linear` (the writer's pressure work is upwind); the
+   velocity keeps the writer's `linearUpwind grad(U)`. **First-order energy convection smears a
+   thermal plume**: a temperature here is coarser than the CPU engine's on the same mesh.
 2. `nOuterCorrectors 1` (the writer's is 2) with `nCorrectors 2`: PISO, as its validation ran.
 3. **No `system/fvConstraints`**: it refuses the file, so the temperature limit that keeps a
    Boussinesq density positive (`fluid.temperature_limits`) is not there. A case whose walls are
@@ -60,16 +62,19 @@ ENGINE = "gpu.fluid"
 APPLICATION = "gpuFluidFoam"
 #: The momentum models a case can reach it with (its kEpsilon cannot: the module docstring).
 TURBULENCE: tuple[str, ...] = ("laminar",)
-#: The condition kinds it has a condition for: a still wall.
-KINDS: tuple[str, ...] = ("wall", "unassigned")
+#: The condition kinds it has a condition for: a still wall, or a slip wall (U `slip`, p_rgh
+#: `fixedFluxPressure`, both in its README's boundary list).
+KINDS: tuple[str, ...] = ("wall", "unassigned", "slip_wall")
 #: The mesh patch types it reads.
 PATCH_TYPES = frozenset({"wall", "patch"})
 #: The wall temperature conditions it reads: one fixed value, or adiabatic.
 THERMAL: tuple[str, ...] = ("fixedValue", "zeroGradient")
 #: PISO correctors a step, as gpuFluidFoam's transient validation ran.
 CORRECTORS = 2
-#: The convection scheme of the velocity and the energy: first-order upwind, all it reads.
+#: The convection scheme of the energy: first-order upwind, all it reads for `e` and `h`.
 CONVECTION = "upwind"
+#: The velocity's: `linearUpwind` on plain `Gauss linear` gradients, which it reads.
+MOMENTUM = "linearUpwind grad(U)"
 #: Where a run it cannot do should go instead.
 ALTERNATIVE = "choose the OpenFOAM 14 thermal engine (of14.fluid)"
 
@@ -97,8 +102,7 @@ def validate(snap: SolveSnapshot) -> None:
     if not snap.transient:
         raise _refuse(
             "is offered for transient runs only: a steady run of this case solves internal "
-            "energy, which it accepted without the pressure work until a change that is not "
-            "released yet"
+            "energy, and its steady path has been checked with enthalpy only"
         )
     if snap.cores != 1:
         raise _refuse(f"runs in one process on one GPU; set Cores to 1 (got {snap.cores})")
@@ -116,10 +120,6 @@ def validate(snap: SolveSnapshot) -> None:
             f"is offered for laminar flow only ({snap.turbulence} was asked for): a turbulence "
             "model here starts from an inlet or a moving wall, and it takes neither",
             turbulence=snap.turbulence,
-        )
-    if snap.max_courant > 0:
-        raise _refuse(
-            "takes a fixed time step", "turn the adaptive time step off", setting="max_courant"
         )
     if snap.average:
         raise _refuse(
@@ -141,8 +141,8 @@ def _validate_patches(snap: SolveSnapshot) -> None:
     for c in snap.patches:
         if c.kind not in KINDS:
             raise _refuse(
-                f"solves a closed volume: every boundary is a still wall, and {c.name!r} is a "
-                f"{c.kind.replace('_', ' ')}",
+                "solves a closed volume: every boundary is a still or slip wall, and "
+                f"{c.name!r} is a {c.kind.replace('_', ' ')}",
                 patch=c.name,
             )
         if c.patch_type not in PATCH_TYPES:

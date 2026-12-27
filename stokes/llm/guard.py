@@ -21,18 +21,11 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-#: Commands that replace or close the project the user has open: run only when asked for.
-REPLACES_PROJECT = frozenset(
-    {
-        "project.new",
-        "project.open",
-        "project.close",
-        "project.sample_open",
-        "project.recover",
-        "project.discard_recovery",
-        "tutorial.open",
-    }
-)
+from stokes.api.caller import REPLACES_PROJECT as _REPLACES_PROJECT
+
+#: Commands that replace or close the project the user has open: run only when asked for. One list
+#: with the session's own guard for MCP callers.
+REPLACES_PROJECT = _REPLACES_PROJECT
 #: Words in the user's request that ask for one of them.
 _ASKED = re.compile(
     r"\b(new project|(create|make|start) (a |an |the )?(new |empty |blank )?project|open|close"

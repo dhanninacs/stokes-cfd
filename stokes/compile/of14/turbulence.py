@@ -86,6 +86,7 @@ def validate(snap: SolveSnapshot) -> None:
         or patch.wall_velocity is not None
         or patch.rotation_speed is not None
         or patch.mrf_zone is not None
+        or patch.moves
         for patch in snap.patches
     )
     if not driven:

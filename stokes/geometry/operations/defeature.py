@@ -27,6 +27,7 @@ from stokes.geometry.errors import OperationFailed, OperationInvalid
 from stokes.geometry.operations import repair_common as rm
 from stokes.geometry.operations import unify as unify_op
 from stokes.geometry.operations.base import OpContext, OpOutput, OpResult
+from stokes.geometry.operations.pick_facts import picked as by_rule
 
 NO_WARNING_TEXT = (
     "OCCT reported no warning text: this OCP build binds no BRepAlgoAPI_Algo.DumpWarnings"
@@ -40,7 +41,8 @@ def run(ctx: OpContext) -> OpResult:
 
     if not ctx.inputs:
         raise OperationInvalid("defeature needs at least one input")
-    picked = _faces(ctx)
+    chosen: dict[str, Any] = {}  # Any: JSON
+    picked = by_rule(ctx, "faces", chosen) if ctx.params.get("where") else _faces(ctx)
     if not picked:
         raise OperationInvalid(
             "defeature needs at least one face to remove", details={"parameter": "faces"}
@@ -77,6 +79,7 @@ def run(ctx: OpContext) -> OpResult:
         history.Merge(extra)
     after = ctx.check(result)
     report = {
+        **chosen,
         "faces_removed": faces_removed,
         "unified": simplify,
         "faces_before": faces_before,

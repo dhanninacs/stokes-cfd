@@ -287,7 +287,7 @@ def _require_current(
         if member.part in parts and geo.stale(member):
             raise SelectionStale(
                 f"{node.path} refers to an earlier version of {geo.path(member.part)} (its file "
-                "changed); run tag.rematch first",
+                "changed): match it again first (Boundaries > Match again, or tag.rematch)",
                 details={"tag": node.path, "part": member.part},
             )
 
@@ -1944,7 +1944,7 @@ def _selection_solid(geo: _Geometry, ref: str, taken: set[str]) -> Solid:
         if missing:
             raise SelectionError(
                 f"{node.path} lists faces {missing[:10]} that {geo.path(member.part)} no longer "
-                "has; run tag.rematch or set the tag again",
+                "has: match it again (tag.rematch) or pick its faces again",
                 details={"tag": node.path, "part": member.part},
             )
         ids = None if member.whole else member.ids(None)

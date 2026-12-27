@@ -43,11 +43,12 @@ import subprocess
 import threading
 import time
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 from stokes.errors import StokesError
-from stokes.log import get_logger
+from stokes.log import fields, get_logger
 
 from .bundled import BUNDLED, bundled_tool
 from .probe import install_inventory, openfoam_candidates, probe_host
@@ -78,13 +79,23 @@ UTILITIES: tuple[str, ...] = (
     # ADR-0042: a multi-region conjugate case is split by cell zone and solved region by region.
     "splitMeshRegions",
     "foamMultiRun",
+    # ADR-0057 addendum: a rotor's edge cut and coupled again, for a sliding mesh.
+    "createBaffles",
+    "splitBaffles",
+    "createNonConformalCouples",
     "cartesianMesh",
+    "cartesian2DMesh",
     "tetMesh",
     "pMesh",
+    "generateBoundaryLayers",
     "polyDualMesh",
     # The polyhedral type's symmetry planes (`stokes.mesh.drivers.cfmesh`): flatten, set back.
     "improveSymmetryPlanes",
     "foamDictionary",
+    # ADR-0070: StokesMesh, the open-source fork of cfMesh, and its tool for finished meshes.
+    "surfaceFeatureEdges",
+    "stokesmesh",
+    "meshToFPMA",  # a finished mesh as AVL FIRE's file, for an export
     "gmsh",
     "gmshToFoam",
     # ADR-0044: built into the user's OpenFOAM tree (`FOAM_USER_APPBIN`, on the captured PATH).
@@ -97,8 +108,8 @@ UTILITIES: tuple[str, ...] = (
     # ADR-0061: gpuPimpleFoam, its transient (PISO) build, found the same way.
     "gpuPimpleFoam",
     # ADR-0062: the same repository's buoyant and two-phase builds (`foamRun -solver fluid` and
-    # `-solver incompressibleVoF` on the GPU). Experimental there and no engine writes for them
-    # yet; listed so a host's probe says whether it has them.
+    # `-solver incompressibleVoF` on the GPU), the `gpu.fluid` and `gpu.vof` engines'. Listed so a
+    # host's probe says whether it has them and the engine list can mark them unavailable.
     "gpuFluidFoam",
     "gpuVoFFoam",
     # ADR-0062 M4b: its species and adjoint builds (`foamRun -solver multicomponentFluid` for
@@ -466,6 +477,86 @@ def utilities(env: EngineEnv) -> dict[str, str | None]:
     return found
 
 
+#: How long `stokesmesh --help` may take. It prints a page and ends.
+HELP_TIMEOUT_S = 10.0
+#: A line of that page that names a command (`  check       [--cores n] ...`).
+_COMMAND_LINE = re.compile(rb"^ {2}([a-z][a-z-]{1,30})\s", re.MULTILINE)
+
+
+#: An option it names, for what an older release of the same command cannot do yet.
+_OPTION = re.compile(rb"--[a-z][a-z-]{1,30}")
+
+
+@lru_cache(maxsize=16)
+def _commands_of(
+    program: str, _written: int, variables: tuple[tuple[str, str], ...]
+) -> frozenset[str]:
+    """The commands and options the program's own help names. ``_written`` is the file's time, so
+    that a program replaced while the agent runs is asked again."""
+    try:
+        asked = subprocess.run(  # noqa: S603 - the install's own program, fixed arguments
+            [program, "--help"],
+            capture_output=True,
+            timeout=HELP_TIMEOUT_S,
+            check=False,
+            env=dict(variables),
+            stdin=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        log.warning("could not ask stokesmesh what it does", extra=fields(error=str(exc)[:200]))
+        return frozenset()
+    named = {*_COMMAND_LINE.findall(asked.stdout), *_OPTION.findall(asked.stdout)}
+    return frozenset(name.decode() for name in named)
+
+
+def stokesmesh_commands(env: EngineEnv) -> frozenset[str]:
+    """What this install's StokesMesh can do, in its own words; empty without one.
+
+    **Asked of the program, not read off its version**: releases with fewer commands carry the
+    same number.
+    """
+    program = resolve_utility(env, "stokesmesh")
+    if program is None:
+        return frozenset()
+    try:
+        written = Path(program).stat().st_mtime_ns
+    except OSError:
+        return frozenset()
+    return _commands_of(program, written, tuple(sorted(env.env.items())))
+
+
+def has_mesh_check(env: EngineEnv) -> bool:
+    """Whether this install's StokesMesh checks a mesh (`stokesmesh check`). Without it a mesh is
+    checked with OpenFOAM's `checkMesh`."""
+    return "check" in stokesmesh_commands(env)
+
+
+def has_mesh_advice(env: EngineEnv) -> bool:
+    """Whether it says what is wrong with a mesh and where, with the layers each wall has."""
+    return {"advise", "layers-seen", "surface-leak"} <= stokesmesh_commands(env)
+
+
+def has_mesh_fill(env: EngineEnv) -> bool:
+    """Whether it fills a volume from a surface mesh (`stokesmesh fill`, ADR-0072)."""
+    return "fill" in stokesmesh_commands(env)
+
+
+def has_mesh_fill_bodies(env: EngineEnv) -> bool:
+    """Whether it fills several bodies with the same faces between them (`fill-bodies`)."""
+    return "fill-bodies" in stokesmesh_commands(env)
+
+
+def has_mesh_insert(env: EngineEnv) -> bool:
+    """Whether it puts a body's own mesh into another one (`stokesmesh insert`)."""
+    return "insert" in stokesmesh_commands(env)
+
+
+def has_mesh_fill_square(env: EngineEnv) -> bool:
+    """Whether its cubes go right up to a square outer box (`fill --square`)."""
+    return {"fill", "--square"} <= stokesmesh_commands(env)
+
+
 def resolve_utility(env: EngineEnv, name: str) -> str | None:
     """Native tools come only from the captured install, never the job's directory; a bundled
     program (ADR-0041) falls back to Stokes' own folder for it."""
@@ -516,6 +607,14 @@ _MISSING: dict[str, tuple[str, str]] = {
         "mesh; start it from the settings' starting fields instead.",
         "mapFieldsPar is not installed on this host, so a run cannot start from one on another "
         "mesh; start it from the settings' starting fields instead.",
+    ),
+    "stokesmesh": (
+        "These mesh settings need StokesMesh, which is not in this FoamWin install. Get the latest "
+        "FoamWin in Settings > Compute, or switch off the settings under Automatic sizes, Surface "
+        "preparation and Finishing, and the added layer settings.",
+        "These mesh settings need StokesMesh, which is not installed on this host. Build it from "
+        "github.com/dhanninacs/StokesMesh, or switch off the settings under Automatic sizes, "
+        "Surface preparation and Finishing, and the added layer settings.",
     ),
     "coupledSimpleFoam": (
         "coupledSimpleFoam is not in this FoamWin install (FoamWin releases before "
@@ -784,6 +883,12 @@ def _install_record(bashrc: Path, refresh: bool) -> dict[str, Any]:
         "why": "" if ok else _unsupported_why(env),
         "seconds": round(env.seconds, 3),
         "utilities": utilities(env),
+        "mesh_check": has_mesh_check(env),
+        "mesh_advice": has_mesh_advice(env),
+        "mesh_fill": has_mesh_fill(env),
+        "mesh_fill_bodies": has_mesh_fill_bodies(env),
+        "mesh_fill_square": has_mesh_fill_square(env),
+        "mesh_insert": has_mesh_insert(env),
         # What the install can run (ADR-0029, T-304): solver modules, applications, libraries and
         # etc files, listed from its captured FOAM_* folders. Nested so it does not collide with
         # `utilities` above, which maps the allow-listed tools to their paths.

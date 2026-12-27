@@ -106,7 +106,16 @@ export function recentLocations(rows: readonly { name: string; path: string }[])
     const key = row.name.toLowerCase();
     groups.set(key, [...(groups.get(key) ?? []), row]);
   }
+  const file = (path: string) => (path.split(/[\\/]+/).filter(Boolean).pop() ?? "").replace(/\.stokes$/i, "");
   for (const group of groups.values()) {
+    // Same folder, different files (`demo_pipe-3.stokes`, `demo_pipe-5.stokes`): no depth of folders tells
+    // them apart, and the whole path would fill the card. The last folder and the file's own name do.
+    const sameFolder = new Set(group.map((r) => folders(r.path).join("/").toLowerCase())).size < group.length;
+    const files = group.map((r) => file(r.path).toLowerCase());
+    if (group.length > 1 && sameFolder && new Set(files).size === files.length) {
+      for (const row of group) out.set(row.path, [tail(row.path, 1), file(row.path)].filter(Boolean).join("/"));
+      continue;
+    }
     let depth = 1;
     const deepest = Math.max(...group.map((r) => folders(r.path).length), 1);
     while (depth < deepest) {

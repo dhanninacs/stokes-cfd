@@ -618,6 +618,7 @@ def _claim_store(folder: Path, nodes: dict[str, _CacheNode]) -> GeometryStore:
     store._lock = threading.RLock()
     store._entries = {}
     store._reading = {}
+    store._details = {}
     store._errors = {}
     store._cached = set()
     # **`_jobs` is not optional any more.** `_load_cache` asks `self.basis(node)` whether the cached

@@ -73,6 +73,7 @@ const TYPE_ICONS: Record<string, typeof Box> = {
   heat_source: Zap,
   porous_zone: Grid3x3,
   rotating_zone: Wind,
+  heat_exchanger: Zap,
 };
 
 /** The rows the stage model adds (T-219 B): each says what it is by its icon, as the real set-up nodes do. */
@@ -129,6 +130,15 @@ const GROUP_ICONS: Record<string, typeof Box> = {
 
 function groupIcon(node: NodeSummary) {
   return GROUP_ICONS[node.name.toLowerCase()];
+}
+
+/** The stages with a hue of their own (`--tone-*` in styles.css). */
+const TONES = new Set(["geometry", "mesh", "physics", "solve", "results", "explore"]);
+
+/** The stage a row belongs to, from its path (`/physics/materials`, or an outline section's `virtual:outline:Physics`); undefined outside the stages. */
+export function toneOf(path: string): string | undefined {
+  const stage = path.replace(/^(virtual:outline:|\/+)/, "").split(/[/:]/)[0]?.toLowerCase() ?? "";
+  return TONES.has(stage) ? stage : undefined;
 }
 
 function iconFor(node: NodeSummary, depth: number) {
@@ -453,7 +463,7 @@ const TreeRow = memo(function TreeRow({ model, selected, primary, renaming, menu
       >
         <ChevronRight size={13} />
       </button>
-      <Icon size={14} className={`tree-icon shrink-0 ${depth === 0 ? "top" : ""}`} />
+      <Icon size={14} className={`tree-icon shrink-0 ${depth === 0 ? "top" : ""}`} data-tone={toneOf(node.path)} />
       {!renaming && controls && (
         <RowStyleControls
           name={node.name}

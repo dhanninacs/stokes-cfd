@@ -4,6 +4,8 @@
  * Pure: no React, no store, no DOM.
  */
 import { prettyDisplay } from "../../util/units";
+import type { NodeSummary } from "../../api/types";
+import { implicitShows, isModellingOperation } from "../../state/implicitFields";
 import { quantityOf } from "./quantityOf";
 
 export const RUN_ENGINE = "run";
@@ -18,6 +20,8 @@ export interface StudyInput {
   displayUnit: string;
   /** Its value now, with its unit. */
   display: string;
+  /** What it was typed as ("D / 2"), or "". */
+  expression?: string;
 }
 
 export interface StudyMeasure {
@@ -47,7 +51,7 @@ export function readInputs(reply: unknown): StudyInput[] {
   if (!isRecord(reply)) return [];
   return list(reply.inputs).flatMap((i) =>
     isRecord(i) && text(i.parameter) !== ""
-      ? [{ parameter: text(i.parameter), label: text(i.label), group: text(i.group), dimension: text(i.dimension), displayUnit: text(i.display_unit), display: prettyDisplay(text(i.display)) }]
+      ? [{ parameter: text(i.parameter), label: text(i.label), group: text(i.group), dimension: text(i.dimension), displayUnit: text(i.display_unit), display: prettyDisplay(text(i.display)), expression: text(i.expression) }]
       : [],
   );
 }
@@ -124,6 +128,17 @@ export function parsePasted(pasted: string, columns: readonly PasteColumn[]): Re
   });
 }
 
+/**
+ * What the values box suggests: half, the same and twice the value now ("0.025, 0.05, 0.1" for 0.05 m/s), so the
+ * example is in the input's own range; "1, 2, 3" when the value is zero or not a number.
+ */
+export function tryPlaceholder(display: string): string {
+  const now = Number.parseFloat(display);
+  if (!Number.isFinite(now) || now === 0) return "1, 2, 3";
+  const short = (x: number) => String(Number(x.toPrecision(3)));
+  return [now / 2, now, now * 2].map(short).join(", ");
+}
+
 /** 3 to 7 typed values of one quantity, as quantity text; throws with what to change. */
 export function tryValues(typed: string, unit: string): string[] {
   const items = typed.trim() === "" ? [] : typed.trim().split(/[\s,;]+/).filter(Boolean);
@@ -131,4 +146,27 @@ export function tryValues(typed: string, unit: string): string[] {
   if (new Set(items.map(Number)).size !== items.length) throw new Error("Give each value once.");
   if (items.length < 3 || items.length > 7) throw new Error("Give 3 to 7 values.");
   return items.map((item) => quantityOf(item, unit));
+}
+
+function nodeAt(tree: NodeSummary | null, path: string): NodeSummary | null {
+  let node = tree;
+  for (const name of path.split("/").filter(Boolean)) {
+    node = node?.children?.find((child) => child.name === name) ?? null;
+    if (node === null) return null;
+  }
+  return node;
+}
+
+/**
+ * The inputs a shape actually reads: a sketch drawn by hand reads none of the named profiles' sizes, a pull no revolve
+ * angle. The rule is the form's own (`implicitShows`), so the list offers what the shape's form shows.
+ */
+export function shownInputs(inputs: readonly StudyInput[], tree: NodeSummary | null): StudyInput[] {
+  return inputs.filter((input) => {
+    if (input.group !== "shape") return true;
+    const at = input.parameter.lastIndexOf(".");
+    const node = at > 0 ? nodeAt(tree, input.parameter.slice(0, at)) : null;
+    if (node === null || !isModellingOperation(node.type)) return true;
+    return implicitShows(node.type, node.params as Record<string, unknown>, input.parameter.slice(at + 1));
+  });
 }

@@ -7,7 +7,7 @@
  * step), and the curve is what `material.evaluate` answers for the material as it is stored.
  */
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Copy, Download, RefreshCw, Save } from "lucide-react";
+import { ChartSpline, Copy, Download, RefreshCw, Save } from "lucide-react";
 import type { NodeSummary } from "../api/types";
 import { Note } from "../components/Note";
 import { Button, Segmented } from "../components/ui";
@@ -31,6 +31,8 @@ import {
   type MethodParam,
   type Sweep,
 } from "./materialEditorModel";
+import MaterialFit from "./MaterialFit";
+import { FITTED, isStoredPoints, percent } from "./materialFitModel";
 import MaterialPlot from "./MaterialPlot";
 import MaterialTable from "./MaterialTable";
 import SchemaFields from "./SchemaFields.tsx";
@@ -87,6 +89,7 @@ function PropertyForm({ material, node, methods, stamp }: { material: NodeSummar
   const [edited, setEdited] = useState<Draft | null>(null);
   const [error, setError] = useState<{ text: string; param: string }>({ text: "", param: "" });
   const [busy, setBusy] = useState(false);
+  const [fitting, setFitting] = useState(false);
   // Another method, or the model changed under the form (Apply, an undo): the form follows what is stored.
   useEffect(() => {
     setEdited(null);
@@ -135,6 +138,7 @@ function PropertyForm({ material, node, methods, stamp }: { material: NodeSummar
     }
   };
 
+  if (fitting) return <MaterialFit material={material} node={node} onClose={() => setFitting(false)} />;
   if (draft === null || method === undefined) return <Note tip="The stored method is not one this version can edit.">No editable method</Note>;
   const field = (param: MethodParam) => {
     const array = param.kind === "array";
@@ -208,6 +212,11 @@ function PropertyForm({ material, node, methods, stamp }: { material: NodeSummar
             </Button>
           </>
         )}
+        {!dirty && FITTED.has(node.name) && !(material.params.kind === "solid" && node.name === "density") && (
+          <Button disabled={busy} onClick={() => setFitting(true)} title="Paste measured values and fit them" data-ws="material-fit-open">
+            <ChartSpline size={13} /> {isStoredPoints(node.meta?.data) ? "Edit the measured points" : "Fit measured points"}
+          </Button>
+        )}
         {!dirty && fitted && library && node.meta?.detached === true && (
           <Button
             disabled={busy}
@@ -256,6 +265,11 @@ function Curve({ material, method, property, label, stamp, withLibrary, pending 
     <div className="space-y-1">
       {sweeps.length > 1 && <Segmented label="Plot against" value={sweep} onChange={setWanted} options={sweeps.map((s) => ({ value: s, label: SWEEP_LABELS[s] }))} />}
       {data !== null && data.properties[property] !== undefined && <MaterialPlot data={data} property={property} label={label} />}
+      {typeof data?.properties[property]?.data?.rms_rel_err === "number" && (
+        <Note tip={data.properties[property].data?.source || "No source was given for the points."}>
+          {`${percent(data.properties[property].data?.rms_rel_err ?? 0)} from ${data.properties[property].data?.x.length} measured points, ${percent(data.properties[property].data?.max_rel_err ?? 0)} at worst`}
+        </Note>
+      )}
       {pending && <Note tip="The curve follows once the change is applied.">Curve of the applied method</Note>}
       <ErrorText text={error} />
     </div>

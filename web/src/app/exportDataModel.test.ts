@@ -39,6 +39,8 @@ describe("the export request", () => {
 
   it("asks for the formats and tables ticked", () => {
     expect(exportRequest("mesh", { ...initialForm("mesh", ctx), stl: true }, ctx).params.formats).toEqual(["polymesh", "stl"]);
+    const others = { ...initialForm("mesh", ctx), polymesh: false, su2: true, cgns: true };
+    expect(exportRequest("mesh", others, ctx).params.formats).toEqual(["cgns", "su2"]);
     expect(exportRequest("results", { ...initialForm("results", ctx), times: "latest" }, ctx).params).toMatchObject({ run: "r_1", tables: true, points: false, fields: "latest" });
   });
 

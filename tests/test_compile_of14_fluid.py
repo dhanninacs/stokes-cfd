@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
+import re
 from pathlib import Path
 from typing import Any
 
@@ -130,6 +131,37 @@ def test_a_non_orthogonal_mesh_gets_limited_schemes_and_a_corrector() -> None:
     assert "Gauss linear limited corrected 0.33;" in limited["system/fvSchemes"]
     assert "limited corrected 0.33;" in limited["system/fvSchemes"].split("snGradSchemes")[1]
     assert "nNonOrthogonalCorrectors 2;" in limited["system/fvSolution"]
+
+
+def test_tetrahedra_get_gradients_that_converge_on_them() -> None:
+    """Wall friction in a laminar pipe: 3 % high with these, 10 % with `Gauss linear`. The `fluid`
+    solver rebuilds the pressure force from the faces, where `pointLinear` makes it worse: 6 %."""
+    from tests.test_compile_of14 import duct
+
+    for write, case, rest in (
+        (fluid.write, elbow(), "Gauss linear"),
+        (incompressible_write, duct(), "Gauss pointLinear"),
+    ):
+        assert "pointLinear" not in write(case)["system/fvSchemes"]
+        made = write(dataclasses.replace(case, tetrahedral=True))["system/fvSchemes"]
+        gradients = made.split("gradSchemes")[1].split("}")[0]
+        assert re.search(rf"default +{rest};", gradients)
+        assert re.search(r"grad\(U\) +leastSquares;", gradients)
+        # A poor mesh keeps what it is known to be stable with
+        both = write(dataclasses.replace(case, tetrahedral=True, non_orthogonal=True))
+        poor = write(dataclasses.replace(case, non_orthogonal=True))
+        assert both["system/fvSchemes"] == poor["system/fvSchemes"]
+
+
+def test_the_mesh_check_says_whether_there_are_tetrahedra() -> None:
+    from stokes.run.snapshot import _mesh_tetrahedral
+
+    def found(**counts: Any) -> bool:
+        return _mesh_tetrahedral({"quality": {"cell_types": counts}})
+
+    assert found(tet=90, prism=10) and found(tet=10, hex=90)
+    assert not found(tet=9, hex=91) and not found(poly=100) and not found()
+    assert not found(tet=True) and not _mesh_tetrahedral({})
 
 
 def test_an_orthogonal_mesh_runs_no_non_orthogonal_corrector() -> None:
@@ -509,6 +541,34 @@ def test_the_energy_monitors_weight_the_bulk_temperature_by_the_mass_flux() -> N
     for patch in elbow().monitor_patches:
         assert f"funcName=bulkT_{patch}, patch={patch}, fields=(T), operation=average" in control
     assert "area-averaged p and T" in control
+
+
+def test_figures_worked_out_after_the_run_are_found_under_its_last_time() -> None:
+    """`foamPostProcess -latestTime` writes under the final iteration, not under `0`: the coupled
+    engine's runs with solids had no streams (2026-12-26)."""
+    from types import SimpleNamespace
+
+    from stokes.run.executors import _read_monitors
+
+    def files(at: str, value: str) -> dict[str, str]:
+        return {
+            f"postProcessing/water/bulkT_out/{at}/surfaceFieldValue.dat": f"# T\n{at} {value}\n"
+        }
+
+    class Listing(_Runner):
+        def call(self, method: str, **params: Any) -> Any:
+            if method == "job.outputs":
+                self.asked.append(method)
+                return {"files": [{"path": path} for path in self.files]}
+            return super().call(method, **params)
+
+    region = SimpleNamespace(name="water", fluid=SimpleNamespace(monitor_patches=("out",)))
+    snap: Any = SimpleNamespace(energy=True, regions=(region,), monitor_patches=("out",))
+    runner = Listing({**files("9", "301"), **files("11", "302.5")})
+    assert _read_monitors(runner, "j_1", snap) == {"out": {"T_bulk": 302.5}}
+    assert runner.asked.count("job.outputs") == 1, "listed once for all of them"
+    during = Listing(files("0", "303"))
+    assert _read_monitors(during, "j_1", snap) == {"out": {"T_bulk": 303.0}}
 
 
 def test_a_multi_region_run_reads_the_bulk_temperature_under_its_region() -> None:

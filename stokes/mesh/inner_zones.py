@@ -84,17 +84,23 @@ def refuse_for(project: Any, mesher: str, *, two_d: bool = False) -> None:  # An
         return
     part = found[0][0]
     what = "A 2D mesh" if two_d and mesher == "snappy" else _MESHERS.get(mesher, "cfMesh")
-    if mesher == "snappy" and not two_d:
+    if mesher in ("snappy", "structured") and not two_d:
         return
     raise MeshInvalid(
         f"{what} cannot set apart the cells of a body inside the flow ({part.name!r}, which a zone "
-        "names): choose snappyHexMesh in 3D, or put the zone on the whole fluid body",
+        "names): choose snappyHexMesh, or Structured for "
+        "square bodies, in 3D, or put the zone on the whole fluid body",
         details={"code": UNSUPPORTED, "mesher": mesher, "part": str(part.id)},
     )
 
 
 #: The meshers' names in a message; every other surface mesher here is a cfMesh type.
-_MESHERS = {"blockmesh": "blockMesh", "gmsh": "Gmsh"}
+_MESHERS = {
+    "blockmesh": "blockMesh",
+    "gmsh": "Gmsh",
+    "filled": "Filling from the surface mesh",
+    "file": "An imported mesh",
+}
 
 #: The last few bodies laid in their hosts, by the geometry they were laid with: the staleness
 #: check builds the snapshot after every model edit, and neither body has changed.
@@ -116,7 +122,7 @@ def with_inner_zones(session: Session, project: Project, snap: Any) -> Any:  # A
     found = inside_bodies(project)
     if not found:
         return snap
-    refuse_for(project, "snappy", two_d=bool(snap.two_d))
+    refuse_for(project, str(snap.mesher), two_d=bool(snap.two_d))
     if str(snap.domain) != "part":
         raise MeshInvalid(
             "a zone inside the flow is meshed in a fluid body, not around one: make the flow a "
@@ -139,6 +145,9 @@ def with_inner_zones(session: Session, project: Project, snap: Any) -> Any:  # A
             name += "_z"
         taken.add(name)
         host, surface, mode, point = _laid_once(session, part, region, hosts, snap.base_size)
+        if str(snap.mesher) == "structured":
+            # Its blocks are told apart by which body they lie in, so by the whole of it
+            surface, mode = _triangles(session, part), "inside"
         text = _stl(name, surface)
         stl_files[f"{GEOMETRY_DIR}/{name}.stl"] = text
         made.append(
@@ -246,6 +255,21 @@ def _laid(
             details={"code": "mesh.zone_in_pieces", "part": str(part.id), "pieces": pieces},
         )
     return body, zone if closed else kept, "inside" if closed else "insidePoint", point
+
+
+def share_in_flow(session: Session, part: Any, region: Any) -> float:  # Any: Node
+    """The share of a zone body's volume that lies in the region's flow: 1 for a block inside its
+    duct, less where it reaches into the walls. Counted on the search grid, so 1 % is its limit."""
+    from stokes.api.commands.setup_plan import bodies_of, ref_node
+
+    project = session.require_project()
+    zone = _triangles(session, part)
+    whole = _flow_inside(zone, zone)[1]
+    counts = [
+        _flow_inside(zone, _triangles(session, project.find(body)))[1]
+        for body in bodies_of(ref_node(project, region, "tag", "tag"))
+    ]
+    return min(1.0, max(counts, default=0) / whole) if whole else 0.0
 
 
 def _flow_inside(zone: Any, host: Any) -> tuple[tuple[float, float, float], int, int]:  # Any: numpy

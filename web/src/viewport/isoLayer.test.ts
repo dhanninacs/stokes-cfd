@@ -1,10 +1,11 @@
+import { decodeTint } from "../state/fieldLut";
 /**
  * The iso layer against a fake scene, store and fetch: a ready surface is fetched once with the token and added
  * in one `setSource` in a scheduled frame, coloured by its value in the field's range; a new surface removes the
  * old one before it is added; the switch restyles; Hide and leaving the stage remove it; a refusal is reported.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { COLORMAP } from "../state/colormap";
+import { COLORMAP, COLORMAPS } from "../state/colormap";
 import { NO_RESULTS, loaded } from "../panels/fieldsModel";
 import { ISO_SOURCE, NO_ISO, NO_ISO_DRAWN, hideIso, setIsoVisible, showIso, type IsoSummary } from "../panels/isoModel";
 import type { RunFields } from "../panels/resultsApi";
@@ -120,17 +121,17 @@ describe("isoTint", () => {
   it("colours every vertex with the value's place on the map, and nothing without a range", () => {
     const tint = isoTint(3, 400, { min: 300, max: 400 })!;
     expect(tint.length).toBe(12);
-    for (let v = 0; v < 3; v++) expect(Array.from(tint.subarray(v * 4, v * 4 + 4))).toEqual([...COLORMAP[31], 255]);
-    expect(Array.from(isoTint(1, 300, { min: 300, max: 400 })!)).toEqual([...COLORMAP[0], 255]);
+    for (let v = 0; v < 3; v++) expect(decodeTint(tint, v)).toEqual([...COLORMAP[31], 255]);
+    expect(decodeTint(isoTint(1, 300, { min: 300, max: 400 })!, 0)).toEqual([...COLORMAP[0], 255]);
     expect(isoTint(3, 350, null)).toBeNull();
   });
 
   it("uses the view's map and its direction, one colour for the whole surface", () => {
     const magma = isoTint(2, 400, { min: 300, max: 400 }, "magma")!;
-    expect(Array.from(magma.subarray(0, 4))).toEqual([252, 253, 191, 255]);
-    expect(Array.from(magma.subarray(4, 8))).toEqual(Array.from(magma.subarray(0, 4)));
+    expect(decodeTint(magma, 0)).toEqual([252, 253, 191, 255]);
+    expect(decodeTint(magma, 1)).toEqual(decodeTint(magma, 0));
     const flipped = isoTint(1, 400, { min: 300, max: 400 }, "magma", true)!;
-    expect(Array.from(flipped)).toEqual([0, 0, 4, 255]);
+    expect(decodeTint(flipped, 0)).toEqual([0, 0, 4, 255]);
   });
 });
 
@@ -148,11 +149,11 @@ describe("IsoLayer", () => {
     expect(asked).toEqual(["/api/results/iso/r_e?field=T&value=400"]);
     expect(tokens).toEqual(["tok"]);
     expect(calls.filter((c) => c[0] === "add")).toEqual([["add", ISO_SOURCE, 2, true]]);
-    // An iso-surface is a cut: unlit and two-sided (R4b).
-    expect(calls.filter((c) => c[0] === "unlit")).toEqual([["unlit", ISO_SOURCE, true]]);
+    // Lit, unlike a flat cut: its shape is what it shows (smoothNormals.ts keeps R4b's slivers out).
+    expect(calls.filter((c) => c[0] === "unlit")).toEqual([["unlit", ISO_SOURCE, false]]);
     const tint = calls.find((c) => c[0] === "tint")![2] as Uint8Array;
     expect(tint.length).toBe(6 * 4);
-    expect(Array.from(tint.subarray(0, 4))).toEqual([...COLORMAP[31], 255]);
+    expect(decodeTint(tint, 0)).toEqual([...COLORMAPS.ember.stops.at(-1)!, 255]);
     expect(fake.state.isoDrawn).toEqual({ state: "shown", key: "r_e|T|400", triangles: 2, message: "" });
     // Another store change does not fetch again.
     fake.set({ stage: "Results", results: { ...(fake.state.results as object) } });

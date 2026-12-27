@@ -82,14 +82,16 @@ class Solved:
     """A finished case: its mesh and the fields of its last time."""
 
     def __init__(self, case: Path, log: str) -> None:
-        from stokes_agent.foamascii import read_mesh
+        from stokes_agent.foamascii import read_mesh, read_points
 
         self.case = case
         self.log = log
         self.mesh = read_mesh(case)
         times = [p.name for p in case.iterdir() if p.is_dir() and p.name[0].isdigit()]
         self.time = max(times, key=float)
-        points = self.mesh.points
+        moved = case / self.time / "polyMesh"
+        # A sliding mesh is where it turned to (ADR-0057 addendum)
+        points = read_points(moved) if (moved / "points").is_file() else self.mesh.points
         centres = np.zeros((self.mesh.cells, 3))
         count = np.zeros(self.mesh.cells)
         self.faces = np.array([points[f].mean(axis=0) for f in self.mesh.faces])

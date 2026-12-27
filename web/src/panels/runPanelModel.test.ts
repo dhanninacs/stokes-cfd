@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { NodeSummary } from "../api/types";
 import { readRunEvent, readRunList, readRunRecord, readSolveCheck, type RunState, type RunSummary, type SolveCheck } from "./runApi";
-import { JOB_LOG_CAP, NO_RUN, appendJobLog, applyRunEvent, canResume, findSolverSettings, formatResidual, iterationLimit, markCancelling, markStopped, mergeRecord, noteStart, noticeToast, progressFraction, reduceRunEvent, residualTarget, runButton, runReadout, seedJobLog, setRuns, stateLine, type RunLive, turbulenceOptionsFor } from "./runPanelModel";
+import { JOB_LOG_CAP, NO_RUN, appendJobLog, applyRunEvent, applyStaleRuns, canResume, findSolverSettings, formatResidual, iterationLimit, markCancelling, markStopped, mergeRecord, noteStart, noticeToast, progressFraction, reduceRunEvent, residualTarget, runButton, runReadout, seedJobLog, setRuns, stateLine, type RunLive, turbulenceOptionsFor } from "./runPanelModel";
 
 function run(over: Partial<RunSummary> = {}): RunSummary {
   return { id: "r_1", name: "duct", state: "running", stale: false, iterations: 0, converged: false, seconds: 0, step: "", fraction: null, error: "", host: "local", last: [], monitors: [], ...over };
@@ -376,5 +376,17 @@ describe("Stop that saves, and Resume", () => {
     expect(canResume(run({ state: "done", iterations: 120 }), 500)).toBe(false);
     expect(canResume(run({ state: "running" }), 500)).toBe(false);
     expect(canResume(null, 500)).toBe(false);
+  });
+});
+
+describe("applyStaleRuns", () => {
+  const base = { id: "r1", stale: false } as RunSummary;
+  it("marks what solve.check says and leaves an agreeing list alone", () => {
+    const live = { runs: [base, { ...base, id: "r0" }] } as unknown as RunLive;
+    const marked = applyStaleRuns(live, ["r1"]);
+    expect(marked.runs.map((r) => r.stale)).toEqual([true, false]);
+    expect(applyStaleRuns(marked, ["r1"])).toBe(marked);
+    expect(applyStaleRuns(marked, null)).toBe(marked);
+    expect(applyStaleRuns(marked, []).runs[0].stale).toBe(false);
   });
 });

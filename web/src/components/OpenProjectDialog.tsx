@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ChevronLeft, Clock, Folder, FolderOpen, HardDrive, Package, TriangleAlert } from "lucide-react";
-import type { BrowseReply } from "./FolderBrowser";
+import { leafName, shortPath, type BrowseReply } from "./FolderBrowser";
 import { dedupeRecent, parentFolder } from "../app/startScreenModel";
 
 /**
@@ -105,13 +105,6 @@ function Thumbnail({ url, has }: { url: string; has: boolean }) {
       }}
     />
   );
-}
-
-/** The path's last two components, for a row that has no width for the whole thing. */
-export function shortPath(path: string, parts = 2): string {
-  const bits = path.split("/").filter(Boolean);
-  if (bits.length <= parts) return path;
-  return "…/" + bits.slice(-parts).join("/");
 }
 
 function Dialog({
@@ -290,7 +283,7 @@ function Dialog({
                 {reply?.roots.map((root) => (
                   <button key={root} type="button" className="btn no-drag" onClick={() => go(root)}>
                     <HardDrive size={12} aria-hidden="true" />
-                    <span className="ml-1">{root.split("/").filter(Boolean).pop()}</span>
+                    <span className="ml-1">{leafName(root)}</span>
                   </button>
                 ))}
               </div>

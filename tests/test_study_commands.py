@@ -687,6 +687,7 @@ def test_journal_replays_the_study_exactly(tmp_path: Path) -> None:
 
 
 def test_the_demo_has_an_evaluated_velocity_sweep() -> None:
+    pytest.importorskip("OCP")  # the demo's parts need the cad extra
     from stokes.app.demo import build_demo
 
     session = Session()

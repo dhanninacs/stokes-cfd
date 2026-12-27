@@ -277,6 +277,15 @@ def test_the_inputs_are_what_the_case_uses(duct: Session) -> None:
     assert not any(p.startswith("/studies") for p in found)
 
 
+def test_the_inputs_leave_out_what_the_solver_does_not_read(duct: Session) -> None:
+    inputs = duct.execute("study.inputs")["inputs"]
+    names = {i["parameter"].rpartition(".")[2] for i in inputs}
+    assert not names & {"delta_t", "end_time", "write_time", "average_start"}, "steady"
+    assert not names & {"T_min", "T_max", "valid_min", "valid_max"}, "bookkeeping"
+    labels = [i["label"] for i in inputs]
+    assert len(labels) == len(set(labels)), "two inputs read the same"
+
+
 def test_pasted_points_are_all_read_or_none(duct: Session) -> None:
     rows = duct.execute("study.add_points", study="sweep", points=[{"U": "4 [m/s]"}, {"U": 5}])
     assert [r["inputs"]["U"] for r in rows["points"]] == [4.0, 5.0]

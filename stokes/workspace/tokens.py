@@ -31,6 +31,7 @@ TokenGroup = Literal[
     "text",
     "accent",
     "charts",
+    "stages",
     "shadows",
     "viewport",
     "radii",
@@ -144,9 +145,20 @@ _TABLE: tuple[Token, ...] = (
     _t("--ok-soft", "accent", "colour", "Translucent background behind --ok."),
     # charts
     _t("--series-1", "charts", "colour", "First residual series (defaults to --accent)."),
-    _t("--series-2", "charts", "colour", "Second residual series (defaults to --blue)."),
-    _t("--series-3", "charts", "colour", "Third residual series (defaults to --ok)."),
-    _t("--series-4", "charts", "colour", "Fourth residual series (defaults to --warn)."),
+    _t("--series-2", "charts", "colour", "Second chart series."),
+    _t("--series-3", "charts", "colour", "Third chart series."),
+    _t("--series-4", "charts", "colour", "Fourth chart series."),
+    _t("--series-5", "charts", "colour", "Fifth chart series."),
+    _t("--series-6", "charts", "colour", "Sixth chart series."),
+    _t("--series-7", "charts", "colour", "Seventh chart series."),
+    _t("--series-8", "charts", "colour", "Eighth chart series."),
+    # stages
+    _t("--tone-geometry", "stages", "colour", "Icons of the Geometry stage's rows."),
+    _t("--tone-mesh", "stages", "colour", "Icons of the Mesh stage's rows."),
+    _t("--tone-physics", "stages", "colour", "Icons of the Physics stage's rows."),
+    _t("--tone-solve", "stages", "colour", "Icons of the Solve stage's rows."),
+    _t("--tone-results", "stages", "colour", "Icons of the Results stage's rows."),
+    _t("--tone-explore", "stages", "colour", "Icons of the Explore stage's rows."),
     # shadows and edges
     _t("--shadow", "shadows", "shadow", "The elevation shadow of floating panels and islands."),
     _t("--shadow-pop", "shadows", "shadow", "Higher elevation: menus, popovers, dialogs."),
@@ -155,6 +167,7 @@ _TABLE: tuple[Token, ...] = (
     # viewport
     _t("--vp-top", "viewport", "colour", "Top of the viewport background gradient."),
     _t("--vp-bottom", "viewport", "colour", "Bottom of the viewport background gradient."),
+    _t("--vp-vignette", "viewport", "colour", "Darkening towards the corners of the viewport."),
     _t(
         "--vp-grid-minor",
         "viewport",

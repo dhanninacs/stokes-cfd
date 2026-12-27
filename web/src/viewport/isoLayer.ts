@@ -26,11 +26,13 @@ import type { StokesClient } from "../api/client";
 import { rangeForField, type Range } from "../panels/fieldsModel";
 import { ISO_SOURCE, NO_ISO_DRAWN, isoKey, isoRoute, type IsoDrawn, type IsoSummary } from "../panels/isoModel";
 import { fetchCut } from "../panels/resultsApi";
-import { tintFor, type ColormapId } from "../state/colormap";
+import type { ColormapId } from "../state/colormap";
+import { encodeField } from "../state/fieldLut";
 import { legendOf } from "../panels/legendModel";
 import { useStore, type StokesState } from "../state/store";
 import { parseGeometry, type LoadedGroup } from "./geometry";
 import type { PartStyle, SceneManager } from "./scene";
+import { withSmoothNormals } from "./smoothNormals";
 
 /** The scene calls the layer makes: a subset of `SceneManager`, so a test can hand it a recorder. */
 export type IsoScene = Pick<SceneManager, "setSource" | "removeSource" | "hasSource" | "setSourceVertexTint" | "setSourceStyle">;
@@ -51,13 +53,13 @@ const ISO_COLOR = "#9aa3ad";
 const ISO_NAME = "Iso-surface (mesh)";
 
 /**
- * The tint of a surface where the field equals `value`: RGBA8, one colour for every vertex, from the colour map
- * over `range`. Null without a range (the surface keeps its own colour).
+ * The tint of a surface where the field equals `value`: one word for every vertex (`fieldLut`), its place on
+ * the colour map over `range`; as a field, so a lit surface keeps the map's hue. Null without a range (the surface keeps its own colour).
  */
 export function isoTint(vertices: number, value: number, range: Range | null, map?: ColormapId, reverse = false): Uint8Array | null {
   if (range === null || vertices <= 0) return null;
   // **One colour, so never banded**: the surface is at one value, and a band's middle would be a different one.
-  const one = tintFor([value], range.min, range.max, 0, map, reverse);
+  const one = encodeField([value], range, { map, reverse });
   const out = new Uint8Array(vertices * 4);
   const word = new Uint32Array(one.buffer, 0, 1)[0];
   new Uint32Array(out.buffer).fill(word);
@@ -141,7 +143,7 @@ export class IsoLayer {
       let groups: LoadedGroup[] | null = null;
       try {
         const answer = await fetchCut(this.client, isoRoute(summary), request.signal);
-        if (answer.kind === "ok") groups = parseGeometry(answer.bytes).groups;
+        if (answer.kind === "ok") groups = withSmoothNormals(parseGeometry(answer.bytes).groups);
         else message = answer.kind === "host" ? "The run's host cannot cut this surface" : "The server has no surface for this value";
       } catch (err) {
         if (request.signal.aborted) return;
@@ -179,7 +181,7 @@ export class IsoLayer {
   }
 
   private styleOf(): PartStyle {
-    return { color: ISO_COLOR, visible: this.visible, opacity: 1, unlit: true };
+    return { color: ISO_COLOR, visible: this.visible, opacity: 1 };
   }
 
   private style(): void {

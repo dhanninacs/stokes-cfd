@@ -35,6 +35,7 @@ def test_the_demo_step_is_written_outside_the_session_scratch(
     points at is NOT under the store's scratch folder, and that it is still there after the store is
     closed.
     """
+    pytest.importorskip("OCP")  # the demo's parts need the cad extra
     from stokes.geometry.store import GeometryStore
 
     # **`STOKES_HOME` is redirected**, so the test neither depends on nor pollutes the real user's

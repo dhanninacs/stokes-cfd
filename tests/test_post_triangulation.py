@@ -105,6 +105,7 @@ def _wait_for(cache: TriangulationCache, key: str, timeout: float = 5.0) -> obje
 def test_a_probe_before_the_build_says_PREPARING_and_does_not_build_inline() -> None:
     """**The contract, not a fallback.** Building inline would put 319 ms inside the command's
     200 ms budget, so a miss starts a build and says "preparing" - never a less accurate number."""
+    pytest.importorskip("vtkmodules")  # the build runs VTK in a thread
     cache = TriangulationCache()
     with pytest.raises(TriangulationNotReady, match="preparing"):
         cache.get("patch-a")
@@ -117,6 +118,7 @@ def test_a_probe_before_the_build_says_PREPARING_and_does_not_build_inline() -> 
 
 def test_requesting_the_same_surface_TWICE_builds_it_once() -> None:
     """A line plot asks per point; without idempotence it would start a build per probe."""
+    pytest.importorskip("vtkmodules")  # the build runs VTK in a thread
     cache = TriangulationCache()
     cache.request("patch-a", _patch())
     cache.request("patch-a", _patch())
@@ -146,6 +148,7 @@ def test_a_surface_that_CANNOT_be_triangulated_is_remembered_as_failed() -> None
 
 
 def test_forgetting_one_surface_leaves_the_others() -> None:
+    pytest.importorskip("vtkmodules")  # the build runs VTK in a thread
     cache = TriangulationCache()
     cache.request("a", _patch())
     cache.request("b", _patch())
@@ -158,6 +161,7 @@ def test_forgetting_one_surface_leaves_the_others() -> None:
 
 
 def test_forgetting_EVERYTHING_clears_both_maps() -> None:
+    pytest.importorskip("vtkmodules")  # the build runs VTK in a thread
     cache = TriangulationCache()
     cache.request("a", _patch())
     _wait_for(cache, "a")

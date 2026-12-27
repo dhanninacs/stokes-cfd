@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -43,9 +44,19 @@ from stokes.mesh import inner_zones
 from stokes.mesh.errors import MeshInvalid, MeshPartExcluded
 from stokes.mesh.layers import requested_layers
 from stokes.mesh.refinements import refuse_for, region_records
-from stokes.mesh.two_d import TwoD, check_radius, from_settings, refuse_reserved, with_thickness
+from stokes.mesh.two_d import (
+    TwoD,
+    across,
+    check_radius,
+    from_settings,
+    refuse_reserved,
+    swept_two_d,
+    with_thickness,
+)
 
 if TYPE_CHECKING:  # pragma: no cover - typing only, so numpy stays off the import path
+    import threading
+
     from stokes.api.session import Session
     from stokes.model.nodes import Node
     from stokes.model.project import Project
@@ -132,6 +143,8 @@ class MeshSnapshot:
     #: (`stokes.mesh.layers.requested_layers`). blockMesh grows none, so a count here becomes a
     #: warning on the result instead of being dropped with no word.
     layers_requested: int = 0
+    #: The finer mesh settings that are on (`stokes.mesh.controls`, ADR-0070); empty when none is.
+    controls: dict[str, Any] = field(default_factory=dict)
 
 
 def inner_faces_message(tag: str, count: int) -> str:
@@ -282,7 +295,351 @@ def _two_d_sides(
 
 
 def snapshot_for(session: Session, settings: Node, *, project: Project | None = None) -> Any:
-    """The snapshot the configured mesher needs. **The one entry point callers should use.**
+    """The snapshot the configured mesher needs, with the finer settings that are on (ADR-0070).
+
+    **The one entry point callers should use.**
+    """
+    import dataclasses
+
+    from stokes.mesh.controls import controls_of, refuse_unsupported
+    from stokes.mesh.layers import wall_heights, walls_wishing
+    from stokes.model import registry
+
+    own = _params(settings, registry)
+    snap = _built_for(session, settings, project=project)
+    if detail := _finer_bodies(project or session.require_project(), snap):
+        snap = dataclasses.replace(snap, surface_detail=detail)
+    controls = controls_of(own)
+    mesher = str(snap.mesher)
+    snap, finer_shapes = _refined_shapes(session, snap, project)
+    if finer_shapes and mesher != "snappy":
+        controls["refined_shapes"] = True  # StokesMesh's words (ADR-0070)
+    if mesher == "cfmesh_tet" and any(
+        int(n) > 0 for n in (getattr(snap, "layer_counts", None) or {}).values()
+    ):
+        # Tetrahedra under layers need StokesMesh: cfMesh left unused points behind.
+        controls["layered_tetrahedra"] = True
+    tree = project if project is not None else session.require_project()
+    names = tuple(str(s.name) for s in getattr(snap, "surfaces", ()) or ())
+    if thin := walls_wishing(tree, names, "thin_places", ("keep", "remove")):
+        controls["thin_walls"] = thin
+    smooth = walls_wishing(tree, names, "sharp_edges", ("smooth",))
+    if smooth and "mark_edges" in controls:
+        controls["smooth_walls"] = smooth["smooth"]
+    fixed = walls_wishing(tree, names, "auto_sizes", ("fixed",))
+    if fixed and "smallest_size" in controls:
+        controls["fixed_sizes"] = fixed["fixed"]
+    if along := walls_wishing(tree, names, "align_cells", ("along",)):
+        controls["align_with"] = _aligned_with(snap, along["along"])
+    if own_heights := wall_heights(tree, getattr(snap, "layer_counts", None) or {}):
+        controls["wall_layers"] = own_heights
+    controls |= _edits(tree, snap, mesher)
+    snap = _with_placed(session, settings, tree, snap, own, controls)
+    snap, sizes = _edge_sizes(session, tree, snap)
+    controls |= sizes
+    if "curvature_source" in controls:
+        _exact_shape(tree, snap)
+        controls.setdefault("sizes_from", "exact")
+    controls |= _solution_sizes(session, snap, str(own.get("host") or "local"), controls)
+    if bodies := getattr(snap, "apart", ()):
+        snap = dataclasses.replace(snap, apart=_controls_of_bodies(bodies, own, controls))
+        if snap.shared_faces:
+            # The bodies are one mesh: it is the whole record that is written
+            controls["mark_edges"] = True
+    if not controls:
+        return snap
+    refuse_unsupported(mesher, controls, bool(getattr(snap, "two_d", None)))
+    if mesher == "structured" and snap.refinement_regions:
+        raise MeshInvalid(
+            "a structured mesh is one regular grid, so it cannot be refined in one place; choose "
+            "hex-dominant, or a smaller base size",
+            details={"code": "mesh.refinement_unsupported", "mesher": mesher},
+        )
+    if mesher == "swept" and any(
+        r["shape"] not in ("near", "slab", "directional") for r in snap.refinement_regions
+    ):
+        raise MeshInvalid(
+            "a swept mesh is the same all the way through, so a refined volume has no place in it; "
+            "refine near a boundary, or choose hex-dominant",
+            details={"code": "mesh.refinement_unsupported", "mesher": mesher},
+        )
+    return dataclasses.replace(snap, controls=controls)
+
+
+def _aligned_with(snap: Any, names: Any) -> str:
+    """The one boundary the cells are lined up with. The grid is turned for it, so nothing else may
+    be placed by coordinates."""
+    if len(names) > 1:
+        raise MeshInvalid(
+            f"cells can be lined up with one boundary, not with {', '.join(names)}",
+            details={"code": "mesh.control_unsupported", "settings": ["align_cells"]},
+        )
+    placed = [r for r in getattr(snap, "refinement_regions", ()) or () if r["shape"] != "near"]
+    several = getattr(snap, "zones", ()) or getattr(snap, "inner_zones", ())
+    if placed or several or getattr(snap, "two_d", None):
+        what = "refined volumes" if placed else "several bodies" if several else "a 2D mesh"
+        raise MeshInvalid(
+            f"cells lined up with a boundary do not go with {what} yet: remove one of the two",
+            details={"code": "mesh.control_unsupported", "settings": ["align_cells"]},
+        )
+    return str(names[0])
+
+
+def _solution_sizes(
+    session: Session, snap: Any, host: str, controls: dict[str, Any]
+) -> dict[str, Any]:
+    """What the mesh takes from a finished run, where a refinement names one."""
+    from stokes.mesh.adapt import solution_control
+
+    regions = [r for r in getattr(snap, "refinement_regions", ()) or () if r["shape"] == "solution"]
+    if not regions:
+        return {}
+    if len(regions) > 1 or bool(getattr(snap, "zones", ())):
+        raise MeshInvalid(
+            "a mesh can follow one run, of one body; keep one refinement from a solution",
+            details={"code": "mesh.refinement_unsupported"},
+        )
+    base = float(snap.base_size)
+    found = solution_control(session, regions[0], host, base)
+    return {
+        "solution": found,
+        "sizes_from": controls.get("sizes_from", "solution"),
+        "smallest_from": min(float(controls.get("smallest_from", base)), found["smallest"]),
+    }
+
+
+def _finer_bodies(tree: Any, snap: Any) -> dict[str, str]:  # Any: Project, a snapshot
+    """The meshed bodies with a surface detail of their own."""
+    from stokes.geometry.store import STANDARD, surface_detail
+
+    if not hasattr(snap, "surface_detail"):
+        return {}  # blockMesh reads no surface
+    ids = [str(getattr(snap, "domain_part", "") or "")]
+    ids += [str(zone.part) for zone in getattr(snap, "zones", ()) or ()]
+    nodes = [node for i in dict.fromkeys(ids) if i and (node := tree.find(i)) is not None]
+    return {str(n.id): d for n in nodes if (d := surface_detail(n)) != STANDARD}
+
+
+def _exact_shape(tree: Any, snap: Any) -> Any:  # Any: Project, a snapshot, a Node
+    """The part whose exact shape gives the curvature, or a refusal saying why there is none."""
+    if getattr(snap, "zones", ()):
+        raise MeshInvalid(
+            "curvature from the exact shape works on one body; this set-up has several. Take it "
+            "from the triangles, or mesh the flow alone",
+            details={"code": "mesh.control_unsupported", "settings": ["curvature_source"]},
+        )
+    part = _part(tree, snap.domain_part)
+    family = str(part.params.get("family") or "brep")
+    if family != "brep":
+        what = "came from a mesh file" if family == "mesh" else "is an implicit body"
+        raise MeshInvalid(
+            f"{part.name!r} {what}, so it has no exact shape: take the "
+            "curvature from its triangles",
+            details={"code": "mesh.control_unsupported", "settings": ["curvature_source"]},
+        )
+    return part
+
+
+def with_exact_curvature(
+    session: Session,
+    snap: Any,
+    *,
+    project: Project | None = None,
+    cancel: threading.Event | None = None,
+) -> Any:
+    """The record with the cell sizes of the exact shape's bends staged, where they are asked for.
+
+    Its own step, after the snapshot: a snapshot is also taken to see whether a mesh is still
+    current, on the session thread, and this asks the geometry worker, which takes seconds. The
+    basis needs no more than the angle, the sizes and the part's version, which it has already.
+    """
+    import dataclasses
+    import math
+
+    from stokes.geometry.store import GeometryStore
+    from stokes.mesh.edge_sizes import SIZES_FILE, joined_sizes
+
+    controls = getattr(snap, "controls", {})
+    if "curvature_source" not in controls:
+        return snap
+    part = _exact_shape(project or session.require_project(), snap)
+    rows = GeometryStore.of(session).curvature_sizes(
+        part,
+        math.radians(float(controls["curvature_angle"])),
+        float(snap.base_size),
+        float(controls["smallest_size"]),
+        cancel,
+    )
+    text = joined_sizes(snap.stl_files.get(SIZES_FILE, ""), rows)
+    return dataclasses.replace(snap, stl_files={**snap.stl_files, SIZES_FILE: text})
+
+
+def _edge_sizes(session: Session, tree: Any, snap: Any) -> tuple[Any, dict[str, Any]]:
+    """The record with the cell sizes along edges staged, and what the dictionary says of them."""
+    import dataclasses
+    import hashlib
+
+    import numpy as np
+
+    from stokes.geometry.store import GeometryStore
+    from stokes.mesh.edge_sizes import SIZES_FILE, edge_lines, sizes_along, sizes_text
+
+    regions = [r for r in getattr(snap, "refinement_regions", ()) or () if r["shape"] == "edges"]
+    regions = [r for r in regions if float(r["size"]) < float(snap.base_size)]
+    if not regions:
+        return snap, {}
+    if getattr(snap, "zones", ()):
+        raise MeshInvalid(
+            "sizes along edges work on one body; this set-up has several. Remove them, or mesh the "
+            "flow alone",
+            details={"code": "mesh.refinement_unsupported"},
+        )
+    store = GeometryStore.of(session)
+    part = _part(tree, snap.domain_part)
+    positions, indices, ids = _arrays(store.mesh(str(part.id)))
+    ids = np.asarray(ids).reshape(-1)
+    faces = _tag_faces(tree, part, len(ids), store.basis(part))[0]
+
+    def held(name: str) -> Any:
+        if name != "unassigned":
+            return np.isin(ids, np.fromiter(faces.get(name, ()), dtype=ids.dtype))
+        taken = {face for own in faces.values() for face in own}
+        return ~np.isin(ids, np.fromiter(taken, dtype=ids.dtype))
+
+    chunks, smallest = [], float(snap.base_size)
+    for region in regions:
+        other = held(region["other"]) if region["other"] else None
+        lines = edge_lines(positions, indices, held(region["surface"]), other)
+        if not lines:
+            what = f" with {region['other']!r}" if region["other"] else ""
+            raise MeshInvalid(
+                f"{region['surface']!r} shares no edge{what}, so there is none to refine along",
+                details={"code": "mesh.invalid", "refinement": region["node"]},
+            )
+        size, end = float(region["size"]), float(region["end_size"])
+        chunks += [sizes_along(line, size, end, float(region["distance"])) for line in lines]
+        smallest = min(smallest, size, end or size)
+    text = sizes_text(chunks)
+    digest = hashlib.sha1(text.encode("ascii"), usedforsecurity=False).hexdigest()
+    snap = dataclasses.replace(snap, stl_files={**snap.stl_files, SIZES_FILE: text})
+    return snap, {"sizes_from": digest, "smallest_from": smallest}
+
+
+def _with_placed(
+    session: Session,
+    settings: Node,
+    tree: Any,
+    snap: Any,
+    own: dict[str, Any],
+    controls: dict[str, Any],
+) -> Any:  # Any: Project, records, JSON
+    """The record with the bodies its changes place, whose own meshes are hashed into the
+    controls and so into the mesh's basis."""
+    import dataclasses
+
+    from stokes.mesh.placed import bodies_of, digests
+
+    placed = bodies_of(session, settings, tree, controls.get("edits", []), snap)
+    if not placed:
+        return snap
+    shared = {k: v for k, v in controls.items() if k not in ("edits", "periodic")}
+    mine = _controls_of_bodies(tuple(body.snap for body in placed), own, shared)
+    placed = tuple(dataclasses.replace(b, snap=s) for b, s in zip(placed, mine, strict=True))
+    controls["placed"] = digests(placed)
+    return dataclasses.replace(snap, placed=placed)
+
+
+def _edits(tree: Any, snap: Any, mesher: str) -> dict[str, Any]:  # Any: Project, a snapshot
+    """The changes to the finished mesh and its periodic sides, where there are any."""
+    from stokes.mesh.drivers import driver_for
+    from stokes.mesh.edits import edit_records
+    from stokes.mesh.periodic import periodic_pairs
+
+    types = driver_for(mesher).patch_types(snap)
+    found: dict[str, Any] = {
+        "edits": edit_records(tree, types),
+        "periodic": periodic_pairs(tree, set(types)),
+    }
+    found = {name: value for name, value in found.items() if value}
+    if not found:
+        return {}
+    what = "changes to the finished mesh" if "edits" in found else "periodic sides"
+    if getattr(snap, "zones", ()):
+        raise MeshInvalid(
+            f"{what} work on one body; this set-up has several. Remove them, or mesh the flow "
+            "alone",
+            details={"code": "mesh.control_unsupported", "settings": list(found)},
+        )
+    if getattr(snap, "two_d", None):
+        raise MeshInvalid(
+            f"a 2D mesh cannot take {what}; remove them or mesh in 3D",
+            details={"code": "mesh.control_unsupported", "settings": list(found)},
+        )
+    return found
+
+
+def _controls_of_bodies(
+    bodies: tuple[Any, ...], own: dict[str, Any], controls: dict[str, Any]
+) -> tuple[Any, ...]:
+    """Bodies meshed one at a time (`stokes.mesh.apart`), each with the settings its own type of
+    mesh has a use for."""
+    import dataclasses
+
+    from stokes.mesh.controls import controls_of, refuse_unsupported
+
+    out = []
+    for body in bodies:
+        mine = {k: v for k, v in controls.items() if k not in ("sweep", "layered_tetrahedra")}
+        mine |= controls_of({**own, "mesher": body.mesher})
+        if body.mesher in ("cfmesh", "cfmesh_tet", "cfmesh_poly"):
+            # The two sides of a shared wall have to be the same wall: a rounded edge is not.
+            mine["mark_edges"] = True
+        if body.mesher == "cfmesh_tet" and any(n > 0 for n in body.layer_counts.values()):
+            mine["layered_tetrahedra"] = True
+        refuse_unsupported(str(body.mesher), mine)
+        out.append(dataclasses.replace(body, controls=mine))
+    return tuple(out)
+
+
+def _refined_shapes(session: Session, snap: Any, project: Project | None) -> tuple[Any, bool]:
+    """The record with the surfaces of the parts it is refined inside staged, and whether a shape
+    is one only StokesMesh and not cfMesh has a word for."""
+    import dataclasses
+
+    import numpy as np
+
+    from stokes.geometry.export import Solid, ascii_stl_text
+    from stokes.geometry.store import GeometryStore
+    from stokes.mesh.drivers.refine_entries import body_file
+    from stokes.mesh.refinements import refuse_shapes
+
+    regions = tuple(getattr(snap, "refinement_regions", ()) or ())
+    refuse_shapes(regions, str(snap.mesher))
+    finer = ("taper", "body", "slab", "edges", "solution", "directional")
+    if not any(r["shape"] in finer for r in regions):
+        return snap, False
+    tree = project if project is not None else session.require_project()
+    files = dict(snap.stl_files)
+    for region in regions:
+        if region["shape"] != "body":
+            continue
+        part = tree.find(region["body"])
+        mesh = GeometryStore.of(session).mesh(region["body"])
+        if mesh is None or part is None:
+            raise MeshInvalid(
+                "the body to refine inside has no surface yet; wait for it to be built",
+                details={"code": "mesh.invalid", "refinement": region["node"]},
+            )
+        points, triangles, _faces = _arrays(mesh)
+        solid = Solid(str(region["name"]), np.asarray(points, dtype=np.float32)[triangles])
+        files[f"constant/geometry/{body_file(region)}"] = ascii_stl_text(solid)
+    return dataclasses.replace(snap, stl_files=files), True
+
+
+def _built_for(  # noqa: PLR0911 - one return per kind of mesher
+    session: Session, settings: Node, *, project: Project | None = None
+) -> Any:
+    """The record the configured mesher's driver reads.
 
     A `MeshSnapshot` describes six box sides, which is all blockMesh can mesh; snappyHexMesh follows
     the part's own surfaces and needs `SnappySnapshot` instead. Choosing between them here means the
@@ -294,7 +651,7 @@ def snapshot_for(session: Session, settings: Node, *, project: Project | None = 
     reads the copy, never the live tree a command may be changing. ``settings`` must be the copy's
     node then. None reads the session's own project, as before.
     """
-    from stokes.mesh.model import CFMESH_MESHERS, GMSH_MESHERS
+    from stokes.mesh.model import CFMESH_MESHERS, FILL_MESHERS, GMSH_MESHERS
     from stokes.model import registry
 
     mesher = str(_params(settings, registry)["mesher"])
@@ -314,12 +671,56 @@ def snapshot_for(session: Session, settings: Node, *, project: Project | None = 
             built = build_snappy_snapshot(session, settings, **extra)
         return inner_zones.with_inner_zones(session, tree, built)  # ADR-0057
     inner_zones.refuse_for(project if project is not None else session.require_project(), mesher)
+    if mesher == "structured":
+        tree = project if project is not None else session.require_project()
+        built = build_cfmesh_snapshot(session, settings, mesher, **extra)
+        return inner_zones.with_inner_zones(session, tree, built)
     if mesher in CFMESH_MESHERS:
+        from stokes.mesh.conjugate import meshes_regions
+
+        own = _params(settings, registry)
+        tree = project if project is not None else session.require_project()
+        several = own["separate_bodies"] is True or own["shared_faces"] is True
+        if meshes_regions(mesher, str(own["domain"]), tree, apart=several):
+            from stokes.mesh.apart import as_one, build_apart_snapshot
+
+            snap = build_apart_snapshot(session, settings, mesher, project=tree)
+            return as_one(snap, tree) if own["shared_faces"] is True else snap
         return build_cfmesh_snapshot(session, settings, mesher, **extra)
+    if mesher == "file":
+        from stokes.mesh.from_file import build_file_snapshot
+
+        return build_file_snapshot(session, settings, **extra)
     refuse_for(project if project is not None else session.require_project(), mesher)
     if mesher in GMSH_MESHERS:
         return build_gmsh_snapshot(session, settings, mesher, **extra)
+    if mesher in FILL_MESHERS:
+        from stokes.mesh.apart import as_one, build_apart_snapshot
+        from stokes.mesh.conjugate import meshes_regions
+
+        own = _params(settings, registry)
+        tree = project if project is not None else session.require_project()
+        if own["separate_bodies"] is True and own["shared_faces"] is not True:
+            raise MeshInvalid(
+                "bodies filled from a surface mesh always share their faces: switch shared_faces "
+                "on instead of separate_bodies",
+                details={"code": "mesh.control_unsupported", "mesher": mesher},
+            )
+        several = own["shared_faces"] is True
+        if meshes_regions(mesher, str(own["domain"]), tree, apart=several):
+            return as_one(build_apart_snapshot(session, settings, mesher, project=tree), tree)
+        return build_cfmesh_snapshot(session, settings, mesher, **extra)
     return build_snapshot(session, settings, **extra)
+
+
+def in_3d(settings: Node) -> Node:
+    """A copy of the settings with 2D off: a swept 2D mesh is its body's outline and one layer, so
+    its surfaces are read as any other body's."""
+    import copy
+
+    single = copy.copy(settings)
+    single.params = {**settings.params, "two_d": "off"}
+    return single
 
 
 def build_gmsh_snapshot(
@@ -348,7 +749,12 @@ def build_gmsh_snapshot(
 
 
 def build_cfmesh_snapshot(
-    session: Session, settings: Node, mesher: str, *, project: Project | None = None
+    session: Session,
+    settings: Node,
+    mesher: str,
+    *,
+    project: Project | None = None,
+    regions: tuple[dict[str, Any], ...] | None = None,
 ) -> Any:
     """The snappy record, re-labelled for a cfMesh mesher and with its surfaces joined (ADR-0032).
 
@@ -375,7 +781,15 @@ def build_cfmesh_snapshot(
             details={"code": "mesh.domain_unsupported", "mesher": mesher, "domain": domain},
         )
     extra: dict[str, Any] = {} if project is None else {"project": project}
+    if regions is not None:
+        extra["regions"] = regions
+    two = swept_two_d(_params(settings, registry), mesher)
+    if two is not None:
+        settings = in_3d(settings)
     snap = build_snappy_snapshot(session, settings, **extra)
+    if two is not None:
+        refuse_reserved([s.name for s in snap.surfaces])
+        snap = dataclasses.replace(snap, two_d=across(two, snap.domain_bbox))
     joined = "".join(
         text
         for surface in snap.surfaces
@@ -385,7 +799,11 @@ def build_cfmesh_snapshot(
 
 
 def build_snappy_snapshot(  # noqa: PLR0915 - one read, in order
-    session: Session, settings: Node, *, project: Project | None = None
+    session: Session,
+    settings: Node,
+    *,
+    project: Project | None = None,
+    regions: tuple[dict[str, Any], ...] | None = None,
 ) -> Any:
     """Read the tree and the geometry store into a `SnappySnapshot`. Writes nothing.
 
@@ -410,7 +828,7 @@ def build_snappy_snapshot(  # noqa: PLR0915 - one read, in order
     Returns a `SnappySnapshot`; typed `Any` because importing the driver here would pull the
     dictionary machinery into `import stokes.mesh.snapshot`, which the API budget cares about.
     """
-    from stokes.geometry.inside import inside_point_or_coarse
+    from stokes.geometry.inside import deepest_point, inside_point_or_coarse
     from stokes.geometry.store import GeometryStore
     from stokes.mesh.drivers.snappy import (
         CELLS_BETWEEN_LEVELS,
@@ -551,7 +969,10 @@ def build_snappy_snapshot(  # noqa: PLR0915 - one read, in order
     breathing = max(0.05 * extent, 2.0 * base_size)
     grown = _aligned_box(part_bbox, breathing if inside else (margin or 5.0), base_size)
 
-    found = inside_point_or_coarse(positions, indices, grown, outside=not inside)
+    if inside and own.get("surface_step") in ("wrap", "clean"):
+        found = deepest_point(positions, indices, part_bbox)
+    else:
+        found = inside_point_or_coarse(positions, indices, grown, outside=not inside)
     point = found.point
     if point is None:
         where = "inside" if inside else "outside"
@@ -608,6 +1029,9 @@ def build_snappy_snapshot(  # noqa: PLR0915 - one read, in order
         # only when a count is above zero.
         layer_counts=layer_counts,
         layer_settings=_layer_settings(own),
+        outer_box=_outer_box(positions, indices, face_ids, surfaces, tag_faces)
+        if str(own.get("mesher")) == "filled"
+        else (),
         # **The sizing inputs the estimate re-resolves under** (brief M-503): per surface, the
         # boundary and body sizes the precedence used, so trying a new base or surface size
         # re-resolves every surface honestly instead of scaling the old targets.
@@ -622,7 +1046,9 @@ def build_snappy_snapshot(  # noqa: PLR0915 - one read, in order
         surface_triangles=surface_triangles,
         surface_faces=surface_faces,
         two_d=two_d,
-        refinement_regions=region_records(project, base_size, tuple(s.name for s in surfaces)),
+        refinement_regions=regions
+        if regions is not None
+        else region_records(project, base_size, tuple(s.name for s in surfaces)),
         # Tag name -> the boundary node that references it, which is what `derives_from` records.
         side_tags=tag_ids,
         # **No tag is "unmapped" for snappy**: blockMesh maps a tag only when its faces lie on a box
@@ -910,6 +1336,50 @@ def _snappy_surfaces(
     return tuple(surfaces), files
 
 
+def _claims(
+    ids: Any, surfaces: tuple[Any, ...], tag_faces: dict[str, set[int]]
+) -> Iterator[tuple[Any, set[int], Any]]:  # Any: arrays, the drivers' Surface
+    """Each surface that has faces, the CAD faces it holds, and its triangles' numbers."""
+    import numpy as np
+
+    claimed: set[int] = set()
+    all_faces = {int(i) for i in np.unique(ids)}
+    for surface in surfaces:
+        if surface.name == "unassigned":
+            wanted = all_faces - claimed
+        else:
+            wanted = set(tag_faces.get(surface.name, set())) - claimed
+        if not wanted:
+            # **No faces means no file**, and a surface with no file must not be declared. The
+            # caller builds the surface list and the files from the same faces, so the two agree;
+            # `_validate` refuses a mismatch rather than letting `surfaceFeatures` fail on the host.
+            continue
+        claimed |= wanted
+        # `np.isin` rather than a Python loop: a flange can carry tens of thousands of faces and
+        # `isin` is the whole reason numpy is on this path.
+        rows = np.flatnonzero(np.isin(ids, np.fromiter(wanted, dtype=ids.dtype)))
+        if rows.size:
+            yield surface, wanted, rows
+
+
+def _outer_box(
+    positions: Any,
+    indices: Any,
+    face_ids: Any,
+    surfaces: tuple[Any, ...],
+    tag_faces: dict[str, set[int]],
+) -> tuple[str, ...]:
+    """The boundaries that are a square box round everything else, or ()."""
+    import numpy as np
+
+    from stokes.mesh.outer_box import sides_of_box
+
+    points = np.asarray(positions, dtype=np.float64).reshape(-1, 3)
+    tri = np.asarray(indices).reshape(-1, 3)
+    claims = _claims(np.asarray(face_ids).reshape(-1), surfaces, tag_faces)
+    return sides_of_box({str(s.name): points[tri[rows]] for s, _, rows in claims})
+
+
 def _snappy_stl(
     positions: Any,
     indices: Any,
@@ -949,24 +1419,7 @@ def _snappy_stl(
     out: dict[str, str] = {}
     counts: dict[str, int] = {}
     face_counts: dict[str, int] = {}
-    claimed: set[int] = set()
-    all_faces = {int(i) for i in np.unique(ids)}
-    for surface in surfaces:
-        if surface.name == "unassigned":
-            wanted = all_faces - claimed
-        else:
-            wanted = set(tag_faces.get(surface.name, set())) - claimed
-        if not wanted:
-            # **No faces means no file**, and a surface with no file must not be declared. The
-            # caller builds the surface list and this dict from the same faces, so the two agree;
-            # `_validate` refuses a mismatch rather than letting `surfaceFeatures` fail on the host.
-            continue
-        claimed |= wanted
-        # `np.isin` rather than a Python loop: a flange can carry tens of thousands of faces and
-        # `isin` is the whole reason numpy is on this path.
-        rows = np.flatnonzero(np.isin(ids, np.fromiter(wanted, dtype=ids.dtype)))
-        if rows.size == 0:
-            continue
+    for surface, wanted, rows in _claims(ids, surfaces, tag_faces):
         corners = np.asarray(positions)[tri[rows]].astype("float32")
         size = ascii_stl_size(len(rows))
         if size > MAX_STAGED_BYTES:
@@ -1290,6 +1743,12 @@ def _params(settings: Node, registry: Any) -> dict[str, Any]:
     spec = registry.get("mesh_settings")
     out: dict[str, Any] = {}
     for param in spec.params:
+        if param.kind == "vector":  # stored as its three components
+            parts = [settings.params.get(f"{param.name}.{axis}") for axis in "xyz"]
+            plain = [getattr(part, "value", part) for part in parts]
+            start = zip(plain, param.default, strict=True)
+            out[param.name] = [zero if part is None else part for part, zero in start]
+            continue
         value = settings.params.get(param.name)
         unwrapped = getattr(value, "value", value)
         out[param.name] = param.default if unwrapped is None else unwrapped
@@ -1654,7 +2113,8 @@ def _tag_faces(
                 stale = True
         if stale:
             raise MeshInvalid(
-                f"the tag {name!r} was picked on an older version of the part; run tag.rematch",
+                f"the faces of {name!r} were picked on an earlier version of the part: match "
+                "them again (Boundaries > Match again, or tag.rematch)",
                 details={"code": "mesh.stale_tag", "tag": name},
             )
         tag_kinds[name] = _kind_of(project, str(node.id))

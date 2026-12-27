@@ -6,6 +6,7 @@
   gap: 6px;
   min-width: 0;
   height: 28px;
+  min-height: 28px; /* `flex: 1` squeezed it to its text in a column */
   padding: 0 8px 0 10px;
   border: 1px solid var(--panel-border);
   border-radius: var(--radius-sm);
@@ -126,30 +127,73 @@
   border-radius: 3px;
 }
 .colormap-picker {
-  width: 280px;
+  width: 320px;
 }
-/* The list of sixteen maps fits a laptop screen and scrolls past that. */
+/* Every map at once, two to a row, on a laptop screen; it scrolls past that. */
 .colormap-picker .field-picker-list {
-  max-height: min(440px, 60vh);
+  max-height: min(560px, 72vh);
+}
+.colormap-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+}
+.colormap-card,
+.colormap-auto {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.colormap-card:hover,
+.colormap-auto:hover {
+  background: var(--hover);
+}
+.colormap-card[aria-selected="true"],
+.colormap-auto[aria-selected="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+/* What Automatic draws now: marked, not chosen. */
+.colormap-card[data-current] {
+  border-color: var(--panel-border-strong);
+}
+.colormap-card .colormap-strip {
+  flex: 0 0 14px;
+  width: 100%;
+  height: 14px;
+}
+.colormap-name {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.colormap-auto {
+  flex-direction: row;
+  align-items: baseline;
+  justify-content: space-between;
+  width: 100%;
+  margin-bottom: 4px;
+}
+.colormap-auto-title {
+  font-weight: 600;
+}
+.colormap-auto-note,
+.colormap-auto-tag {
+  color: var(--text-muted);
+  font-size: 11px;
 }
 .colormap-cvd {
   display: inline-flex;
   color: var(--text-faint);
-}
-.colormap-row[aria-selected="true"] .colormap-cvd {
-  color: var(--accent-ink);
-}
-.colormap-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.colormap-row .colormap-strip {
-  flex-basis: 96px;
-  height: 12px;
-}
-.colormap-row .field-picker-label {
-  flex: 1;
 }
 .colormap-reverse {
   padding: 6px 8px 2px;

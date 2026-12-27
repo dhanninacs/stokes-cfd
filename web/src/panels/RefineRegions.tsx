@@ -68,6 +68,19 @@ export default function RefineRegions({ mesher, disabled }: { mesher: string; di
     return out;
   }, [tree]);
 
+  // The parts that are not meshed themselves: one drawn only to refine inside it.
+  const bodies = useMemo(() => {
+    const out: { id: string; name: string }[] = [];
+    let meshed = "";
+    const visit = (node: NonNullable<typeof tree>): void => {
+      if (node.type === "mesh_settings" && typeof node.params.domain_part === "string") meshed = node.params.domain_part;
+      if (node.type === "part") out.push({ id: node.id, name: node.name });
+      for (const child of node.children ?? []) visit(child);
+    };
+    if (tree !== null) visit(tree);
+    return out.filter((part) => part.id !== meshed);
+  }, [tree]);
+
   const run = async (method: string, params: Record<string, unknown>): Promise<unknown> => {
     if (busy) return null;
     setBusy(true);
@@ -93,12 +106,19 @@ export default function RefineRegions({ mesher, disabled }: { mesher: string; di
   };
 
   const items: MenuItemSpec[] = [
-    ...(["box", "sphere", "cylinder"] as const).map((shape) => ({
+    ...(["box", "sphere", "cylinder", "taper", "slab", "directional"] as const).map((shape) => ({
       id: shape,
       label: SHAPE_LABELS[shape],
       disabled: shapeRefusal(mesher, shape) !== "",
       description: shapeRefusal(mesher, shape) || "Placed on the picked faces, or in the middle of the body",
       onSelect: () => addVolume(shape),
+    })),
+    ...bodies.map(({ id, name }) => ({
+      id: `body-${id}`,
+      label: `Inside ${name}`,
+      disabled: shapeRefusal(mesher, "body") !== "",
+      description: shapeRefusal(mesher, "body") || `Smaller cells everywhere inside ${name}`,
+      onSelect: () => void add({ shape: "body", body: id }),
     })),
     ...boundaries.map(({ tag, name }) => ({
       id: `near-${tag}`,
@@ -106,6 +126,13 @@ export default function RefineRegions({ mesher, disabled }: { mesher: string; di
       disabled: shapeRefusal(mesher, "near") !== "",
       description: shapeRefusal(mesher, "near") || `Smaller cells within a distance of ${name}`,
       onSelect: () => void add({ shape: "near", tag }),
+    })),
+    ...boundaries.map(({ tag, name }) => ({
+      id: `edges-${tag}`,
+      label: `Edges of ${name}`,
+      disabled: shapeRefusal(mesher, "edges") !== "",
+      description: shapeRefusal(mesher, "edges") || `Smaller cells along the edges of ${name}`,
+      onSelect: () => void add({ shape: "edges", tag }),
     })),
   ];
 
@@ -174,7 +201,7 @@ function RegionRow({ row, mesher, open, disabled, onToggle, onRemove }: { row: R
           <ChevronRight size={13} className="results-section-chevron" aria-hidden="true" />
           <span className="results-section-title">{row.name}</span>
           <span className="results-section-summary">
-            {row.shape === "near" ? row.tagName : SHAPE_LABELS[row.shape]} · {formatMm(mesher === "snappy" ? row.achieved : row.cellSize)}
+            {row.shape === "near" ? row.tagName : row.shape === "edges" ? `Edges of ${row.tagName}` : SHAPE_LABELS[row.shape]} · {formatMm(mesher === "snappy" ? row.achieved : row.cellSize)}
           </span>
         </button>
         <IconButton label={`Remove ${row.name}`} disabled={disabled} onClick={onRemove}>

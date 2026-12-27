@@ -249,7 +249,8 @@ async function write(method: string, params: Record<string, unknown>, optimistic
   }
   writesInFlight++;
   try {
-    return await useStore.getState().execute(method, params, { silent });
+    // The layout is bookkeeping of the window, not a step of the model: it stays out of the console unless it fails.
+    return await useStore.getState().execute(method, params, { silent, quiet: true });
   } catch {
     return null; // execute has logged it (and, unless silent, shown a toast); the refetch reverts
   } finally {

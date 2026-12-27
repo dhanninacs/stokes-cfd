@@ -5,7 +5,8 @@
   flex-direction: column;
   min-height: 0;
   flex: none;
-  background: var(--panel-bg, var(--surface, #fff));
+  /* The theme's solid panel colour: the old tokens here were never defined, so the column was white under light text in the dark theme. */
+  background: var(--panel-solid);
   border-left: 1px solid var(--panel-border);
 }
 .assistant-dock .assistant-panel {

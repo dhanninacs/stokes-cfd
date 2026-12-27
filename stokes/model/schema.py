@@ -271,20 +271,19 @@ def validate_absorption(_node: object, value: Any) -> Any:  # Any: stored value
 
 
 def validate_layer_count(node: Node, value: Any) -> Any:  # Any: JSON
-    """A ``validate`` hook bounding a layer count to **0..10** (brief M-504; review R13b uses the
-    same range for the settings' default, not 0..20).
+    """A ``validate`` hook bounding a layer count to **0..50** (10 until ADR-0070, which measured
+    50 layers in a mesh that passes `checkMesh`).
 
-    Ten is already a silly count for hex layers grown by an expansion ratio, and the field
-    accepts `null` (the empty = inherit state), which passes through untouched: the hook sees
-    only stored values.
+    The field accepts `null` (the empty = inherit state), which passes through untouched: the hook
+    sees only stored values.
     """
     if value is None:
         return value
     if isinstance(value, bool) or not isinstance(value, int):
         raise ValidationError(f"the layer count of {node.path} expects an integer; got {value!r}")
-    if not 0 <= value <= 10:
+    if not 0 <= value <= 50:
         raise ValidationError(
-            f"the layer count of {node.path} must be between 0 and 10; got {value}"
+            f"the layer count of {node.path} must be between 0 and 50; got {value}"
         )
     return value
 
@@ -647,6 +646,18 @@ def register_builtin_types(target: NodeTypeRegistry) -> None:
                 # **No default on purpose**: the parameter's absence is the empty state, and
                 # `parameter.set` with null clears such a parameter back to it.
                 ParamSpec(
+                    "surface_detail",
+                    "enum",
+                    label="Surface detail",
+                    default="standard",
+                    choices=("standard", "fine", "finest"),
+                    doc=(
+                        "How finely the curved faces are cut into the triangles that are shown "
+                        "and meshed: about 60, 120 or 240 round a circle. Finer when cells are "
+                        "smaller than those flats."
+                    ),
+                ),
+                ParamSpec(
                     "mesh_size",
                     "quantity",
                     label="Mesh size",
@@ -656,6 +667,27 @@ def register_builtin_types(target: NodeTypeRegistry) -> None:
                         "size, else the mesh settings' surface size (when set), else the "
                         "wall/other rule - a wall gets half the base size, any other face "
                         "the base size."
+                    ),
+                ),
+                ParamSpec(
+                    "body_mesher",
+                    "enum",
+                    label="Own mesher",
+                    default="same",
+                    choices=("same", "cfmesh", "cfmesh_tet", "cfmesh_poly", "swept"),
+                    doc=(
+                        "With each body meshed on its own (separate_bodies): the type of mesh "
+                        "for this one, or same as the mesh settings."
+                    ),
+                ),
+                ParamSpec(
+                    "body_base_size",
+                    "quantity",
+                    label="Own base size",
+                    dimension="length",
+                    doc=(
+                        "With each body meshed on its own (separate_bodies): the largest cell in "
+                        "this one; empty takes the mesh settings' base size."
                     ),
                 ),
                 ParamSpec(

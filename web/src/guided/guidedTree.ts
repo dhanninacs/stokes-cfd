@@ -12,6 +12,8 @@
  */
 import type { NodeSummary, UncoveredAnswer } from "../api/types";
 import { roleOf, type Role } from "../panels/meshTaskPages/bodiesModel";
+import { isOperationNode, operationReads } from "../panels/bodySteps";
+import { isModellingOperation } from "../state/implicitFields";
 import { KIND_WORDS, inlineValueOf, rowWords, type InlineValue } from "../setup/basicSets";
 
 /** One body of the project, with the role it has for the mesh. */
@@ -90,11 +92,16 @@ export function readBodies(tree: NodeSummary | null): Body[] {
   // a sketch before its rotation; ADR-0035). The server hides it and takes it out of the simulation
   // when the operation is made, so it is not a body of its own to say the role of. Imported and
   // B-rep parts are listed whatever their state: a user who left one out can bring it back here.
+  // A solid that a modelling operation read is such a step too (ADR-0065): the filleted body replaces it.
+  const consumed = new Set<string>();
+  visit(find(tree, "/geometry"), (node) => {
+    if (isOperationNode(node) && isModellingOperation(node.type)) for (const id of operationReads(node)) consumed.add(id);
+  });
   const regions = bodyRegions(tree);
   const out: Body[] = [];
   visit(find(tree, "/geometry"), (node) => {
     if (node.type !== "part") return;
-    const step = node.params.family === "implicit" && node.params.visible === false && node.params.simulate === false;
+    const step = (node.params.family === "implicit" || consumed.has(node.id)) && node.params.visible === false && node.params.simulate === false;
     if (step) return;
     const region = regions.get(node.id);
     let role = roleOf(node, domainPart, enclosure);

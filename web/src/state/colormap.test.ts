@@ -5,6 +5,7 @@ import {
   COLORMAP_IDS,
   bandColor,
   colorAt,
+  autoMap,
   colorAtIn,
   colormapOf,
   fraction,
@@ -97,8 +98,8 @@ describe("steppedGradientCss", () => {
 describe("the registry", () => {
   const ids = Object.keys(COLORMAPS) as ColormapId[];
 
-  it("lists the sixteen maps, the default first, and the menu order names every one", () => {
-    expect([...ids].sort()).toEqual(["aurora", "bluered", "cividis", "coolwarm", "ember", "greys", "iceburn", "inferno", "magma", "mako", "ocean", "plasma", "rocket", "spectral", "turbo", "viridis"]);
+  it("lists the seventeen maps, the default first, and the menu order names every one", () => {
+    expect([...ids].sort()).toEqual(["aurora", "bluered", "cividis", "coolwarm", "eclipse", "ember", "greys", "iceburn", "inferno", "magma", "mako", "ocean", "plasma", "rocket", "spectral", "turbo", "viridis"]);
     expect([...COLORMAP_IDS].sort()).toEqual([...ids].sort());
     expect(COLORMAP_IDS[0]).toBe("viridis");
   });
@@ -127,7 +128,7 @@ describe("the registry", () => {
   });
 
   it("marks the diverging maps, and only those", () => {
-    expect(ids.filter((id) => COLORMAPS[id].diverging).sort()).toEqual(["bluered", "coolwarm", "iceburn", "spectral"]);
+    expect(ids.filter((id) => COLORMAPS[id].diverging).sort()).toEqual(["bluered", "coolwarm", "eclipse", "iceburn", "spectral"]);
   });
 
   it("lists every sequential map before every diverging one, and marks the colour-blind-safe ones", () => {
@@ -137,13 +138,30 @@ describe("the registry", () => {
     expect(COLORMAPS.turbo.cvdSafe).toBeUndefined();
   });
 
-  it("copies the old viewer's stop colours for the four bespoke maps", () => {
-    expect(COLORMAPS.aurora.stops[0]).toEqual([0x0b, 0x0d, 0x3a]);
-    expect(COLORMAPS.aurora.stops).toHaveLength(5);
-    expect(COLORMAPS.ember.stops).toHaveLength(6);
-    expect(COLORMAPS.ember.stops[5]).toEqual([0xfc, 0xe9, 0x6b]);
-    expect(COLORMAPS.ocean.stops[4]).toEqual([0xea, 0xfc, 0xff]);
-    expect(COLORMAPS.iceburn.stops[2]).toEqual([0xf1, 0xfa, 0xee]);
+  it("spaces the house maps evenly to the eye, so one step of value looks the same size anywhere", () => {
+    // OKLab: equal distances are close to equal perceived differences.
+    const oklab = (c: readonly number[]): [number, number, number] => {
+      const [r, g, b] = c.map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)) as [number, number, number];
+      const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+      const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+      const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+      return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s];
+    };
+    for (const id of ["aurora", "ember", "ocean", "iceburn", "eclipse"] as const) {
+      const lab = COLORMAPS[id].stops.map(oklab);
+      const steps = lab.slice(1).map((c, i) => Math.hypot(c[0] - lab[i]![0], c[1] - lab[i]![1], c[2] - lab[i]![2]));
+      const mean = steps.reduce((a, b) => a + b, 0) / steps.length;
+      for (const step of steps) expect(Math.abs(step / mean - 1), id).toBeLessThan(0.2);
+    }
+  });
+
+  it("gives each kind of quantity its own map while none is chosen", () => {
+    const of = (names: string[]) => names.map(autoMap);
+    expect(of(["U_mag", "speed", "UMean_mag"])).toEqual(["aurora", "aurora", "aurora"]);
+    expect(of(["U_x", "Uy", "p", "p_rgh", "pressure"])).toEqual(["iceburn", "iceburn", "iceburn", "iceburn", "iceburn"]);
+    expect(of(["T", "temperature", "k", "omega", "alpha.water", "wallShearStress_mag"])).toEqual(["ember", "ember", "plasma", "plasma", "ocean", "rocket"]);
+    expect(of(["yPlus", "none", ""])).toEqual(["viridis", "viridis", "viridis"]);
+    expect(autoMap(undefined)).toBe("viridis");
   });
 
   it("falls back to viridis for an unknown or missing id instead of failing", () => {

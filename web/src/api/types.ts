@@ -116,6 +116,8 @@ export interface ProjectInfo {
   nodes: number;
   can_undo: boolean;
   can_redo: boolean;
+  /** Whether an MCP agent has changed the project (`history.undo_agent` can take it back). */
+  agent_changes?: boolean;
   /**
    * Whether the project has changes that are not on disk.
    *

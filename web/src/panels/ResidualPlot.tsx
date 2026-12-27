@@ -1,6 +1,6 @@
 /**
  * The residual chart of a run (T-217): a lightweight SVG, a log y axis in whole decades, one line per
- * field (the `--series-1..4` tokens, cyclic), a legend that switches a field off, and a dashed line at
+ * field (the `--series-1..8` tokens, cyclic), a legend that switches a field off, and a dashed line at
  * the convergence target (`solver_settings.residual_target`). The geometry is `state/residualChart.ts`
  * (tested); this file measures its box, asks for the paths and draws them.
  *
@@ -16,6 +16,7 @@ import PlotSave from "./PlotSave";
 import { residualCsv } from "./plotCsv";
 import { useFrameValue } from "./useFrameValue";
 import "./runPanel.css";
+import { SERIES_COUNT } from "./seriesColours";
 
 /** The fields the reader switched off. Module level, so a tab switch or a new run does not bring them back. */
 const hiddenFields = new Set<string>();
@@ -64,7 +65,7 @@ export default function ResidualPlot({ series, target: steadyTarget, fill = fals
 
   // Against what the chart is drawn: the physical time when it has one, else the iteration.
   const csv = () => residualCsv(model.xLabel === "iteration" ? drawn : { ...drawn, iterations: seriesTimes(drawn) ?? drawn.iterations }, model.xLabel);
-  const legend = drawn.fields.map((f, index) => ({ name: residualLabel(f.name), colour: `var(--series-${(index % 4) + 1})` })).filter((_, i) => !hiddenFields.has(drawn.fields[i]!.name));
+  const legend = drawn.fields.map((f, index) => ({ name: residualLabel(f.name), colour: `var(--series-${(index % SERIES_COUNT) + 1})` })).filter((_, i) => !hiddenFields.has(drawn.fields[i]!.name));
 
   return (
     <div className={`run-chart-box ${fill ? "" : "in-panel"}`} data-ws="run-chart">
@@ -73,7 +74,7 @@ export default function ResidualPlot({ series, target: steadyTarget, fill = fals
         {drawn.fields.map((f, index) => (
           <li key={f.name}>
             <button type="button" aria-pressed={!hiddenFields.has(f.name)} title={hiddenFields.has(f.name) ? `Show ${residualLabel(f.name)}` : `Hide ${residualLabel(f.name)}`} onClick={() => toggle(f.name)}>
-              <span className={`run-swatch s${index % 4}`} aria-hidden="true" />
+              <span className={`run-swatch s${index % SERIES_COUNT}`} aria-hidden="true" />
               {residualLabel(f.name)}
             </button>
           </li>
@@ -102,9 +103,9 @@ export default function ResidualPlot({ series, target: steadyTarget, fill = fals
           </text>
           {model.lines.map((line) => (
             <g key={line.name}>
-              {line.d !== "" && <path className={`res-line s${line.index % 4}`} d={line.d} />}
+              {line.d !== "" && <path className={`res-line s${line.index % SERIES_COUNT}`} d={line.d} />}
               {line.dots.map((p, i) => (
-                <circle key={i} className={`res-dot s${line.index % 4}`} cx={p.x} cy={p.y} r={2} />
+                <circle key={i} className={`res-dot s${line.index % SERIES_COUNT}`} cx={p.x} cy={p.y} r={2} />
               ))}
             </g>
           ))}

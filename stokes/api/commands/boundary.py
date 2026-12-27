@@ -551,6 +551,7 @@ def _link_partner(
 
 @command(
     "boundary.assign",
+    primary=True,  # a step a case is built from
     params=(
         ParamDef("target", "any", description=TARGET_HELP),
         ParamDef("kind", "string", description="A condition kind id (boundary.kinds)."),

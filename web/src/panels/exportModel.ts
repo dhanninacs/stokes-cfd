@@ -21,7 +21,7 @@
 import { bandColor, colorAtIn, colormapOf, fractionIn, type ColormapId } from "../state/colormap";
 import type { RunFields } from "./resultsApi";
 import { NO_FIELD, fieldTitle, fieldUnits, isLocked, rangeForField, type Range, type ResultsView } from "./fieldsModel";
-import { legendLabels, legendOf, rangeModeOf, type LegendPlacement, type LegendView } from "./legendModel";
+import { legendMarks, legendOf, rangeModeOf, type LegendPlacement, type LegendView } from "./legendModel";
 import type { SliceSpec } from "./sliceModel";
 
 // ---------------------------------------------------------------------------------------------- settings
@@ -60,9 +60,6 @@ export const MAX_SIDE = 16384;
  * 1500 x 900 window is 21.6 M and is unaffected).
  */
 export const MAX_PIXELS = 33_000_000;
-
-/** Ticks on the export's legend: the acceptance (plan §5, item 1) asks for six, one more than the live legend draws. */
-export const EXPORT_TICKS = 6;
 
 function oneOf<T extends string | number>(value: unknown, allowed: readonly T[], fallback: T): T {
   return (allowed as readonly unknown[]).includes(value) ? (value as T) : fallback;
@@ -275,7 +272,8 @@ export interface Sidecar {
     field: { name: string; title: string; units: string };
     /** The range the colours span; `locked` says it was fixed by the user, not the run's own. */
     range: { min: number; max: number; locked: boolean } | null;
-    map: ColormapId;
+    /** `auto`: the map follows the field (`autoMap`). */
+    map: ColormapId | "auto";
     reverse: boolean;
     bands: number;
     looks: {
@@ -318,7 +316,7 @@ export function buildSidecar(view: ExportView, camera: ExportCamera, settings: E
       },
       field: { name, title: colouring ? fieldTitle(view.data, name) : "", units: colouring ? fieldUnits(view.data, name) : "" },
       range: range === null ? null : { min: range.min, max: range.max, locked: isLocked(view.view) },
-      map: look.map,
+      map: look.auto ? "auto" : look.map,
       reverse: look.reverse,
       bands: look.bands,
       looks: {
@@ -514,7 +512,9 @@ export interface LayoutInput {
   legend: boolean;
   /** The legend's heading (field title with units). */
   legendTitle: string;
-  /** Tick text, highest first, as `legendLabels` gives it. */
+  /** Where each label stands on the bar, 0 low to 1 high, in the order of `labels`; evenly spread when left out. */
+  labelsAt?: readonly number[];
+  /** Tick text, highest first, as `legendMarks` gives it. */
   labels: readonly string[];
   title: string;
   scaleBar: boolean;
@@ -556,6 +556,7 @@ export function exportLayout(input: LayoutInput): ExportLayout {
       : { box: titleBox, text: titleText, x: width / 2, y: titleH / 2, maxWidth: width - 2 * pad };
 
   const labels = input.labels;
+  const placeOfLabel = (i: number) => input.labelsAt?.[i] ?? 1 - i / (labels.length - 1);
   const drawLegend = input.legend && labels.length >= 2;
   const labelW = labels.reduce((w, t) => Math.max(w, textWidth(t, fonts.label)), 0);
   const headingW = textWidth(input.legendTitle, fonts.legendTitle);
@@ -572,8 +573,7 @@ export function exportLayout(input: LayoutInput): ExportLayout {
     const barW = Math.round(clamp(width * 0.6, 1, width - 2 * pad));
     const bar: Rect = { x: Math.round((width - barW) / 2), y: box.y + pad + headingH, w: barW, h: barThickness };
     // Highest first in `labels`; a horizontal bar reads low to high, left to right.
-    const lowToHigh = [...labels].reverse();
-    const ticks = lowToHigh.map((text, i) => ({ text, x: bar.x + (bar.w * i) / (lowToHigh.length - 1), y: bar.y + bar.h + gap }));
+    const ticks = labels.map((text, i) => ({ text, x: bar.x + bar.w * placeOfLabel(i), y: bar.y + bar.h + gap })).reverse();
     legend = { box, panel: false, vertical: false, bar, title: { text: input.legendTitle, x: bar.x, y: box.y + pad + headingH / 2, maxWidth: bar.w }, ticks };
   } else if (drawLegend) {
     const inner = Math.max(barThickness + gap + labelW, headingW);
@@ -588,7 +588,7 @@ export function exportLayout(input: LayoutInput): ExportLayout {
       : Math.round(Math.max(1, Math.min(box.h * 0.6, box.h - 2 * pad - headingH - Math.round(fonts.label))));
     if (floating) box.h = pad + headingH + barH + Math.round(fonts.label) + pad;
     const bar: Rect = { x: box.x + pad, y: box.y + pad + headingH + Math.round(fonts.label / 2), w: barThickness, h: barH };
-    const ticks = labels.map((text, i) => ({ text, x: bar.x + bar.w + gap, y: bar.y + (bar.h * i) / (labels.length - 1) }));
+    const ticks = labels.map((text, i) => ({ text, x: bar.x + bar.w + gap, y: bar.y + bar.h * (1 - placeOfLabel(i)) }));
     legend = { box, panel: floating, vertical: true, bar, title: { text: input.legendTitle, x: bar.x, y: box.y + pad + headingH / 2, maxWidth: stripW - 2 * pad }, ticks };
   }
 
@@ -596,10 +596,11 @@ export function exportLayout(input: LayoutInput): ExportLayout {
   return { width, height, render, legend, title, scaleBar, fonts, barThickness, pad, gap };
 }
 
-/** The layout's input for a view, a size and the settings: six ticks in the view's own format, the field's title for the heading, and no legend without a range. */
+/** The layout's input for a view, a size and the settings: the legend's own labels, the field's title for the heading, and no legend without a range. */
 export function layoutInputOf(view: ExportView, settings: ExportSettings, pixels: ExportPixels): LayoutInput {
   const range = exportRange(view);
   const colouring = range !== null && view.data !== null;
+  const marks = range === null ? [] : legendMarks(range, view.view);
   return {
     width: pixels.w,
     height: pixels.h,
@@ -607,7 +608,8 @@ export function layoutInputOf(view: ExportView, settings: ExportSettings, pixels
     placement: legendOf(view.view).placement,
     legend: settings.legend && colouring,
     legendTitle: colouring ? fieldTitle(view.data, view.view.field) : "",
-    labels: range === null ? [] : legendLabels(range, view.view, EXPORT_TICKS),
+    labels: marks.map((m) => m.text),
+    labelsAt: marks.map((m) => m.at),
     title: settings.title,
     scaleBar: settings.scaleBar,
   };

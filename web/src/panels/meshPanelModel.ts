@@ -161,8 +161,15 @@ export const MESHER_STEPS: Readonly<Record<string, readonly string[]>> = {
   // A planar symmetry face is flattened and its type set back (stokes/mesh/drivers/cfmesh.py).
   cfmesh_poly: ["pMesh", "improveSymmetryPlanes", "symmetryType", "checkMesh"],
   polyhex: ["cartesianMesh", "polyDualMesh", "checkMesh"],
+  // The outline drawn, meshed in the plane and carried through (ADR-0070).
+  // One grid, made by the tool in one step.
+  structured: ["checkTools", "structuredMesh", "checkMesh"],
+  swept: ["checkTools", "sweepPrepare", "cartesian2DMesh", "sweepFinish", "checkMesh"],
   // Gmsh's script, the conversion and the wall/symmetry types set (stokes/mesh/drivers/gmsh.py).
   gmsh: ["gmsh", "gmshToFoam", "patchType", "checkMesh"],
+  // The surface mesh, a look at it, and the volume filled from it (stokes/mesh/drivers/filled.py).
+  filled: ["checkTools", "wrapSurface", "pinchSurface", "remeshSurface", "checkSurface", "fillVolume", "checkMesh"],
+  file: ["checkMesh", "splitMeshRegions"],
 };
 
 export function stepsOf(mesher: string): readonly string[] {
@@ -500,7 +507,8 @@ export function progressOf(view: MeshResultView | null, live: MeshLive): MeshPro
   const stepName = isActive(phase) ? live.step : "";
   if (phase === "done") return { fraction: 1, stepNumber: null, stepCount: steps.length, stepName: "" };
   if (!isActive(phase)) return { fraction: null, stepNumber: null, stepCount: steps.length, stepName: "" };
-  const at = steps.indexOf(stepName);
+  // StokesMesh's own check runs in checkMesh's place (`mesh_check`).
+  const at = steps.indexOf(stepName === "check" ? "checkMesh" : stepName);
   if (at < 0) return { fraction: phase === "queued" ? 0 : null, stepNumber: null, stepCount: steps.length, stepName };
   const ended = live.stage === "done" ? 1 : 0;
   return { fraction: Math.min(1, (at + ended) / steps.length), stepNumber: at + 1, stepCount: steps.length, stepName };

@@ -2,9 +2,9 @@
 
 gpuAdjointFoam (github.com/dhanninacs/gpuSimpleFoam, `src/gpuAdjointFoam`) is OpenFOAM 14's legacy
 `adjointShapeOptimisationFoam` with the whole iteration on the GPU: one primal SIMPLE pass and one
-adjoint pass an iteration, and the porosity update. **It is experimental and is not on that
-repository's default branch yet**: this module mirrors the support matrix of the README on its
-adjoint branch (2026-12), and **one case written here has been run with it** against
+adjoint pass an iteration, and the porosity update. **It is experimental**: on that repository's
+`main` since 2026-12-20 and in no FoamWin release yet; this module mirrors the support matrix of
+the README there, and **one case written here has been run with it** against
 `adjointShapeOptimisationFoam` (ADR-0062, the M4b addendum). The adjoint writer (`adjoint`)
 writes the case, the pressure-loss objective's, with its porosity off; what differs for this
 engine is below.

@@ -75,6 +75,14 @@ ADR_PARAMS: list[Row] = [  # ADR-0022 decision 2.4, in its order
     # The wall layer override (brief M-504): no default, so absence is the empty = inherit
     # state, and null clears it. ADR-0022's own list ends at `partner`.
     ("layers", "int", None, None),
+    ("layer_first_height", "quantity", "length", None),
+    ("layer_total_thickness", "quantity", "length", None),
+    ("layer_growth", "number", None, None),
+    # Passages narrower than a cell at this wall (ADR-0070): as the mesh settings say, or its own.
+    ("thin_places", "enum", None, "follow"),
+    ("sharp_edges", "enum", None, "keep"),
+    ("align_cells", "enum", None, "free"),
+    ("auto_sizes", "enum", None, "follow"),
     # The per-boundary surface size (brief M-503): the same empty = inherit shape, in SI metres.
     ("mesh_size", "quantity", "length", None),
     # Values that vary in time (ADR-0022 addendum 2026-11-24): hidden JSON, null for none.

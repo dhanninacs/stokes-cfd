@@ -60,14 +60,15 @@ WALL_FIELDS: tuple[str, ...] = ("wallShearStress", "yPlus", "wallHeatFlux", "rad
 RADIATIVE_SOURCE = "qr"
 DERIVED_FIELDS: tuple[str, ...] = (*VOLUME_FIELDS, *WALL_FIELDS)
 
-#: Their units; the shear stress is kinematic for an incompressible run (`units_for` overrides).
+#: Their units ("1" when dimensionless, as everywhere else); the shear stress is kinematic for an
+#: incompressible run (`units_for` overrides).
 DERIVED_UNITS: dict[str, str] = {
     "vorticity": "1/s",
     "vorticity_mag": "1/s",
     "Q": "1/s2",
     "wallShearStress": "m2/s2",
     "wallShearStress_mag": "m2/s2",
-    "yPlus": "",
+    "yPlus": "1",
     "wallHeatFlux": "W/m2",
     "radiativeHeatFlux": "W/m2",
 }

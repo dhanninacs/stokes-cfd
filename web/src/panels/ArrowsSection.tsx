@@ -22,6 +22,7 @@ import { Button } from "../components/ui";
 import { useStore } from "../state/store";
 import { ARROW_DENSITIES, VELOCITY_MAGNITUDE, isVectorFieldName } from "./arrowModel";
 import { Note } from "../components/Note";
+import { sliderFill } from "../util/slider";
 
 export default function ArrowsSection() {
   const arrows = useStore((s) => s.arrows);
@@ -66,6 +67,7 @@ export default function ArrowsSection() {
         <span className="muted">Length</span>
         <input
           type="range"
+            style={sliderFill(scale, 0.2, 3)}
           min={0.2}
           max={3}
           step={0.1}

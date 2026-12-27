@@ -110,6 +110,7 @@ def prepared_record(
     from stokes.mesh.model import SURFACE_MESHERS
 
     # Every surface-following mesher has surfaces to integrate (ADR-0032 scales the cfMesh ones).
+    # An imported mesh has nothing to estimate: its count is the file's.
     is_snappy = str(built.mesher) in SURFACE_MESHERS
     return {
         "ok": True,
@@ -255,7 +256,7 @@ def precheck(session: Session, settings: Node, snap: Any) -> dict[str, Any]:
     # is not free, and the estimate's band top is what a job would actually hit. The finding
     # names both numbers, and the fix it implies is the line the Sizing page shows.
     estimate_numbers: dict[str, Any] | None = None
-    if mesher != "blockmesh":
+    if mesher not in ("blockmesh", "file"):
         from stokes.mesh.estimate import estimate
 
         estimate_numbers = estimate(snap)
@@ -381,13 +382,15 @@ def _open_body_findings(project: Any, part: Any) -> list[dict[str, Any]]:
             }
         ]
     free = int(counts.get("geometry.free_edges") or 0)
-    if free:
+    settings = project.find("/mesh/settings")
+    step = str(settings.params.get("surface_step") or "none") if settings is not None else "none"
+    if free and step not in ("wrap", "clean"):  # which close it before it is meshed
         return [
             {
                 "code": "mesh.open_body",
                 "severity": "block",
                 "message": f"{part.name} is not closed: {free} edges belong to one triangle only. "
-                "Run Geometry check on it to see where.",
+                "Geometry check says where; surface_step 'clean' fills small holes while meshing.",
                 "nodes": [str(part.id)],
                 "fix": {"command": "geometry.check", "params": {"part": str(part.id)}},
             }

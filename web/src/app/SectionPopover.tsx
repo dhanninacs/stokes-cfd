@@ -27,6 +27,7 @@ import { FlipHorizontal } from "lucide-react";
 import { Popover, type CloseReason } from "../components/Menu";
 import { startingPosition } from "../state/slicePlane";
 import { useStore, type SectionAxis } from "../state/store";
+import { sliderFill } from "../util/slider";
 
 const AXES: { id: SectionAxis; label: string }[] = [
   { id: "x", label: "X" },
@@ -182,6 +183,7 @@ export function SectionPopover({ open, anchor, range, onClose }: SectionPopoverP
         <span className="sp-label">Offset</span>
         <input
           type="range"
+            style={sliderFill(offsetMm, min, max)}
           className="slider"
           min={min}
           max={max}

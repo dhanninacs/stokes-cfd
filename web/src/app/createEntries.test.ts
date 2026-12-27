@@ -213,7 +213,7 @@ describe("the cards' words (review B9)", () => {
     expect(implicitTitle("implicit_sketch", { method: "extrude" })).toBe("Sketch · Pull");
     expect(implicitTitle("implicit_pattern", { kind: "polar" })).toBe("Polar pattern");
     expect(implicitTitle("implicit_split", {})).toBe("Split");
-    expect(implicitTitle("boolean", { op: "cut" })).toBeNull();
+    expect(implicitTitle("boolean", { op: "cut" })).toBe("Subtract"); // exact booleans share the words (ADR-0065)
   });
 
   it("says a choice in words, never the enum value", () => {

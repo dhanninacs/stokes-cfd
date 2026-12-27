@@ -168,6 +168,7 @@ def test_added_carries_the_node_its_parent_and_no_index_when_it_goes_last(demo: 
 
 
 def test_added_in_the_middle_says_where(demo: Session) -> None:
+    pytest.importorskip("OCP")  # the demo's parts need the cad extra
     seen = recorded(demo, "node.added")
     demo.execute("node.add", parent="/geometry", type="group", name="first", index=0)
     ((_, data),) = seen
@@ -176,6 +177,7 @@ def test_added_in_the_middle_says_where(demo: Session) -> None:
 
 
 def test_changed_carries_the_node_and_what_the_edit_reached(demo: Session) -> None:
+    pytest.importorskip("OCP")  # the demo's parts need the cad extra
     seen = recorded(demo, "node.changed")
     demo.execute("parameter.set", node=f"{PARAMS}/U_in", name="value", value="3 [m/s]")
     ((_, data),) = seen
@@ -257,6 +259,7 @@ def test_a_finished_part_carries_its_node_and_a_coarse_one_does_not(demo: Sessio
 
 
 def test_what_one_thread_changed_is_not_sent_with_another_threads_event(demo: Session) -> None:
+    pytest.importorskip("OCP")  # the demo's parts need the cad extra
     project = demo.require_project()
     seen = recorded(demo, "node.changed")
     part = project.add("/geometry", "part", "bracket", {"source": "C:/models/bracket.step"})

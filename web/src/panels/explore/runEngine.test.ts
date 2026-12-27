@@ -38,7 +38,7 @@ describe("several values of one input", () => {
 describe("the server's answers", () => {
   it("keeps what it can read", () => {
     const inputs = readInputs({ inputs: [{ parameter: "U_in", label: "U_in", group: "parameter", dimension: "velocity", display_unit: "m/s", display: "2 m/s" }, 3, {}] });
-    expect(inputs).toEqual([{ parameter: "U_in", label: "U_in", group: "parameter", dimension: "velocity", displayUnit: "m/s", display: "2 m/s" }]);
+    expect(inputs).toEqual([{ parameter: "U_in", label: "U_in", group: "parameter", dimension: "velocity", displayUnit: "m/s", display: "2 m/s", expression: "" }]);
     expect(readMeasures({ measures: [{ expression: "run.flow", label: "flow", dimension: "volume_flow" }, null] })).toHaveLength(1);
     expect(readInputs(null)).toEqual([]);
     expect(headed("pressure drop")).toBe("Pressure drop");
@@ -48,5 +48,25 @@ describe("the server's answers", () => {
     expect(endedText({ evaluated: 1, done: 1, pending: 2, cancelled: true }).text).toBe("Study stopped · 1 done · 2 left");
     expect(endedText({ evaluated: 0, cancelled: false }).kind).toBe("info");
     expect(endedText({ error: "the host is away" })).toEqual({ kind: "error", text: "the host is away" });
+  });
+});
+
+describe("tryPlaceholder", () => {
+  it("suggests half, the same and twice the value now", async () => {
+    const { tryPlaceholder } = await import("./runEngine");
+    expect(tryPlaceholder("0.05 m/s")).toBe("0.025, 0.05, 0.1");
+    expect(tryPlaceholder("101325 Pa")).toBe("50700, 101000, 203000");
+    expect(tryPlaceholder("0 Pa")).toBe("1, 2, 3");
+  });
+});
+
+describe("shownInputs", () => {
+  it("leaves out the sizes a drawn sketch does not read", async () => {
+    const { shownInputs } = await import("./runEngine");
+    const sketch = { id: "s", type: "implicit_sketch", name: "s", status: "ok", path: "/geometry/operations/s", children_count: 0, params: { profile: "custom", method: "extrude" } };
+    const tree = { id: "r", type: "root", name: "", status: "ok", path: "/", children_count: 1, params: {}, children: [{ id: "g", type: "group", name: "geometry", status: "ok", path: "/geometry", children_count: 1, params: {}, children: [{ id: "o", type: "group", name: "operations", status: "ok", path: "/geometry/operations", children_count: 1, params: {}, children: [sketch] }] }] };
+    const input = (name: string) => ({ parameter: `/geometry/operations/s.${name}`, label: name, group: "shape", dimension: "length", displayUnit: "m", display: "1 m" });
+    const kept = shownInputs([input("width"), input("depth"), input("angle")], tree as never).map((i) => i.label);
+    expect(kept).toEqual(["depth"]);
   });
 });

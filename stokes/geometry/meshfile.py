@@ -23,6 +23,7 @@ import math
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 from xml.etree import ElementTree
 
 import numpy as np
@@ -74,6 +75,10 @@ class MeshBody:
     triangles: U32
     """(m, 3) indices into ``positions``"""
     color: Vec3 | None = None
+    face_ids: U32 | None = None
+    """The face of each triangle, where the file says it; else the feature angle does."""
+    facts: dict[str, Any] | None = None  # Any: JSON
+    """What the file says of the body beyond its shape, kept on the part (a Fluent mesh's zones)."""
 
 
 @dataclass(frozen=True)
@@ -91,6 +96,40 @@ def unit_scale(units: str | None) -> float:
     from stokes.geometry.brepfile import unit_scale as metres_per
 
     return metres_per(units or DEFAULT_UNITS)
+
+
+# ------------------------------------------------------------------ Fluent
+
+
+FLUENT_UNITS = "m"
+"""What a Fluent mesh is in unless told: the file names no unit, and Fluent works in metres."""
+
+
+def read_fluent(path: str | Path, units: str | None = None) -> MeshModel:
+    """The domains of a Fluent volume mesh as bodies, with a face for each named zone."""
+    from stokes.mesh import fluent_file
+
+    source = Path(path)
+    unit_scale(units or FLUENT_UNITS)
+    try:
+        ready = fluent_file.bodies(fluent_file.read(source))
+    except fluent_file.FluentFileError as exc:
+        raise GeometryFileError(
+            f"cannot read {source.name}: {exc}", details={"path": str(source)}
+        ) from exc
+    found = []
+    for body in ready.bodies:
+        points, triangles, faces = fluent_file.surface(ready, body)
+        found.append(
+            MeshBody(
+                body.name,
+                points.astype(np.float32),
+                triangles.astype(np.uint32),
+                face_ids=faces.astype(np.uint32),
+                facts=body.facts(),
+            )
+        )
+    return MeshModel(tuple(found), units or FLUENT_UNITS, ready.notes)
 
 
 # ------------------------------------------------------------------ STL

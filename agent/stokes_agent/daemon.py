@@ -247,7 +247,9 @@ def _process_alive_windows(pid: int) -> bool:
 
     if pid > 0xFFFFFFFF:
         return False
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    # getattr: WinDLL and get_last_error exist only on Windows, where this runs; mypy checking
+    # for another platform must not read them (a platform check would hide the whole function).
+    kernel = getattr(ctypes, "WinDLL")("kernel32", use_last_error=True)  # noqa: B009
     kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
     kernel.OpenProcess.restype = wintypes.HANDLE
     kernel.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
@@ -256,7 +258,8 @@ def _process_alive_windows(pid: int) -> bool:
     kernel.CloseHandle.restype = wintypes.BOOL
     handle = kernel.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
     if not handle:
-        return ctypes.get_last_error() == 5  # access denied: conservatively treat as alive
+        last_error = getattr(ctypes, "get_last_error")  # noqa: B009 - Windows only, as above
+        return bool(last_error() == 5)  # access denied: conservatively treat as alive
     try:
         code = wintypes.DWORD()
         return bool(kernel.GetExitCodeProcess(handle, ctypes.byref(code))) and code.value == 259

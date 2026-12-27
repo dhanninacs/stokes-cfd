@@ -16,6 +16,7 @@ import pytest
 from stokes.api import Journal, Session, default_registry
 from stokes.errors import StokesError, ValidationError
 from stokes.geometry.model import CONDITION_KINDS, DEFAULT_CONDITION, SELECTION_PALETTE, SHEARS
+from stokes.mesh.controls import WALL_LAYERS
 from stokes.model import registry
 from stokes.physics.conditions import ConditionError, InvalidKind, InvalidValue, catalogue
 from stokes.physics.conditions.catalogue import KINDS, ConditionSpec, ParamUse, check_rule
@@ -136,11 +137,23 @@ def test_every_parameter_a_kind_uses_exists_on_boundary() -> None:
         ]
         assert order == sorted(order), spec.id
     every = {name for spec in KINDS for name in spec.param_names}
-    # `layers` and `mesh_size` are overrides no condition kind uses (briefs M-504 and M-503):
-    # neither is part of any kind's parameter list, so both are exempt here like the type's own
-    # keys are. `profiles` holds the time profiles of the values (ADR-0022 addendum 2026-11-24),
+    # `layers`, `mesh_size` (briefs M-504 and M-503), `thin_places` and `sharp_edges` (ADR-0070) are
+    # overrides no condition kind uses: none is part of any kind's parameter list, so all are
+    # exempt here like the type's own keys are.
+    # `profiles` holds the time profiles of the values (ADR-0022 addendum 2026-11-24),
     # which `PROFILED` names per kind rather than a `ParamUse`.
-    unused = {"kind", "tag", "layers", "mesh_size", "profiles"}
+    unused = {
+        "kind",
+        "tag",
+        "layers",
+        "mesh_size",
+        "profiles",
+        "thin_places",
+        "sharp_edges",
+        "align_cells",
+        "auto_sizes",
+        *WALL_LAYERS,
+    }
     assert every == set(params) - unused  # no unused parameter
 
 

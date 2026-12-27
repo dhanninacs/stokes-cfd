@@ -101,6 +101,12 @@ class Patch:
     start: int
     size: int
 
+    @property
+    def coupled_in_time(self) -> bool:
+        """A side of a non-conformal coupling (ADR-0057 addendum): the solver makes its faces at
+        every step, so a field has values there and the mesh on disk has no faces."""
+        return self.type.startswith("nonConformal")
+
 
 @dataclass(frozen=True)
 class PolyMesh:
@@ -127,14 +133,18 @@ class PolyMesh:
         raise FoamReadError(f"the mesh has no patch {name!r}", details={"patch": name})
 
 
+def read_points(folder: Path) -> F64:
+    """The points of a ``polyMesh`` folder: ``constant``'s, or a time's where the mesh moved."""
+    count, inner, _ = _list_after(_text(folder / "points"), 0, "points")
+    return _numbers(inner, count, 3, "points")
+
+
 def read_mesh(case: Path, region: str = "") -> PolyMesh:
     """``constant/polyMesh`` of ``case``, or ``constant/<region>/polyMesh``."""
     import numpy as np
 
     folder = case / "constant" / region / "polyMesh"
-    text = _text(folder / "points")
-    count, inner, _ = _list_after(text, 0, "points")
-    points = _numbers(inner, count, 3, "points")
+    points = read_points(folder)
     text = _text(folder / "faces")
     count, inner, _ = _list_after(text, 0, "faces")
     faces = [
@@ -213,7 +223,7 @@ def read_field(case: Path, time: str, name: str, mesh: PolyMesh) -> VolField:
     if boundary >= 0:
         for patch in mesh.patches:
             pm = re.compile(r"\b" + re.escape(patch.name) + r"\s*\{").search(text, boundary)
-            if pm is None:
+            if pm is None or patch.coupled_in_time:
                 continue
             end = _block_end(text, pm.end() - 1)
             body = text[pm.end() : end]
@@ -234,7 +244,7 @@ def read_patch_flux(case: Path, time: str, mesh: PolyMesh, name: str = "phi") ->
     out: dict[str, F64] = {}
     for patch in mesh.patches:
         pm = re.compile(r"\b" + re.escape(patch.name) + r"\s*\{").search(text, boundary)
-        if pm is None:
+        if pm is None or patch.coupled_in_time:
             continue
         end = _block_end(text, pm.end() - 1)
         values = _patch_values(text[pm.end() : end], patch.size, 1, f"{name}.{patch.name}")

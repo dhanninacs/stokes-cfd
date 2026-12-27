@@ -3,10 +3,11 @@
  * whose output a picked part is. Pure: the tests run in Node.
  */
 import type { NodeSummary } from "../api/types";
+import { isSketchOperation } from "../state/implicitFields";
 
 /** Whether `node` is a sketch operation with a drawn (custom) profile. */
 export function isDrawnSketch(node: NodeSummary | null | undefined): boolean {
-  return node !== null && node !== undefined && node.type === "implicit_sketch" && node.params.profile === "custom";
+  return node !== null && node !== undefined && isSketchOperation(node.type) && node.params.profile === "custom";
 }
 
 /** The drawn sketch `node` is or was made by, or null. */

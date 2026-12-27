@@ -145,6 +145,15 @@ def test_an_override_on_a_non_wall_is_refused_with_the_boundary_named(session: S
     assert "layers need a wall; 'inlet' is a velocity_inlet" in str(raised.value)
 
 
+@pytest.mark.parametrize("mesher", ["cfmesh", "cfmesh_tet", "cfmesh_poly"])
+def test_the_cfmesh_types_grow_layers_on_an_inlet_that_asks(session: Session, mesher: str) -> None:
+    ids = _tree(session, walls=True, inlet=True)
+    session.execute("mesh.configure", mesher=mesher, values={"layers": 3})
+    assert effective_layers(ids["project"], ids["part"]) == {"walls": 3}  # it never inherits
+    session.execute("parameter.set", node=str(ids["boundary_inlet"].id), name="layers", value=2)
+    assert effective_layers(ids["project"], ids["part"]) == {"walls": 3, "inlet": 2}
+
+
 def test_symmetry_never_inherits(session: Session) -> None:
     """A symmetryPlane patch STILL gets no layers: only a wall boundary inherits."""
     ids = _tree(session, walls=True, symmetry=True)
@@ -186,17 +195,17 @@ def test_with_no_settings_node_the_body_still_decides(session: Session) -> None:
 
 def test_a_layer_count_out_of_range_is_refused_on_the_part(session: Session) -> None:
     ids = _tree(session)
-    for bad in (11, -1):
+    for bad in (51, -1):
         with pytest.raises(StokesError) as raised:
             session.execute("parameter.set", node=str(ids["part"].id), name="layers", value=bad)
-        assert "between 0 and 10" in str(raised.value)
+        assert "between 0 and 50" in str(raised.value)
 
 
 def test_a_layer_count_out_of_range_is_refused_on_the_settings(session: Session) -> None:
-    for bad in (11, -1):
+    for bad in (51, -1):
         with pytest.raises(StokesError) as raised:
             _settings_layers(session, bad)
-        assert "between 0 and 10" in str(raised.value)
+        assert "between 0 and 50" in str(raised.value)
 
 
 def test_the_expansion_ratio_range_is_enforced(session: Session) -> None:

@@ -63,6 +63,7 @@ name).
 | STL | `.stl` | mesh | `meshfile.read_stl` (T-017) | none: `units`, default mm | the binary header's `solid <name>`, or one body per ASCII `solid <name>` block |
 | OBJ | `.obj` | mesh | `meshfile.read_obj` (T-017) | none: `units`, default mm | `o` and `g` names; faces before any take the file stem |
 | 3MF | `.3mf` | mesh | `meshfile.read_3mf` (T-017) | the model's `unit` attribute (an unknown one is read as mm, with a warning) | object names; one body per build item; colours not in v1 |
+| Fluent mesh | `.msh` | mesh | `meshfile.read_fluent` (`stokes/mesh/fluent_file.py`, ADR-0070) | none: `units`, default m | one body per domain, one face per named zone; the zones, their types and the cell count are kept in the part's `meta["mesh_file"]` |
 
 - IGES bodies: the solids when the file has any (manifold solid B-reps, entity 186); otherwise
   one `shell` part for each shell or compound, and one part named from the file stem, with kind
@@ -452,7 +453,7 @@ parts the run reads, loaded, hidden and watched like the inputs: a boolean's `to
 |---|---|---|
 | `inputs` | json | the parts it reads, node ids (the command resolves ids, paths, groups and part names) |
 | `outputs` | json | the parts its last run made, node ids; written by the run |
-| `auto_run` | bool, true | run again 300 ms after a parameter or an input changes (decisions log G12) |
+| `auto_run` | bool, true | run again 150 ms after a parameter or an input changes (decisions log G12) |
 | `primitive` | | `shape` box \| cylinder \| sphere; `size` (3 lengths: box edges; cylinder radius and length; sphere radius); `position` (box lowest corner, cylinder base centre, sphere centre); `axis` x \| y \| z (cylinder) |
 | `boolean` | | `op` fuse \| cut \| common; `tools` (json part ids); `fuzzy` (length, 0); `simplify` (bool, true: unify a fuse's or a cut's faces on one surface, its history merged) |
 | `enclosure` | | `shape` box \| cylinder \| sphere; `relative` (bool, true: `factors` are multiples of the bodies' extent along each axis, false: the absolute `margins`); `factors` (6 numbers, dimensionless, `3 8 3 3 3 3`: the margins for `-x +x -y +y -z +z`); `margins` (6 lengths in the same order, used when `relative` is false); `flow` +x \| -x \| +y \| -y \| +z \| -z (names the `inlet`, the upstream face, and the `outlet`); `axis` x \| y \| z (the cylinder's axis); `symmetry` (json list of `"x"`, `"y"`, `"z"`: planes through the bodies' bounding-box centre, the positive half kept); `ground` (bool, false: the `-z` face is `ground` and its relative `-z` margin is zero, so it sits at the bodies' lowest point); `subtract` (bool, true: the output is the enclosure cut by the bodies, the fluid domain; false: the primitive alone); `fuzzy` (length, 0: the cut's fuzzy value); `tag_walls` (bool, true: wetted body faces without a tag get `walls`) |
@@ -572,7 +573,7 @@ service hear `node.changed` of an op (any parameter but `outputs`), of a part it
 `basis` changes on a re-import or an upstream run) and of a tag it references, `node.removed`, and
 `history.changed` (undo and redo emit nothing else). An op is up to date when its last run
 succeeded at the signature its parameters and its inputs' versions give now and no part it reads
-is stale; otherwise it and its outputs go `stale`, and with `auto_run` it runs again 300 ms after
+is stale; otherwise it and its outputs go `stale`, and with `auto_run` it runs again 150 ms after
 the last change, cancelling a run of it under way. A run waits for imports and operations still
 making its inputs, and runs first the operations whose outputs lost their cached B-rep. After a
 run, one worker is started ahead for the next. Opening a project runs the operations whose

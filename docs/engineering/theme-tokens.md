@@ -111,9 +111,26 @@ Kinds are explained in the next section.
 | Token | Kind | Set in | Meaning |
 |---|---|---|---|
 | `--series-1` | colour | `:root` (panels.css) | First residual series (defaults to --accent). |
-| `--series-2` | colour | cupertino, cupertino-dark, ubuntu, ubuntu-dark, `:root` (panels.css) | Second residual series (defaults to --blue). |
-| `--series-3` | colour | `:root` (panels.css) | Third residual series (defaults to --ok). |
-| `--series-4` | colour | `:root` (panels.css) | Fourth residual series (defaults to --warn). |
+| `--series-2` | colour | light, cupertino, ubuntu, ubuntu-dark, `:root` (panels.css) | Second chart series. |
+| `--series-3` | colour | light, cupertino, ubuntu, `:root` (panels.css) | Third chart series. |
+| `--series-4` | colour | light, cupertino, ubuntu, `:root` (panels.css) | Fourth chart series. |
+| `--series-5` | colour | light, cupertino, ubuntu, `:root` (panels.css) | Fifth chart series. |
+| `--series-6` | colour | light, cupertino, ubuntu, `:root` (panels.css) | Sixth chart series. |
+| `--series-7` | colour | light, cupertino, cupertino-dark, ubuntu, ubuntu-dark, `:root` (panels.css) | Seventh chart series. |
+| `--series-8` | colour | light, cupertino, ubuntu, `:root` (panels.css) | Eighth chart series. |
+
+### Stages
+
+One hue per stage, for the icons of the simulation tree only.
+
+| Token | Kind | Set in | Used for |
+|---|---|---|---|
+| `--tone-geometry` | colour | light, cupertino, ubuntu, `:root` | Icons of the Geometry stage's rows. |
+| `--tone-mesh` | colour | light, cupertino, ubuntu, `:root` | Icons of the Mesh stage's rows. |
+| `--tone-physics` | colour | light, cupertino, ubuntu, `:root` | Icons of the Physics stage's rows. |
+| `--tone-solve` | colour | light, cupertino, ubuntu, `:root` | Icons of the Solve stage's rows. |
+| `--tone-results` | colour | light, cupertino, ubuntu, `:root` | Icons of the Results stage's rows. |
+| `--tone-explore` | colour | light, cupertino, ubuntu, `:root` | Icons of the Explore stage's rows. |
 
 ### Shadows and edges
 
@@ -130,6 +147,7 @@ Kinds are explained in the next section.
 |---|---|---|---|
 | `--vp-top` | colour | `:root`, light, cupertino, cupertino-dark, ubuntu, ubuntu-dark | Top of the viewport background gradient. |
 | `--vp-bottom` | colour | `:root`, light, cupertino, cupertino-dark, ubuntu, ubuntu-dark | Bottom of the viewport background gradient. |
+| `--vp-vignette` | colour | `:root` | Darkening towards the corners of the viewport. |
 | `--vp-grid-minor` | hex | cupertino, cupertino-dark, ubuntu, ubuntu-dark | Minor ground-grid lines (the viewport's own default when unset). |
 | `--vp-grid-major` | hex | cupertino, cupertino-dark, ubuntu, ubuntu-dark | Major ground-grid lines (the viewport's own default when unset). |
 | `--vp-floor` | hex | cupertino, cupertino-dark, ubuntu, ubuntu-dark | Faint floor disc under the part. |

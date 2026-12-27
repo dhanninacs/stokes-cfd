@@ -120,13 +120,18 @@ def is_conjugate(project: Any) -> bool:
     return len(region_bodies(project)) > 1
 
 
-def meshes_regions(mesher: str, domain: str, project: Any) -> bool:
+def meshes_regions(mesher: str, domain: str, project: Any, *, apart: bool = False) -> bool:
     """**The one rule for a multi-region mesh, and so a multi-region (conjugate) solve**: the
-    mesher is snappyHexMesh, the domain is the part, and the regions hold more than one body. The
-    other meshers, and a box domain, mesh one region whatever the regions hold.
-    ``stokes.mesh.snapshot.snapshot_for`` builds the conjugate snapshot on it, and what reads
-    "is this case conjugate" before a mesh exists (:func:`is_multi_region`) asks the same."""
-    return mesher == "snappy" and domain == "part" and is_conjugate(project)
+    mesher is snappyHexMesh, or one of the cfMesh family or the one that fills from a surface mesh
+    told to mesh every body (``apart``, `stokes.mesh.apart`), the domain is the part, and the
+    regions hold more than one body. The other meshers, and a box domain, mesh one region whatever
+    the regions hold. ``stokes.mesh.snapshot.snapshot_for`` builds the conjugate snapshot on it, and
+    what reads "is this case conjugate" before a mesh exists (:func:`is_multi_region`) asks the
+    same."""
+    from stokes.mesh.model import CFMESH_MESHERS, FILL_MESHERS
+
+    able = mesher in ("snappy", "file") or (apart and mesher in (*CFMESH_MESHERS, *FILL_MESHERS))
+    return able and domain == "part" and is_conjugate(project)
 
 
 def _area(corners: Any) -> float:  # Any: (n, 3, 3) floats
@@ -146,11 +151,65 @@ def is_multi_region(project: Any) -> bool:
     spec = registry.get("mesh_settings")
     settings = project.find(SETTINGS_PATH)
 
-    def choice(name: str) -> str:
+    def choice(name: str) -> Any:  # Any: a stored parameter
         value = settings.params.get(name) if settings is not None else None
-        return str(spec.param(name).default if value is None else value)
+        return spec.param(name).default if value is None else value
 
-    return meshes_regions(choice("mesher"), choice("domain"), project)
+    return meshes_regions(
+        str(choice("mesher")),
+        str(choice("domain")),
+        project,
+        apart=choice("separate_bodies") is True or choice("shared_faces") is True,
+    )
+
+
+def may_be_shared(project: Any, tag_id: str) -> bool:
+    """Whether a tag's faces may turn out to be a wall two bodies share: a tag no boundary uses, or
+    an adiabatic wall. **A fluid taken out of a part arrives with its walls tagged** (`cad.build`'s
+    ``fluid_volume``), and those are the walls the heat goes through. An opening, a symmetry plane
+    and a wall with a temperature or heat of its own stay what the user made them."""
+    for node, param in project.referrers(tag_id):
+        if getattr(node, "type", "") == "boundary" and param == "tag":
+            wall = str(node.params.get("kind", "")) == "wall"
+            return wall and str(node.params.get("thermal") or "adiabatic") == "adiabatic"
+    return True
+
+
+def shared_tag_faces(
+    project: Any,
+    meshes: list[tuple[Any, Any]],
+    face_ids: list[Any],
+    tagged: list[dict[str, Any]],
+    base_size: float,
+) -> list[set[int]]:  # Any: Project, numpy arrays
+    """Per body, the faces of its wall tags (:func:`may_be_shared`) that lie against another body
+    over most of their area; they are meshed as the shared wall and not as the tag's patch."""
+    import numpy as np
+
+    able = {
+        str(n.name) for n in project.nodes() if n.type == "tag" and may_be_shared(project, n.id)
+    }
+    rows = []
+    for ids, faces in zip(face_ids, tagged, strict=True):
+        wanted = {f for name, held in faces.items() if name in able for f in held}
+        rows.append(np.flatnonzero(np.isin(ids, np.fromiter(wanted, dtype=ids.dtype))))
+    if not any(len(r) for r in rows):
+        return [set() for _ in meshes]
+    out: list[set[int]] = []
+    verdicts = classify(meshes, rows, base_size, columns_of(meshes, base_size))
+    for (positions, triangles), ids, own, (shared, _other) in zip(
+        meshes, face_ids, rows, verdicts, strict=True
+    ):
+        corners = positions[triangles[own]]
+        sides = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+        area = np.linalg.norm(sides, axis=1)
+        found = set()
+        for face in np.unique(ids[own]).tolist():
+            on = ids[own] == face
+            if area[on & shared].sum() > 0.5 * area[on].sum():
+                found.add(int(face))
+        out.append(found)
+    return out
 
 
 def columns_of(bodies: list[tuple[Any, Any]], base_size: float) -> list[Any]:
@@ -397,7 +456,9 @@ def _snapshot_key(session: Session, settings: Node, project: Any) -> str:
         elif node.type == "tag":
             nodes.append(["tag", node.id, node.name, str(node.params.get("members") or "")])
         elif node.type == "boundary":
-            nodes.append(["boundary", node.id, node.params.get("kind"), node.params.get("tag")])
+            params = node.params
+            shown = [params.get(name) for name in ("kind", "tag", "thermal")]
+            nodes.append(["boundary", node.id, *shown])
         elif node.type == "region":
             params = node.params
             nodes.append(["region", node.id, node.name, params.get("kind"), params.get("tag")])
@@ -511,12 +572,17 @@ def _build_conjugate_snapshot(  # noqa: PLR0912, PLR0915 - one read of the tree,
     region_patches: dict[str, list[str]] = {name: [] for name in names}
     untagged: list[Any] = []
     openings: list[list[Any]] = []
+    read = [
+        base._tag_faces(project, parts[0], int(np.unique(face_ids[i]).size), bases[i])
+        for i, (_region, _kind, parts) in enumerate(regions)
+    ]
+    shared = shared_tag_faces(project, meshes, face_ids, [r[0] for r in read], base_size)
     for index, (_region, _kind, parts) in enumerate(regions):
         part = parts[0]
         positions, triangles = meshes[index]
         ids = face_ids[index]
-        total = int(np.unique(ids).size)
-        faces, kinds, _members, digests = base._tag_faces(project, part, total, bases[index])
+        faces, kinds, _members, digests = read[index]
+        faces = {name: left for name, held in faces.items() if (left := set(held) - shared[index])}
         local = base._body_mesh_settings(part)
         if local:
             body_mesh[str(part.name)] = local

@@ -54,13 +54,14 @@ def read_source(path: str | Path, *, units: str | None = None) -> StepModel:
 
 
 def read_mesh(path: str | Path, *, units: str | None = None) -> MeshModel:
-    """The bodies of a mesh-only source: STL, OBJ or 3MF, through :mod:`stokes.geometry.meshfile`.
+    """The bodies of a mesh-only source: STL, OBJ, 3MF or a Fluent mesh, through
+    :mod:`stokes.geometry.meshfile`.
 
     ``units`` is the length unit for the formats that declare none (STL, OBJ; default
     millimetres) and must be absent for a 3MF, which declares its own. A B-rep format is a
     :class:`~stokes.errors.ValidationError` here: it is :func:`read_source`'s.
     """
-    from stokes.geometry.meshfile import read_3mf, read_obj, read_stl
+    from stokes.geometry.meshfile import read_3mf, read_fluent, read_obj, read_stl
 
     fmt = formats.format_for(Path(path))
     if fmt.family != "mesh":
@@ -74,6 +75,8 @@ def read_mesh(path: str | Path, *, units: str | None = None) -> MeshModel:
         )
     if fmt.id == "3mf":
         return read_3mf(path)
+    if fmt.id == "fluent":
+        return read_fluent(path, units)
     if fmt.id == "stl":
         return read_stl(path, units)
     return read_obj(path, units)

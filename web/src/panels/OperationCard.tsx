@@ -28,7 +28,8 @@ import { AXES, withComponent, type Axis } from "./compoundValues";
 import { Tooltip } from "../components/Tooltip";
 import SchemaFields from "./SchemaFields.tsx"; // the .tsx: "./SchemaFields" would case-match the helpers' schemaFields.ts on Windows
 import { currentScene, type PointHit } from "../viewport/scene";
-import { GEOMETRY_UNIT_SYSTEM, implicitShows, implicitTitle, isImplicitOperation, optionLabel } from "../state/implicitFields";
+import { GEOMETRY_UNIT_SYSTEM, implicitShows, implicitTitle, isModellingOperation, optionLabel } from "../state/implicitFields";
+import PathTable from "./PathTable";
 import { enterRunsCard, roleWords, swapTarget, targetAndTools } from "./bodySteps";
 
 /** The parameters the card's form does not offer: the outputs belong to the run, not to the form. */
@@ -62,18 +63,23 @@ function CardBody({ draft }: { draft: OperationDraft }) {
   const progress = useStore((s) => (draft.nodeId === null ? null : (s.operations[draft.nodeId] ?? null)));
 
   const tree = useStore((s) => s.tree);
-  const implicit = isImplicitOperation(draft.type);
+  const implicit = isModellingOperation(draft.type);
   const schema = info?.schema;
   // The pick in the order the run reads it: the swap puts a combine's cutter first.
   const [parts, setParts] = useState<string[]>(draft.parts);
   // How the run will read the pick, and what the read-only `inputs` and `tools` lines show: the
   // form must say what Run will do, not the schema's empty default.
-  const reads = useMemo(() => operationInputs(draft.type, parts), [draft.type, parts]);
-  // The faces the pick held go into the form for a type that takes them (Remove faces' `faces`),
-  // so the field shows what the run will remove rather than its empty default.
+  const [combine, setCombine] = useState<unknown>(draft.params.combine);
+  const reads = useMemo(() => operationInputs(draft.type, parts, { combine }), [draft.type, parts, combine]);
+  // The faces (or edges) the pick held go into the form for a type that takes them (Remove faces'
+  // `faces`, a fillet's `edges`), so the field shows what the run will read, not its empty default.
   const withFaces = useMemo(
-    () => (draft.faces !== null && draft.faces.length > 0 && info?.schema.properties.faces !== undefined ? { faces: draft.faces } : {}),
-    [draft.faces, info],
+    () => ({
+      ...(draft.faces !== null && draft.faces.length > 0 && info?.schema.properties.faces !== undefined ? { faces: draft.faces } : {}),
+      ...(draft.edges !== null && draft.edges.length > 0 && info?.schema.properties.edges !== undefined ? { edges: draft.edges } : {}),
+      ...(info?.schema.properties.openings !== undefined && ((draft.edges?.length ?? 0) > 0 || (draft.faces?.length ?? 0) > 0) ? { openings: (draft.edges?.length ?? 0) > 0 ? draft.edges : draft.faces } : {}),
+    }),
+    [draft.faces, draft.edges, info],
   );
   const preset = useMemo(
     () => (reads.tools.length > 0 ? { ...draft.params, ...withFaces, inputs: reads.inputs, tools: reads.tools } : { ...draft.params, ...withFaces, inputs: reads.inputs }),
@@ -121,6 +127,7 @@ function CardBody({ draft }: { draft: OperationDraft }) {
         setParams((current) => ({ ...current, [base]: withComponent({ ...values, ...current }, base, axis as Axis, value) }));
         return;
       }
+      if (name === "combine") setCombine(value);
       setParams((current) => ({ ...current, [name]: value }));
     },
     [schema, values],
@@ -130,7 +137,7 @@ function CardBody({ draft }: { draft: OperationDraft }) {
 
   const run = useCallback(async () => {
     // One pure helper builds the payload, so what the card sends is testable without a renderer.
-    const payload = operationCreatePayload(draft.type, params, parts, draft.faces, info?.schema);
+    const payload = operationCreatePayload(draft.type, params, parts, draft.faces, info?.schema, draft.edges);
     const autoRun = typeof params.auto_run === "boolean" ? params.auto_run : undefined;
     setBusy(true);
     setRefused("");
@@ -145,7 +152,7 @@ function CardBody({ draft }: { draft: OperationDraft }) {
     } finally {
       setBusy(false);
     }
-  }, [draft.id, draft.type, parts, draft.faces, params, info, execute]);
+  }, [draft.id, draft.type, parts, draft.faces, draft.edges, params, info, execute]);
   // The newest Run, for an Enter whose field commit lands in the same turn (see `onKeyDown`).
   const runRef = useRef(run);
   runRef.current = run;
@@ -161,8 +168,8 @@ function CardBody({ draft }: { draft: OperationDraft }) {
   // An implicit operation's form shows only the parameters its kind reads (a sphere has no edge
   // lengths); the kind is the form's own value, so changing it changes the fields at once.
   const include = useCallback(
-    (name: string) => !HIDDEN.has(name) && !(implicit && IMPLICIT_HIDDEN.has(name)) && implicitShows(draft.type, { ...values, ...params }, name),
-    [draft.type, implicit, values, params],
+    (name: string) => !HIDDEN.has(name) && !(name === "combine" && parts.length === 0) && !(implicit && IMPLICIT_HIDDEN.has(name)) && implicitShows(draft.type, { ...values, ...params }, name),
+    [draft.type, implicit, values, params, parts.length],
   );
   const jsonText = useCallback((name: string, value: unknown) => operationJsonText(value), []);
 
@@ -190,7 +197,7 @@ function CardBody({ draft }: { draft: OperationDraft }) {
   const shown = { ...values, ...params };
   const label = implicitTitle(draft.type, shown) ?? info?.label ?? draft.type;
   const nameOf = (id: string): string => findNode(tree, id)?.name ?? id;
-  const roles = implicit ? targetAndTools(draft.type, parts) : null;
+  const roles = implicit ? targetAndTools(draft.type, draft.type === "solid_sketch" ? reads.inputs : parts) : null;
   const [targetWord, toolWord] = roleWords(draft.type, shown.op);
 
   // Enter in a field runs the card (review finding B9). The field's own Enter commits first, in the
@@ -244,6 +251,7 @@ function CardBody({ draft }: { draft: OperationDraft }) {
             )}
           </div>
         )}
+        {draft.type === "pipe" && <PathTable value={shown.path} disabled={busy} onChange={(path) => commit("path", path)} />}
         {draft.type === "implicit_sketch" && shown.profile === "custom" && <EditSketchButton opId={null} params={shown} />}
         {schema && (
           <SchemaFields

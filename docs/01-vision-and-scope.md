@@ -87,7 +87,7 @@ you like to make.*
 |---|---|
 | Remote execution: SSH hosts (schedulers and containers follow in v1.5) | Professional infrastructure. |
 | Fluent engine through PyFluent | Users with Fluent licences get Stokes' workflow on Fluent. |
-| Embedded LLM assistant and the MCP server | Agent-driven workflows are the premium tier; the plain API and CLI stay free. |
+| Embedded LLM assistant with cloud providers | The on-device assistant, the MCP server, the plain API and the CLI stay free (ADR-0068). |
 | Reports (HTML, PDF via print) | Productivity for professional use. |
 | Shape optimisation (ADR-0017): CAD-parametric shape studies, adjoint sensitivity maps, adjoint shape and topology optimisation through adjoint-capable engines | The premium optimisation tier; the incumbents sell these as add-ons. |
 

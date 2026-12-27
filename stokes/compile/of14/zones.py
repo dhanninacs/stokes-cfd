@@ -31,8 +31,10 @@ from stokes.compile.errors import CompileInvalid, CompileUnsupported
 from stokes.compile.foam import WORD_RE, Dict, Entry, List_, Raw, Word, render_file
 from stokes.compile.snapshot import PatchCondition, RegionCase, SolveSnapshot
 from stokes.compile.zone_case import ALL, Vector, ZoneCase
-from stokes.physics.zones.model import HEAT_SOURCE, POROUS_ZONE, ROTATING_ZONE
+from stokes.physics.zones.model import HEAT_EXCHANGER, HEAT_SOURCE, POROUS_ZONE, ROTATING_ZONE
 from stokes.physics.zones.support import refusal
+
+from . import sliding
 
 #: The cell zone `topoSet` makes of a whole region for its porosity.
 WHOLE_ZONE = "wholeRegion"
@@ -64,6 +66,7 @@ def validate(snap: SolveSnapshot) -> None:
                     },
                 )
             _check(zone, patches)
+    sliding.validate(snap)
 
 
 def _check(zone: ZoneCase, patches: tuple[PatchCondition, ...]) -> None:
@@ -92,11 +95,15 @@ def _check(zone: ZoneCase, patches: tuple[PatchCondition, ...]) -> None:
             raise invalid("needs a speed other than zero")
         if zone.axis is None or math.hypot(*zone.axis) < 1e-12 or zone.origin is None:
             raise invalid("needs an axis and a point on it")
-        if not any(p.mrf_zone == zone.name for p in patches):
+        if not any(p.moves if zone.sliding else p.mrf_zone == zone.name for p in patches):
             raise invalid(
                 "has no wall that turns: a rotating frame moves the flow through the walls inside "
                 "it. Put the rotor's walls inside its body"
             )
+    elif zone.kind == HEAT_EXCHANGER:
+        numbers = (zone.conductance, zone.other_temperature)
+        if not all(v is not None and math.isfinite(v) and v > 0 for v in numbers):
+            raise invalid("needs a conductance and the other side's temperature, above zero")
     else:
         raise invalid(f"is of an unknown kind {zone.kind!r}")
 
@@ -148,10 +155,29 @@ def fv_models(zones: tuple[ZoneCase, ...]) -> tuple[Entry, ...]:
             )
         elif zone.kind == POROUS_ZONE:
             body = _porosity(zone)
+        elif zone.kind == HEAT_EXCHANGER:
+            body = _exchanger(zone)
         else:
             continue
         out.append(Entry(f"zone_{zone.name}", body))
     return tuple(out)
+
+
+def _exchanger(zone: ZoneCase) -> Dict:
+    """`heatTransfer` (`src/fvModels/interRegion`): htc Av (Ta - T) in every cell, partly implicit
+    so that a strong core cannot overshoot the other side. Only the product counts, so it is all in
+    `htc`. The agent loads its library, as it does radiation's."""
+    return Dict(
+        (
+            Entry("type", Word("heatTransfer")),
+            Entry("cellZone", Word(zone.cell_zone)),
+            Entry("semiImplicit", Word("yes")),
+            Entry("Ta", float(zone.other_temperature or 0.0)),
+            Entry("Av", 1.0),
+            Entry("heatTransferCoefficientModel", Word("constant")),
+            Entry("htc", float(zone.conductance or 0.0)),
+        )
+    )
 
 
 def _porosity(zone: ZoneCase) -> Dict:
@@ -201,7 +227,7 @@ def files(snap: SolveSnapshot, own: tuple[Entry, ...] = ()) -> dict[str, str]:
     models = (*own, *fv_models(snap.zones))
     if models:
         out["constant/fvModels"] = render_file("fvModels", Dict(models), location="constant")
-    turning = [zone for zone in snap.zones if zone.kind == ROTATING_ZONE]
+    turning = [zone for zone in snap.zones if zone.kind == ROTATING_ZONE and not zone.sliding]
     if turning:
         out["constant/MRFProperties"] = render_file(
             "MRFProperties",

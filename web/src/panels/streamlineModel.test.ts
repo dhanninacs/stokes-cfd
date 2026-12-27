@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_SEEDS, NO_STREAMLINES, seedRake, speedRangeOf } from "./streamlineModel";
+import { MAX_SEEDS, NO_STREAMLINES, linesForField, seedRake, speedRangeOf, type StreamlineState } from "./streamlineModel";
 
 /**
  * The streamlines control's rules (results item 4).
@@ -84,5 +84,20 @@ describe("NO_STREAMLINES", () => {
     expect(NO_STREAMLINES.phase).toBe("idle");
     expect(NO_STREAMLINES.lines).toEqual([]);
     expect(NO_STREAMLINES.range).toBeNull();
+  });
+});
+
+describe("linesForField", () => {
+  const state = { ...NO_STREAMLINES, phase: "ready", lines: [{ points: [[0, 0, 0], [1, 0, 0]], speeds: [1.9, 2] }], range: { min: 1.9, max: 2 } } as unknown as StreamlineState;
+
+  it("names the field whose legend the colours belong to", () => {
+    expect(linesForField(state, "U_mag").field).toBe("U_mag");
+    // Lines that do not carry the shown field are coloured by their speed, and say so.
+    expect(linesForField(state, "p").field).toBe("U_mag");
+  });
+
+  it("has a scale of its own for a colouring chosen on purpose, or with no field shown", () => {
+    expect(linesForField({ ...state, colorBy: "speed" } as unknown as StreamlineState, "U_mag").field).toBeNull();
+    expect(linesForField(state, null)).toMatchObject({ field: null, range: { min: 1.9, max: 2 } });
   });
 });

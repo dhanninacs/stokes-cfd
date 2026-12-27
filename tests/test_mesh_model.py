@@ -17,7 +17,7 @@ from stokes.mesh.errors import MeshBusy, MeshError, MeshInvalid, MeshNotBuilt, N
 from stokes.mesh.model import RESULT_STATES, mesh_specs
 from stokes.model import registry
 
-MESH_TYPES = ("mesh_settings", "mesh_result", "mesh_patch", "mesh_refinement")
+MESH_TYPES = ("mesh_settings", "mesh_result", "mesh_patch", "mesh_refinement", "mesh_edit")
 
 
 @pytest.mark.parametrize("type_name", MESH_TYPES)
@@ -68,6 +68,8 @@ def test_the_settings_parameters_are_the_briefs() -> None:
         # Boundaries task can be `done` without a finding nobody wrote down. Written only
         # through `mesh.configure`, so it is an undo step and a journal record.
         "accept_unassigned": "bool",
+        # What checks the finished mesh; it does not change the mesh, so it is not in the basis.
+        "mesh_check": "enum",
         # **The layer set-up (brief M-504)**: the counts the writer turns into snappy's
         # `addLayersControls`, and the ranges the `validate` hooks enforce.
         "layers": "int",
@@ -84,6 +86,58 @@ def test_the_settings_parameters_are_the_briefs() -> None:
         "plane": "enum",
         "thickness": "quantity",
         "wedge_angle": "number",
+        # **The finer settings (ADR-0070)**, every one off by default.
+        "curvature_angle": "number",
+        "curvature_source": "enum",
+        "shortest_edge": "quantity",
+        "gap_cells": "int",
+        "part_gap_cells": "int",
+        "triangle_cells": "number",
+        "smallest_size": "quantity",
+        "largest_gap": "quantity",
+        "sticky_gap": "quantity",
+        "size_rows": "int",
+        "keep_thin_passages": "bool",
+        "mark_edges": "bool",
+        "surface_step": "enum",
+        "surface_step_size": "quantity",
+        "wrap_gap": "quantity",
+        "wrap_centre": "vector",
+        "wrap_size": "vector",
+        "join_bad_cells": "bool",
+        "clean_holes": "quantity",
+        "clean_pieces": "quantity",
+        "fit_passes": "int",
+        "fit_step": "number",
+        "fit_move": "number",
+        "fit_smoothing": "int",
+        "total_layer_thickness": "quantity",
+        "layer_aspect_ratio": "number",
+        "outer_layers": "int",
+        "outer_ratio": "number",
+        "layer_fit": "enum",
+        "max_layer_step": "int",
+        "layer_exit_angle": "number",
+        "open_touching": "bool",
+        "layer_smoothing": "enum",
+        "smoothing_skewness": "number",
+        "smoothing_angle": "number",
+        "layer_evenness": "number",
+        "layer_gap_share": "number",
+        "sweep_layers": "int",
+        "sweep_ratio": "number",
+        "sweep_thin": "bool",
+        "along_size": "quantity",
+        "improve_mesh": "bool",
+        "cell_finish": "enum",
+        "stop_after": "enum",
+        "strict_features": "bool",
+        "separate_bodies": "bool",
+        "shared_faces": "bool",
+        "core_rows": "int",
+        "volume_fill": "enum",
+        "fill_growth": "number",
+        "outer_box": "enum",
     }
     # `region` is added with snappy (T-150); it must not appear early.
     assert "region" not in kinds
@@ -186,7 +240,7 @@ def test_the_settings_survive_a_save_and_load_round_trip(tmp_path: Path) -> None
 def test_the_catalogue_lists_every_mesher_with_a_reason() -> None:
     """An unbuilt mesher is listed rather than hidden, and says why — a user who cannot find cfMesh
     assumes Stokes forgot it."""
-    assert len(MESHERS) == 7
+    assert len(MESHERS) == 11
     built = [spec for spec in MESHERS if spec.built]
     # **Two are built now** (claude-win2's 1045): snappyHexMesh is implemented and is the default,
     # so the list is blockMesh (the bounding-box shortcut, still user-selectable) and snappyHexMesh
@@ -198,7 +252,11 @@ def test_the_catalogue_lists_every_mesher_with_a_reason() -> None:
         "cfmesh_tet",
         "cfmesh_poly",
         "polyhex",
+        "swept",
+        "structured",
         "gmsh",
+        "filled",
+        "file",
     ]
     blockmesh = built[0]
     assert blockmesh.domains == ("part", "box")

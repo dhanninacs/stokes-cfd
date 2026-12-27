@@ -44,11 +44,30 @@ STEP_TO_TASKS: dict[str, tuple[str, ...]] = {
     "symmetryType": ("volume",),
     # The tetrahedral and hex-dominant types' snap (`cfmesh.SNAP_STEP`), one per planar plane.
     "flattenSymmetry": ("volume",),
+    # ADR-0070: the surface prepared, the swept type's three steps, and the finishing.
+    "checkTools": ("surface",),
+    "wrapSurface": ("surface",),
+    "remeshSurface": ("surface",),
+    "pinchSurface": ("surface",),
+    "alignSurface": ("surface",),
+    "alignBack": ("volume",),
+    "markEdges": ("surface",),
+    "meshBodies": ("volume",),
+    "sweepPrepare": ("surface",),
+    "cartesian2DMesh": ("volume",),
+    "sweepFinish": ("volume",),
+    "structuredMesh": ("volume",),
+    # ADR-0072: the surface mesh, a look at it, and the volume filled from it.
+    "checkSurface": ("surface",),
+    "fillVolume": ("volume",),
+    "convertCells": ("volume",),
+    "improveMesh": ("volume",),
     # ADR-0043: Gmsh, its conversion and the patch types it needs set.
     "gmsh": ("volume",),
     "gmshToFoam": ("volume",),
     "patchType": ("volume",),
     "checkMesh": ("quality",),
+    "check": ("quality",),
 }
 
 #: The line a result made before the parts existed shows on its volume task. Generating once
@@ -359,7 +378,7 @@ def _quality_state(
     if result_status == "stale":
         return "stale"
     if state == "failed":
-        return "idle" if step and step != "checkMesh" else "failed"
+        return "idle" if step and step not in ("checkMesh", "check") else "failed"
     if state == "done":
         return "done" if bool(status.get("ok")) else "todo"
     return "idle"

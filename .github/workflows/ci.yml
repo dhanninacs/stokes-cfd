@@ -47,6 +47,7 @@ jobs:
           python tools/check_ip.py
           python tools/check_no_foam_content.py
           python tools/audit_licenses.py
+          python tools/gen_command_catalogue.py --check
       - name: Vulnerabilities
         run: python tools/audit_vulnerabilities.py
       - uses: actions/setup-node@v4

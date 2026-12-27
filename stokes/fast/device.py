@@ -163,6 +163,48 @@ def _usable_adapters(wgpu: Any) -> list[Any]:  # Any: the wgpu module and its ad
 _BACKEND_RANK = {"Vulkan": 0, "Metal": 0, "D3D12": 1}
 
 
+#: Seconds a read from the GPU may wait for the work queued before it. A healthy read takes
+#: milliseconds (the slowest, a step batch's ``finish``, well under a second); a GPU that another
+#: program holds can leave it waiting for twenty minutes and more (measured 2026-12-20: a Fast test
+#: stalled 21 minutes in a read while other work filled the card), and wgpu's own ``read_buffer``
+#: waits for ever. Past this the read fails, and the run with it, instead of hanging its thread.
+READ_TIMEOUT = 120.0
+
+
+def read_buffer(
+    device: Any, buffer: Any, offset: int = 0, size: int | None = None
+) -> memoryview:  # Any: wgpu objects
+    """``device.queue.read_buffer(buffer, offset, size)``, but waiting at most
+    :data:`READ_TIMEOUT` for the GPU; ``FastUnavailable`` (reason ``gpu_stalled``) after that.
+
+    The same steps as wgpu's own: copy into a mappable buffer, map it, copy the bytes out."""
+    wgpu = _wgpu()
+    length = buffer.size - offset if not size else int(size)
+    staging = device.create_buffer(
+        size=length, usage=wgpu.BufferUsage.COPY_DST | wgpu.BufferUsage.MAP_READ
+    )
+    try:
+        encoder = device.create_command_encoder()
+        encoder.copy_buffer_to_buffer(buffer, offset, staging, 0, length)
+        device.queue.submit([encoder.finish()])
+        promise = staging.map_async(wgpu.MapMode.READ)
+        # wgpu-native resolves the promise from its per-device poll thread and sets this event;
+        # `sync_wait` waits on it with no limit. Without the event (another backend), wait as wgpu
+        # does.
+        settled = getattr(promise, "_thread_event", None)
+        if settled is not None and not settled.wait(READ_TIMEOUT):
+            raise FastUnavailable(
+                f"the GPU did not answer within {READ_TIMEOUT:.0f} s; another program may be "
+                "using it. The preview stopped",
+                details={"reason": "gpu_stalled", "seconds": READ_TIMEOUT},
+            )
+        promise.sync_wait()
+        data: memoryview = staging.read_mapped()
+        return data
+    finally:
+        staging.destroy()
+
+
 def list_adapters() -> list[AdapterInfo]:
     """The adapters a run may ask for by ``id``, one per device (the best backend that reaches it):
     the GPUs first, then the CPU's software one."""
@@ -594,9 +636,7 @@ class Lattice:
     def read_react(self) -> NDArray[np.float32]:
         """Every cell's reacting coupling ``(source, nu ratio, eddy nu, 0)``: for the tests."""
         return (
-            np.frombuffer(self.device.queue.read_buffer(self.rx), dtype=np.float32)
-            .reshape(-1, 4)
-            .copy()
+            np.frombuffer(read_buffer(self.device, self.rx), dtype=np.float32).reshape(-1, 4).copy()
         )
 
     def set_sa(self, on: bool) -> None:
@@ -688,17 +728,15 @@ class Lattice:
     def read_distance(self) -> NDArray[np.float32]:
         """Every cell's wall distance in cells (1 where it is no fluid): for the tests."""
         assert self.dist is not None
-        return np.frombuffer(self.device.queue.read_buffer(self.dist), dtype=np.float32).copy()
+        return np.frombuffer(read_buffer(self.device, self.dist), dtype=np.float32).copy()
 
     def read_eddy_viscosity(self) -> NDArray[np.float32]:
         """Every cell's eddy viscosity in lattice units (the model's): for the tests."""
-        return np.frombuffer(self.device.queue.read_buffer(self.mean), dtype=np.float32).copy()
+        return np.frombuffer(read_buffer(self.device, self.mean), dtype=np.float32).copy()
 
     def read_chi(self) -> NDArray[np.float32]:
         """Every cell's ``chi`` (``nu~`` over the molecular viscosity), for the tests."""
-        raw = np.frombuffer(
-            self.device.queue.read_buffer(self.chi[self._chi_current]), dtype=np.float32
-        )
+        raw = np.frombuffer(read_buffer(self.device, self.chi[self._chi_current]), dtype=np.float32)
         return raw + np.float32(SA_CHI_IN)
 
     def set_params(self, value: bytes) -> None:
@@ -878,16 +916,16 @@ class Lattice:
 
     def finish(self) -> None:
         """Wait for the queued steps: a tiny read waits for every submission before it."""
-        self.device.queue.read_buffer(self.counters, 0, 8)
+        read_buffer(self.device, self.counters, 0, 8)
 
     def take_counters(self) -> tuple[int, int]:
         """(cells the guard acted on, cells that went NaN) since the last call; then zero them."""
-        raw = np.frombuffer(self.device.queue.read_buffer(self.counters, 0, 8), dtype=np.uint32)
+        raw = np.frombuffer(read_buffer(self.device, self.counters, 0, 8), dtype=np.uint32)
         self.device.queue.write_buffer(self.counters, 0, np.zeros(2, dtype=np.uint32))
         return int(raw[0]), int(raw[1])
 
     def read_flags(self) -> NDArray[np.uint32]:
-        return np.frombuffer(self.device.queue.read_buffer(self.flags), dtype=np.uint32).copy()
+        return np.frombuffer(read_buffer(self.device, self.flags), dtype=np.uint32).copy()
 
     def sample_plane(self, axis: int, plane: int, params: bytes) -> NDArray[np.float32]:
         """``(2, n2, n1, 4)``: the plane's velocity and density deviation (1e30 for a cell that
@@ -910,7 +948,7 @@ class Lattice:
         )
         self._run(self._slice, group, ((n1 + 7) // 8, (n2 + 7) // 8))
         data = (
-            np.frombuffer(self.device.queue.read_buffer(out), dtype=np.float32)
+            np.frombuffer(read_buffer(self.device, out), dtype=np.float32)
             .reshape(2, n2, n1, 4)
             .copy()
         )
@@ -945,9 +983,7 @@ class Lattice:
         )
         self._run(self._gather, group, ((cells.size + GROUP - 1) // GROUP, 1))
         data = (
-            np.frombuffer(self.device.queue.read_buffer(out), dtype=np.float32)
-            .reshape(2, -1, 4)
-            .copy()
+            np.frombuffer(read_buffer(self.device, out), dtype=np.float32).reshape(2, -1, 4).copy()
         )
         ids.destroy()
         out.destroy()

@@ -281,6 +281,7 @@ export function uiItems(reset: () => void): UiItem[] {
     // **"Fast" finds the panel, not a raw command.** Typed alone it listed fast.stop, fast.start and three
     // more above "Open Fast mode" (GUI review, 2026-11-22): the label of this entry starts with the word.
     { kind: "ui", key: "ui:fast", name: "Fast mode", description: "Open the GPU preview's panel", section: "actions", run: () => void openPanelById("fast") },
+    { kind: "ui", key: "ui:parameters", name: "Parameters", description: "Name the case's values and change them in one place", section: "actions", run: () => void openPanelById("parameters") },
   );
   return [...items, ...moveItems()];
 }

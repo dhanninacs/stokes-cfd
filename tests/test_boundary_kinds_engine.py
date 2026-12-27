@@ -34,7 +34,9 @@ def test_the_catalogue_kinds_an_engine_lacks_are_the_ones_that_fail_at_solve_tim
     assert spec.supports("velocity_inlet") and spec.supports("pressure_outlet")
     assert spec.supports("wall") and spec.supports("symmetry")
     assert spec.supports("mass_flow_inlet")
-    assert not spec.supports("cyclic")
+    assert spec.supports("cyclic") and not spec.supports("interface")
+    assert not engine("coupled.simple").supports("cyclic")
+    assert not engine("gpu.simple").supports("cyclic")
     assert spec.supports("pressure_inlet") and spec.supports("mass_flow_outlet")
     # The volumetric-flow inlet was written but listed as "not in this solver yet" (2026-12-15).
     # ... by every engine that has an inlet at all: gpuFluidFoam solves a closed volume and
@@ -58,8 +60,9 @@ def test_kinds_with_an_engine_mark_what_it_cannot_write(tmp_path: Path) -> None:
     assert list(rows) == list(KIND_IDS)  # unsupported kinds stay listed, to be shown disabled
     assert rows["velocity_inlet"]["supported"] is True
     assert rows["velocity_inlet"]["unsupported_reason"] is None
-    assert rows["cyclic"]["supported"] is False
-    assert rows["cyclic"]["unsupported_reason"] == UNSUPPORTED_KIND_REASON
+    assert rows["cyclic"]["supported"] is True
+    assert rows["interface"]["supported"] is False
+    assert rows["interface"]["unsupported_reason"] == UNSUPPORTED_KIND_REASON
     assert rows["pressure_inlet"]["supported"] is True
     assert rows["mass_flow_inlet"]["supported"] is True
     assert json.loads(json.dumps(list(rows.values())))  # still plain JSON
@@ -73,7 +76,7 @@ def test_kinds_without_an_engine_or_project_filters_nothing(tmp_path: Path) -> N
 def test_kinds_default_to_the_open_projects_engine(tmp_path: Path) -> None:
     session = new_session(tmp_path)
     rows = kinds_of(session.execute("boundary.kinds"))
-    assert rows["cyclic"]["supported"] is False
+    assert rows["interface"]["supported"] is False
     assert rows["wall"]["supported"] is True
 
 
