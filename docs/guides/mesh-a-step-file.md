@@ -57,7 +57,7 @@ uses.
 
 ## Notes on cfMesh
 
-- **Windows:** FoamWin v14.0.0-win.5 and newer include cfMesh.
+- **Windows:** FoamWin v14.0.0-win.5 and newer include cfMesh. From win.23 it is [StokesMesh]({{ "/stokesmesh/" | relative_url }}), our fork of it.
 - **Linux:** do not use cfMesh 1.2.0 with OpenFOAM 14; build the Foundation-13
   port as described in the
   [Linux install guide](https://github.com/dhanninacs/stokes-cfd/blob/main/docs/INSTALL-LINUX.md).
