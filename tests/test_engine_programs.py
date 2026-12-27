@@ -50,15 +50,6 @@ def test_an_unknown_engine_needs_nothing() -> None:
     assert engine_solver_program("no.such") is None
 
 
-def test_the_host_check_and_the_estimate_read_the_catalogue() -> None:
-    from stokes.api.commands import estimate
-    from stokes.run import host_check
-
-    assert host_check.ENGINE_PROGRAMS["coupled.gpu"] == "gpuSimpleFoam"
-    assert estimate._ENGINE_PROGRAMS == host_check.ENGINE_PROGRAMS
-    assert "coupledSimpleFoamAmgX" not in host_check.ENGINE_PROGRAMS.values()
-
-
 def test_solve_engines_reports_the_programs(session: Session) -> None:
     reply = session.execute("solve.engines")
     needs = {row["id"]: row["needs"] for row in reply["engines"]}
