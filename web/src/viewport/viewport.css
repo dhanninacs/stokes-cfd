@@ -716,3 +716,28 @@
 .viewport-webgl-error-hint {
   font-size: 12px;
 }
+
+/* What the colours of the cut mesh stand for: under the top bar, at the right. */
+.cell-legend {
+  position: absolute;
+  top: 62px;
+  right: calc(var(--slot-right, 0px) + 12px);
+  z-index: 6;
+  display: grid;
+  gap: 5px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  font-size: 11px;
+  color: var(--text);
+  pointer-events: none;
+}
+.cell-legend-row {
+  display: grid;
+  grid-template-columns: 34px 1fr auto;
+  align-items: center;
+  gap: 8px;
+}
+.cell-legend-row i {
+  height: 8px;
+  border-radius: 2px;
+}

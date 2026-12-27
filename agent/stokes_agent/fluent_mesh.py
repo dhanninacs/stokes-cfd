@@ -348,7 +348,7 @@ def _face_zones(
     return out
 
 
-def _shapes(mesh: FoamMesh) -> I64:
+def cell_shapes(mesh: FoamMesh) -> I64:
     """Fluent's cell type for every cell. The number of faces of each kind settles it: only a
     hexahedron has six four-sided faces, only a wedge two triangles and three of them, and so on."""
     import numpy as np
@@ -443,7 +443,7 @@ def write(
     order = np.argsort(of, kind="stable")
     number = np.empty(mesh.cells, dtype=np.int64)
     number[order] = np.arange(mesh.cells)
-    shapes = _shapes(mesh)[order]
+    shapes = cell_shapes(mesh)[order]
     zones = _face_zones(mesh, of, domains, solids, types)
     faces = mesh.offsets.size - 1
     taken: set[str] = set()

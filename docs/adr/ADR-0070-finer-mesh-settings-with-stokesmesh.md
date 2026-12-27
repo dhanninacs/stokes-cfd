@@ -295,3 +295,19 @@ meshed apart.
   cannot be placed.
 - **Not for movement during a run.** Rotors have their own way (ADR-0057); for anything else each position is a mesh and a run.
 - Needs a StokesMesh with `insert` (`mesh_insert` in the host record), which FoamWin win.23 has not.
+
+## Addendum, 2026-12-28: every cell split
+
+`split` is one more change to the finished mesh (`mesh.edit_add`): `stokesmesh multiply` divides every cell at its
+corners, a cube into eight, up to three times over. It is mesh multiplication (Houzeaux and others, 2013).
+
+- **What it is for:** a mesh far larger than a mesher makes in the same memory and time, and a second mesh for
+  comparison whose cells are exactly half as large everywhere.
+- **What stays:** boundaries, layers and the shape, down to its facets. Splitting does not go back to the CAD, so a
+  curve needs enough cells first. The first layer is half as high after each time.
+- **What it costs:** the estimate counts eight cells for each, checked against `max_cells`. Cells that are turned over
+  in a corner are put right where the points around them may move; in tight places of a polyhedral mesh a few faces can
+  stay wrong, which the mesh check reports. A mesh of tetrahedra and prisms had none after five times over.
+- **A mesh too large for one computer** is made with the tool itself, not in a Stokes job: `decomposePar`, then
+  `stokesmesh multiply` on the case, which does one piece at a time. Stokes keeps a mesh in one piece until the solver
+  starts, and its results are put together again at the end, so a job is still bound by one computer's memory.

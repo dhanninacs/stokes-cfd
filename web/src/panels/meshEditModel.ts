@@ -2,7 +2,7 @@ import type { NodeSummary } from "../api/types";
 
 /** The changes to the finished mesh as `mesh.edit_list` answers them (`stokes/mesh/edits.py`). */
 
-export type EditKind = "plate" | "repeat" | "mirror" | "extrude" | "shift" | "reassign" | "mend" | "join" | "collapse" | "nudge" | "place" | "mark" | "open";
+export type EditKind = "plate" | "repeat" | "mirror" | "extrude" | "shift" | "reassign" | "mend" | "join" | "collapse" | "nudge" | "place" | "split" | "mark" | "open";
 
 export const EDIT_LABELS: Record<EditKind, string> = {
   plate: "Thin plate",
@@ -16,6 +16,7 @@ export const EDIT_LABELS: Record<EditKind, string> = {
   collapse: "Closed edge",
   nudge: "Moved point",
   place: "Placed body",
+  split: "Split cells",
   mark: "Marked faces",
   open: "Opened faces",
 };

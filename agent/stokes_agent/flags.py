@@ -157,6 +157,7 @@ ARGV_PATTERNS: dict[str, tuple[str, ...]] = {
         rf"( --turn {_AXIS} {_SIGNED} --about {_POINT})?",
         rf"insert \. --mesh {_NAME} --region --outer {_NAME}"
         rf"( --turn {_AXIS} {_SIGNED} --about {_POINT})?( --by {_POINT})?",
+        r"multiply \. --levels [1-3] --ascii",
         rf"reflect \. --normal {_AXIS} --about {_POINT}",
         rf"extrude \. --patch {_NAME} --thickness {_NUM} --layers [0-9]{{1,4}} --ratio {_NUM}",
         rf"fit-check \. --surface {_SURFACE} --angle {_NUM} --within {_NUM}( --stop)?",

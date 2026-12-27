@@ -36,6 +36,7 @@ import { FieldsController } from "./fields";
 import { FastLayer } from "./fastLayer";
 import { IsoLayer } from "./isoLayer";
 import { IsoStatusLine } from "./IsoStatusLine";
+import { CellLegend } from "./CellLegend";
 import { FieldLegend } from "./FieldLegend";
 import { legendOf } from "../panels/legendModel";
 import { volumeArrowLength, volumeArrowSeeds, volumeArrowsShown } from "../panels/arrowModel";
@@ -1370,6 +1371,7 @@ export default function Viewport() {
       {/* The legend of the field that colours the mesh in the Results stage (T-218). In Guided mode the
           guided layer draws it under the step card instead, so the two never sit in the same corner. */}
       {!guided && <FieldLegend />}
+      <CellLegend />
       {/* The value of the shown field under the pointer, in the Results stage. */}
       <HoverReadout scene={scene} fields={fieldsRef} host={hostRef} />
       {/* The iso-surface in the scene: its field, value and triangle count, while it is drawn. */}
