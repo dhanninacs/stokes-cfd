@@ -123,6 +123,23 @@ script: mesh-view
   <p class="small">Slant is OpenFOAM’s non-orthogonality; lower is better. The slowest of the three has the squarest&nbsp;cells.</p>
 </section>
 
+<section class="plain" id="billion">
+  <h2>A billion cells, one piece at a&nbsp;time.</h2>
+  <p>Mesh the part, cut the mesh into pieces with OpenFOAM’s <code>decomposePar</code>, then let StokesMesh split every cell into eight.
+  Only one piece is ever in memory, and they still fit together&nbsp;afterwards.</p>
+  <div class="sheet" tabindex="0" role="region" aria-label="A mesh of a billion cells"><table>
+    <tbody>
+      <tr><th>Cells</th><td class="n">1,091,379,200</td></tr>
+      <tr><th>Pieces, each passing the mesh check</th><td class="n">512</td></tr>
+      <tr><th>Time for the last three splits, with the checks</th><td class="n">25 minutes</td></tr>
+      <tr><th>Most memory at any time</th><td class="n">1.25 GB</td></tr>
+    </tbody>
+  </table></div>
+  <p class="small">A pipe bend with layers, on the same small Intel&nbsp;N95. The pieces were checked and not kept, and no solver was run on
+  them: that takes a cluster, and an OpenFOAM built to count that far. Walls keep the facets of the first mesh. New in FoamWin win.25.
+  <a href="https://github.com/dhanninacs/StokesMesh/blob/main/docs/SCALING.md#past-what-fits-in-memory">How, and its limits</a>.</p>
+</section>
+
 <section class="plain" id="place">
   <h2>Mesh a wing once. Turn it as often as you&nbsp;like.</h2>
   <p>Give a body its own fine mesh, then place it in the flow’s mesh at any angle. StokesMesh cuts the hole and joins the two. The
@@ -131,7 +148,7 @@ script: mesh-view
     <figure><img src="{{ '/images/stokesmesh/wing-0.webp' | relative_url }}" width="1100" height="720" loading="lazy" alt="Cut through the mesh round a wing section lying level in a tunnel"><figcaption>Level</figcaption></figure>
     <figure><img src="{{ '/images/stokesmesh/wing-14.webp' | relative_url }}" width="1100" height="720" loading="lazy" alt="The same wing and its cells, turned by 14 degrees in the same tunnel"><figcaption>Turned by 14°, with the same cells round&nbsp;it</figcaption></figure>
   </div>
-  <p class="small">New in FoamWin win.24. For a ball at Reynolds number 10, drag was 4.446 placed and 4.470 with the ball meshed as part of the
+  <p class="small">In FoamWin since win.24. For a ball at Reynolds number 10, drag was 4.446 placed and 4.470 with the ball meshed as part of the
   tunnel. Nothing moves while the solver&nbsp;runs.</p>
 </section>
 
