@@ -42,6 +42,10 @@ asked for the same: 0.3 mm cells on the metal, 1.2 mm far away, and five boundar
 “In the gaps” is the metal within 20 mm of the middle. Every time is from up to 8 cores of an Intel i9-13900. StokesMesh’s are
 from one run each.
 
+**Correction, 28 December:** the times of the first four are probably for the fill alone. They need a mesh of the surface first,
+and that step runs on one core. At this size it took 280 s on a slow, busy four-core PC, and it has not been timed on the i9. So
+compare speeds with StokesMesh’s `cartesianMesh`, which does the whole job in its 111 s.
+
 ## Look at the end of a gap
 
 <figure class="pic"><img src="{{ '/images/stokesmesh/cooler-gaps.webp' | relative_url }}" alt="The same cut through the closed end of two gaps in three meshes. snappyHexMesh's layers stop early, cfMesh's pinch together, StokesMesh's go round the end." width="1800" height="652" loading="lazy">
@@ -76,7 +80,7 @@ but only a much finer mesh could show which number is right.
 ## Which would I pick?
 
 Polyhedra, or cubes with polyhedra when there is a lot of open air around the part. They kept the layers and had about a third of
-the cells of the tetrahedra, so the solver has less to do. Tetrahedra are the quickest to make, for a first look.
+the cells of the tetrahedra, so the solver has less to do. Tetrahedra are the quickest to fill, for a first look.
 
 ## What it does not prove
 
