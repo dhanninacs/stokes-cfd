@@ -47,8 +47,6 @@ def _refuse_wait(ctx: CommandContext, wait: bool) -> None:
 def _cells_now(ctx: CommandContext) -> tuple[float, int]:
     """About the cells the project's own sizes give, and the limit; refused when it cannot mesh."""
     from stokes.api.mesh_study import MeshStudyError
-    from stokes.mesh.service import MeshService
-    from stokes.mesh.snapshot import snapshot_for
 
     setup = ctx.session.execute("setup.check")
     wrong = next((f for f in setup["findings"] if f["severity"] == "error"), None)
@@ -56,6 +54,15 @@ def _cells_now(ctx: CommandContext) -> tuple[float, int]:
         raise MeshStudyError(
             f"this case cannot be solved yet: {wrong['message']}", code="mesh.study_not_ready"
         )
+    return cells_now(ctx)
+
+
+def cells_now(ctx: CommandContext) -> tuple[float, int]:
+    """The same for a case that only has to be meshed."""
+    from stokes.api.mesh_study import MeshStudyError
+    from stokes.mesh.service import MeshService
+    from stokes.mesh.snapshot import snapshot_for
+
     service = MeshService.of(ctx.session)
     prepared = service.prepared()
     findings = prepared["precheck"].get("findings") or []

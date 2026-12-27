@@ -44,8 +44,14 @@ DRIVER_MODULES: dict[str, str] = {
     "cfmesh_tet": "stokes.mesh.drivers.cfmesh",
     "cfmesh_poly": "stokes.mesh.drivers.cfmesh",
     "polyhex": "stokes.mesh.drivers.cfmesh",
+    "swept": "stokes.mesh.drivers.cfmesh",
+    "structured": "stokes.mesh.drivers.cfmesh",
     # ADR-0043: Gmsh as a separate program, driven through a `.geo` script and `gmshToFoam`.
     "gmsh": "stokes.mesh.drivers.gmsh",
+    # ADR-0072: a surface mesh, then the volume filled from it.
+    "filled": "stokes.mesh.drivers.filled",
+    # ADR-0070: the mesh a file brought, staged as it is.
+    "file": "stokes.mesh.drivers.filemesh",
 }
 
 

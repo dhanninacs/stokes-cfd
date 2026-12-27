@@ -109,3 +109,20 @@ def test_a_flow_only_run_has_no_heat(monkeypatch: pytest.MonkeyPatch) -> None:
     found = stream(None, "fluid", "air", ["in"], ["out"], monitors, False)  # type: ignore[arg-type]
     assert found["pressure_drop"] == pytest.approx(0.3)
     assert found["heat"] is None and found["T_in"] is None
+
+
+def test_a_flow_with_a_solid_reports_a_mass_flow_on_the_coupled_engine(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from stokes.mesh import conjugate
+
+    one_flow = {"water": {"inlets": ["in"], "outlets": ["out"], "material": "water"}}
+    monkeypatch.setattr(results_streams, "_openings", lambda project: one_flow)
+    bodies = [("water",), ("steel",)]
+    monkeypatch.setattr(conjugate, "region_bodies", lambda project: bodies)
+    rule = results_streams.density_free
+    assert rule(None, "coupled.simple") is False, "the flow and its solid are two regions"
+    assert rule(None, "coupled.simple", 998.0) is True, "a run of the flow alone knows its density"
+    assert rule(None, "of14.fluid") is False
+    bodies.pop()
+    assert rule(None, "coupled.simple") is True

@@ -16,6 +16,7 @@ import { StokesApiError } from "../api/client";
 import { useStore } from "../state/store";
 import { Menu, type MenuItemSpec } from "../components/Menu";
 import MaterialLibrary from "./MaterialLibrary";
+import NewMaterial from "./NewMaterial";
 import type { AddedMaterial } from "./materialApi";
 import {
   addedMessage,
@@ -61,6 +62,7 @@ export function useMaterialMenu(): MaterialMenu {
   const anchor = useRef<HTMLElement | null>(null);
   const [open, setOpen] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
+  const [newOpen, setNewOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   // The project's materials and the provider list are asked for when the menu opens, not per render.
   const [materials, setMaterials] = useState<MaterialChoice[]>([]);
@@ -159,6 +161,7 @@ export function useMaterialMenu(): MaterialMenu {
   const assignImported = async (added: AddedMaterial) => {
     await assign({ id: added.name, name: added.name, kind: added.kind });
     setLibraryOpen(false);
+    setNewOpen(false);
   };
 
   const { fluids, solids } = splitByKind(materials);
@@ -196,6 +199,7 @@ export function useMaterialMenu(): MaterialMenu {
     disabled: busy,
     onSelect: () => setLibraryOpen(true),
   });
+  items.push({ id: "new", label: "New material…", disabled: busy, onSelect: () => setNewOpen(true) });
 
   return {
     open: (button: HTMLElement) => {
@@ -218,6 +222,8 @@ export function useMaterialMenu(): MaterialMenu {
       />
     ),
     dialog: (
+      <>
+      <NewMaterial open={newOpen} onClose={() => setNewOpen(false)} onMade={(made) => void assignImported(made)} />
       <MaterialLibrary
         open={libraryOpen}
         providers={providers}
@@ -226,6 +232,7 @@ export function useMaterialMenu(): MaterialMenu {
         onAdd={(record) => void addFromLibrary(record)}
         onImported={(added) => void assignImported(added)}
       />
+      </>
     ),
   };
 }

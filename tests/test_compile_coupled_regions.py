@@ -217,3 +217,34 @@ def test_the_agent_holds_single_region_gpu_coupled_mode_and_sst_to_win18(tmp_pat
     assert refusal is not None and "k-omega SST" in refusal["message"]
     # coupledSimpleFoam's single-region case runs on any install.
     assert not jobs.needs_coupled_release("coupledSimpleFoam", job)
+
+
+def test_a_transient_coupledsimplefoam_run_needs_its_transient_mode(tmp_path: Path) -> None:
+    """coupledSimpleFoam ran in time from win.14 (one region) and win.20 (several fluids)."""
+    from stokes_agent import jobs
+
+    job = tmp_path / "job"
+    (job / "system").mkdir(parents=True)
+    (job / "system" / "controlDict").write_text("application foamRun;\n", encoding="utf-8")
+    (job / "system" / "fvSolution").write_text(
+        "COUPLED\n{\n    transient yes;\n}\n", encoding="utf-8"
+    )
+    old = _executable(tmp_path, b"coupledSimpleFoam")
+    refusal = jobs._coupled_release_refusal("coupledSimpleFoam", old, job)
+    assert refusal is not None and "win.14" in refusal["message"]
+    assert "transient" in refusal["message"]
+    (tmp_path / "new").mkdir()
+    new = _executable(tmp_path / "new", b"COUPLED transient: ddt Euler")
+    assert jobs._coupled_release_refusal("coupledSimpleFoam", new, job) is None
+
+    # Several fluids in time: win.20's line.
+    (job / "system" / "controlDict").write_text("regionSolvers { a fluid; }\n", encoding="utf-8")
+    (job / "system" / "a").mkdir()
+    (job / "system" / "a" / "fvSolution").write_text(
+        "COUPLED\n{\n    transient yes;\n}\n", encoding="utf-8"
+    )
+    refusal = jobs._coupled_release_refusal("coupledSimpleFoam", new, job)
+    assert refusal is not None and "win.20" in refusal["message"]
+    (tmp_path / "win20").mkdir()
+    win20 = _executable(tmp_path / "win20", b"Transient with several fluid regions: each")
+    assert jobs._coupled_release_refusal("coupledSimpleFoam", win20, job) is None

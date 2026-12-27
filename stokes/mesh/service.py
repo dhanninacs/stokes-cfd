@@ -46,16 +46,31 @@ import shutil
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from dataclasses import replace as changed
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from stokes.compile.time_limits import for_cells
+from stokes.errors import StokesError
 from stokes.log import fields, get_logger
 from stokes.mesh.basis import changed_tasks, mesh_basis, mesh_basis_parts
+from stokes.mesh.controls import CHECK_STEP, with_check, with_finish
 from stokes.mesh.drivers import driver_for
 from stokes.mesh.errors import NO_INSTALL_ADVICE, MeshBusy, MeshInvalid
 from stokes.mesh.model import MESHERS, SETTINGS_PATH
+from stokes.mesh.periodic import paired_types
+from stokes.mesh.problems import (
+    advice_of,
+    first_layer_note,
+    layer_table,
+    layers_asked,
+    leak_note,
+    with_advice,
+    with_calls,
+)
+from stokes.mesh.resume import going_on, start_digest
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from stokes.api.session import Session
@@ -184,6 +199,9 @@ class _Preparation:
     result_id: str
     host: str
     force: bool
+    #: Go on from the preview in place, with the steps it has been through left out: always, never,
+    #: or (None) when there is one that fits.
+    go_on: bool | None = None
     #: The copy of the tree the worker reads; None reads the live project (the inline path).
     source: Project | None = None
     cancel: threading.Event = field(default_factory=threading.Event)
@@ -404,6 +422,7 @@ class MeshService:
         result_id: str | None,
         *,
         background: bool = False,
+        from_preview: bool | None = None,
     ) -> dict[str, Any]:
         """Build, write and start a mesh job: the snapshot, probe, compile, stage and start steps.
 
@@ -430,7 +449,9 @@ class MeshService:
         if result_id is not None and not ID_RE.match(result_id):
             raise MeshInvalid(f"{result_id!r} is not a node id")
         host = host or str(settings.params.get("host") or "local")
-        prep = _Preparation(result_id=result_id or new_id("n"), host=host, force=force)
+        prep = _Preparation(
+            result_id=result_id or new_id("n"), host=host, force=force, go_on=from_preview
+        )
         if background:
             from stokes.model.project import Project as ProjectType
 
@@ -553,7 +574,7 @@ class MeshService:
 
     def _prepare_steps(self, prep: _Preparation) -> dict[str, Any]:
         """The five steps, in order; each ends at a cancel checkpoint."""
-        from stokes.mesh.snapshot import snapshot_for
+        from stokes.mesh.snapshot import snapshot_for, with_exact_curvature
         from stokes.run.hosts import HostRegistry
 
         live = self._session.require_project()
@@ -566,7 +587,7 @@ class MeshService:
         self._enter(prep, "snapshot")
         snap = snapshot_for(self._session, settings, project=prep.source)
         self._checkpoint(prep)
-        if not prep.force:
+        if not prep.force and not prep.go_on:
             reused = self._on_session(lambda: self._reuse(snap, host))
             if reused is not None:
                 return {**reused, "outcome": "reused"}
@@ -574,18 +595,20 @@ class MeshService:
         self._enter(prep, "probe")
         runner = HostRegistry.of(self._session).runner(host)
         install: str | None = None
-        engine = ""
+        engine = "org-14"
+        says: dict[str, Any] = {}
         if runner.available:
             try:
-                record = HostRegistry.of(self._session).probe(host)
+                says = HostRegistry.of(self._session).probe(host).get("record") or {}
                 # **An engine ID, never the bashrc path** (FIXES-A A2): the agent resolves it
                 # among the installs it found itself, and refuses a path.
-                install = (record.get("record") or {}).get("default_install_id")
-                engine = _engine_of(record.get("record") or {})
+                install = says.get("default_install_id")
+                engine = _engine_of(says) or engine
             except Exception:
                 log.warning("the host probe failed", extra=fields(host=host), exc_info=True)
                 install = None
         self._checkpoint(prep)
+        snap, copied = self._going_on(live, snap, prep, runner if install else None)
         if not runner.available or not install:
             # **`skipped`, never `failed`** (ADR-0024): a machine without OpenFOAM is a fact about
             # the machine, and a replay that stops there is a replay that cannot be replayed.
@@ -595,10 +618,13 @@ class MeshService:
             return {**info, "outcome": "skipped"}
 
         self._enter(prep, "compile")
-        engine = engine or "org-14"
+        snap = with_exact_curvature(self._session, snap, project=prep.source, cancel=prep.cancel)
+        self._checkpoint(prep)
+        if getattr(snap, "apart", ()) or getattr(snap, "placed", ()):
+            snap = self._on_session(lambda: self._with_unchanged_bodies(live, snap, host, prep))
         # **The case is built BEFORE anything is replaced**: a snapshot the driver cannot express
         # raises here, and a refusal must not leave a `running` result behind with no job.
-        basis, files, job_steps = self._case_for(snap, engine)
+        basis, files, driver_steps = self._case_for(snap, engine, says)
         self._checkpoint(prep)
         # **One result, so the previous run must stop first.** A job that kept going would write its
         # state into the node that replaced it. **The job's own event, created BEFORE the cancel**:
@@ -620,7 +646,16 @@ class MeshService:
 
         result: Node = self._on_session(replace)
         prep.created = str(result.id)
-        return self._stage_and_start(prep, live, result, runner, install, files, job_steps)
+        return self._stage_and_start(
+            prep,
+            live,
+            result,
+            runner,
+            install,
+            files,
+            _with_the_check(driver_steps, says, settings.params),
+            copied,
+        )
 
     def _stage_and_start(
         self,
@@ -631,6 +666,7 @@ class MeshService:
         install: str,
         files: dict[str, str],
         job_steps: list[dict[str, Any]],
+        copied: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """The last two steps: send the case (in chunks, cancellable) and start the job."""
         from stokes.run import staging
@@ -651,6 +687,7 @@ class MeshService:
                 steps=job_steps,
                 install=install,
                 label=result.id,
+                **({"copy_from": copied} if copied else {}),
                 timeout=CREATE_TIMEOUT_S,
                 on_bytes=lambda sent, size: self._emit_step(
                     prep, bytes_sent=sent, bytes_total=size
@@ -872,8 +909,16 @@ class MeshService:
         # the dictionary comes from, so this list and the boundary file cannot disagree. The driver
         # is resolved here because this method is also reached from the no-host path, which has no
         # driver of its own.
-        patch_types = driver_for(str(snap.mesher)).patch_types(snap)
+        patch_types = paired_types(
+            driver_for(str(snap.mesher)).patch_types(snap), getattr(snap, "controls", {})
+        )
         result.meta["patch_types"] = dict(sorted(patch_types.items()))
+        _note_request(result, snap)
+        if digests := getattr(snap, "body_basis", {}):
+            result.meta["body_basis"] = dict(digests)
+        if stop := getattr(snap, "controls", {}).get("stop_after"):
+            result.meta["preview"] = stop  # looked at, never solved (`stokes.run.snapshot`)
+            result.meta["preview_start"] = start_digest(snap, stop)  # to go on from it
         # **The regions of a multi-region mesh** (ADR-0042): what the solve snapshot writes one
         # case per, and which is which kind. Absent for one region.
         zones = tuple(getattr(snap, "zones", ()) or ())
@@ -933,7 +978,61 @@ class MeshService:
                 child.status = "failed"  # ADR-0024 4.2: a cancelled result reads as failed
                 self._emit("node.changed", node_id=child.id, path=child.path, param="state")
 
-    def _case_for(self, snap: Any, engine: str) -> tuple[str, dict[str, str], list[dict[str, Any]]]:
+    def _with_unchanged_bodies(
+        self, project: Project, snap: Any, host: str, prep: _Preparation
+    ) -> Any:
+        """The record of bodies meshed one at a time, with the finished job each unchanged body's
+        mesh is taken from, so that a change to one body meshes that one only. ``force`` makes them
+        all again."""
+        import dataclasses
+
+        from stokes.mesh.apart import body_digests
+        from stokes.mesh.placed import digests as placed_digests
+
+        if snap.shared_faces:
+            return snap  # one mesh for all of them: a change to one body changes it
+        from stokes.mesh.model import result_nodes
+
+        placed = getattr(snap, "placed", ())
+        digests = placed_digests(placed) if placed else body_digests(snap)
+        reuse: dict[str, str] = {}
+        for node in result_nodes(project.find(RESULTS_PATH)) if not prep.force else ():
+            had = node.meta.get("body_basis") or {}
+            job = str(node.params.get("job") or "")
+            if node.params.get("state") != "done" or node.params.get("host") != host or not job:
+                continue
+            reuse.update({name: job for name, digest in digests.items() if had.get(name) == digest})
+        return dataclasses.replace(snap, body_basis=digests, reuse=reuse)
+
+    def _going_on(
+        self, live: Project, snap: Any, prep: _Preparation, runner: Any | None
+    ) -> tuple[Any, dict[str, Any] | None]:
+        """The snapshot and what to copy so that the mesher goes on from the preview in place, or
+        the snapshot as it was and None to start again.
+
+        **The mesh is the same either way** (`stokes.mesh.resume`), so without being told Stokes
+        takes the shorter way when it is there; `from_preview` true refuses instead of starting
+        again."""
+        if runner is None or prep.go_on is False or (prep.force and prep.go_on is None):
+            return snap, None
+
+        def found() -> dict[str, Any]:
+            return going_on(snap, self._result_of(live, str(snap.mesher)), prep.host)
+
+        try:
+            copied: dict[str, Any] = self._on_session(found)
+            held = runner.call("job.status", job=copied["job"], timeout=30.0)
+            if held.get("state") != "done":
+                raise MeshInvalid("the preview's files are gone from the host; generate it again")
+        except StokesError:
+            if prep.go_on:
+                raise
+            return snap, None
+        return changed(snap, go_on=True), copied
+
+    def _case_for(
+        self, snap: Any, engine: str, says: dict[str, Any]
+    ) -> tuple[str, dict[str, str], list[dict[str, Any]]]:
         """The driver's basis, case files and job steps, for the mesher the snapshot names.
 
         **The driver is chosen by the SETTING** (the owner's 1045 decision). This used to import
@@ -944,11 +1043,21 @@ class MeshService:
         The snapshot comes from `stokes.mesh.snapshot.snapshot_for`, which returns the record the
         configured mesher needs, so a driver never meets a record it cannot read.
         """
+        _refuse_old_tool(str(snap.mesher), says, several=bool(getattr(snap, "apart", ())))
+        if getattr(snap, "placed", ()) and not _host_says(says, "mesh_insert"):
+            raise MeshInvalid(
+                "this host's StokesMesh cannot put a body into a mesh yet. That takes FoamWin "
+                "win.24 or later, or StokesMesh's own repository for Linux",
+                details={"code": "mesh.program_missing", "settings": ["place"]},
+            )
+        if getattr(snap, "outer_box", ()) and not _host_says(says, "mesh_fill_square"):
+            snap = changed(snap, outer_box=())  # made the longer way, as a surface like any other
         driver = driver_for(str(snap.mesher))
         basis = mesh_basis(snap, driver.DRIVER_VERSION, engine)
         files = driver.write(snap)
-        steps = driver.steps(snap)
-        return basis, files, steps
+        steps = with_finish(driver.steps(snap), snap)
+        # The user's cap is the most cells there can be; raising it for a large mesh gives it time
+        return basis, files, for_cells(steps, int(getattr(snap, "max_cells", 0) or 0))
 
     def _cells(self, snap: Any) -> int:
         """The cell count the chosen driver's background block will produce.
@@ -1109,11 +1218,20 @@ class MeshService:
         # the quality is written here and not by parsing a log on this side: the agent parses
         # (ADR-0005).
         report = _report_of(job_status)
+        if report:
+            report = {**report, "checked_by": _checked_by(job_status)}
         # **The layer table is its OWN report, read beside the quality one** (brief M-504):
         # `_report_of` returns the checkMesh report only, and that contract stays; the snappy
         # step's coverage table comes from `reports["snappyHexMesh"]` through the sibling
         # accessor.
         layers = _layer_report_of(job_status)
+        advice = advice_of(job_status)
+        if advice and not layers.get("layers"):
+            # Any other mesher's: read off the mesh itself
+            layers = {"layers": layer_table(advice, result.meta.get("layers_asked") or {})}
+        leak = leak_note(job_status, float(result.meta.get("wrap_gap") or 0.0))
+        if leak and state != "done" and isinstance(error, dict):
+            error = {**error, "message": f"{error.get('message') or 'the mesh failed'}; {leak}"}
         # **Two fluids that share faces fail the mesh** (ADR-0042): the wall between them is
         # thinner than the mesh could hold, and the solver would treat them as one wall apart.
         touching = _fluids_touching(job_status, result.meta.get("regions"))
@@ -1163,7 +1281,13 @@ class MeshService:
                 fidelity=fidelity,
                 layers=layers,
                 region_order=region_order,
-                notes=_gmsh_notes(job_status),
+                notes=[
+                    *_gmsh_notes(job_status),
+                    *_smoothing_notes(job_status),
+                    *_surface_notes(job_status),
+                    *([leak] if leak else []),
+                ],
+                problems=with_calls(advice["problems"]) if advice else None,
             ),
             self._cancel,
         )
@@ -1182,6 +1306,7 @@ class MeshService:
         layers: dict[str, Any] | None = None,
         region_order: list[str] | None = None,
         notes: list[str] | None = None,
+        problems: list[dict[str, Any]] | None = None,
     ) -> None:
         """Set the result's final state on the session thread and emit the matching event.
 
@@ -1203,6 +1328,8 @@ class MeshService:
         if region_order:
             # The regions by the index the split gave them (ADR-0042): the run's merge needs it.
             result.meta["region_order"] = list(region_order)
+        if state == "done" and problems is not None:
+            result.meta["problems"] = problems
         if state == "done" and notes:
             result.meta["warnings"] = [*(result.meta.get("warnings") or ()), *notes]
         code, message = _error_of(error)
@@ -1397,6 +1524,8 @@ class MeshService:
         # schema.
         quality = {key: value for key, value in inner.items() if key != "patches"}
         quality["thresholds"] = thresholds
+        if report.get("checked_by"):
+            quality["checked_by"] = report["checked_by"]
         # **The fidelity block rides with the quality numbers, in the same record** (Claude's 1115
         # point 2): it is part of the mesh result, not a separate artefact, so the card reads one
         # object. Absent when it could not be measured, and absent is what the card shows as
@@ -1409,10 +1538,50 @@ class MeshService:
         project.set_param(result.id, "quality", quality)
         ok = _quality_ok(report, thresholds)
         project.set_param(result.id, "ok", ok)
+        self._warn_of_lost_volume(project, result, report)
         if not ok and result.status == "ok":
             # **`warning`, not `failed`**: the run worked and the mesh is real; it is the
             # quality that
             # does not meet the bar, and a UI shows those differently.
+            result.status = "warning"
+
+    def _warn_of_lost_volume(self, project: Project, result: Node, report: dict[str, Any]) -> None:
+        """Say so when the mesh is not the whole part (ADR-0071).
+
+        A passage narrower than a cell can cut a part in two, and a mesher keeps one piece: a sound
+        mesh that passes every check, of half the part. Only a `part` domain with one body has a
+        volume to compare with, and only while no change to the mesh makes it another one. Never
+        raises: a comparison that cannot be made says nothing.
+        """
+        from stokes.geometry.store import GeometryStore
+        from stokes.mesh.advice import volume_of
+        from stokes.mesh.conjugate import is_multi_region
+        from stokes.mesh.edits import OTHER_VOLUME, edit_nodes
+        from stokes.mesh.snapshot import _arrays
+
+        filled = report.get("total_volume")
+        settings = project.find(SETTINGS_PATH)
+        if not filled or settings is None or is_multi_region(project):
+            return
+        if settings.params.get("domain") != "part" or settings.params.get("two_d") != "off":
+            return
+        if any(node.params.get("kind") in OTHER_VOLUME for node in edit_nodes(project)):
+            return
+        mesh = GeometryStore.of(self._session).mesh(str(settings.params.get("domain_part") or ""))
+        if mesh is None:
+            return
+        positions, triangles, _faces = _arrays(mesh)
+        whole = volume_of(positions, triangles) if len(triangles) else 0.0
+        if whole <= 0.0 or 0.9 <= float(filled) / whole <= 1.1:
+            return
+        share = 100.0 * float(filled) / whole
+        result.meta["warnings"] = [
+            *(result.meta.get("warnings") or ()),
+            f"the mesh fills {share:.0f} % of the part: a passage narrower than a cell was closed, "
+            "and what lies behind it was left out",
+        ]
+        result.meta["volume_share"] = share
+        if result.status == "ok":
             result.status = "warning"
 
     def _write_layers(self, result: Node, layer_report: dict[str, Any] | None) -> None:
@@ -1442,9 +1611,14 @@ class MeshService:
                 continue
             coverage = row.get("coverage_percent")
             patch = str(row.get("patch", ""))
+            if uneven := first_layer_note(row):
+                if str(result.params.get("mesher")) in ("cfmesh", "cfmesh_tet", "cfmesh_poly"):
+                    uneven += '. layer_fit "exact" makes room for it'
+                warnings.append(uneven)
+                named = True
             if not isinstance(coverage, (int, float)) or isinstance(coverage, bool):
                 continue
-            if float(coverage) >= LAYER_COVERAGE_WARN_PCT:
+            if float(coverage) >= LAYER_COVERAGE_WARN_PCT or row.get("asked") == 0:
                 continue
             shown = "unassigned" if patch == "unassigned" else patch
             warnings.append(f"walls: layers on {float(coverage):.0f} % of the faces of {shown}")
@@ -1939,11 +2113,15 @@ class MeshService:
             job, step, done, total = self._job, self._step, self._done_steps, self._total
             warnings = list(self._warnings)
             prep = self._preparing
+        if result is not None and "warnings" in result.meta:
+            warnings = list(result.meta["warnings"])  # with those the finished mesh earned
         return {
             # **The preparation in flight, or {}**: its step and seconds so far, so a client that
             # connects mid-press can draw the same line the `mesh.preparing` events draw.
             "preparing": prep.to_dict() if prep is not None else {},
             "state": str(result.params.get("state")) if result is not None else "",
+            # Why it failed, in words; "" for any other state
+            "error": str(result.params.get("error") or "") if result is not None else "",
             "result": str(result.id) if result is not None else None,
             "path": result.path if result is not None else "",
             "job": job or (str(result.params.get("job")) if result is not None else ""),
@@ -2331,6 +2509,15 @@ class MeshService:
                 unsubscribe()
 
 
+def _note_request(result: Node, snap: Any) -> None:  # Any: MeshSnapshot
+    """What was asked for, for the finished mesh to be held against; the old mesh's records go."""
+    for old in ("problems", "layers", "wrap_gap"):
+        result.meta.pop(old, None)
+    result.meta["layers_asked"] = layers_asked(snap)
+    if gap := getattr(snap, "controls", {}).get("wrap_gap"):
+        result.meta["wrap_gap"] = float(gap)
+
+
 def _engine_of(record: dict[str, Any]) -> str:
     """`"org-14"` from a host record's default install."""
     for install in record.get("installs") or []:
@@ -2341,6 +2528,34 @@ def _engine_of(record: dict[str, Any]) -> str:
         first = installs[0]
         return f"{first.get('flavour') or 'org'}-{first.get('version') or '14'}"
     return "org-14"
+
+
+def _host_says(record: dict[str, Any], what: str) -> bool:
+    """Whether the host's default install can do ``what`` with StokesMesh. An agent that does not
+    say is one from before it, so the answer is no."""
+    default = record.get("default_install_id")
+    return any(
+        install.get("id") == default and install.get(what) is True
+        for install in record.get("installs") or []
+    )
+
+
+def _with_the_check(
+    steps: list[dict[str, Any]], record: dict[str, Any], own: Mapping[str, Any]
+) -> list[dict[str, Any]]:
+    """The steps with the mesh check the settings ask for, and with the tool asked what is wrong and
+    where, as far as the host has them."""
+    if own.get("mesh_check", "fast") == "fast" and _host_says(record, "mesh_check"):
+        steps = with_check(steps, int(own.get("cores") or 1))
+    return with_advice(steps) if _host_says(record, "mesh_advice") else steps
+
+
+def _checked_by(status: dict[str, Any]) -> str:
+    """The program whose report `_report_of` returns, or "" when no check has reported."""
+    reports = status.get("reports") or {}
+    if isinstance(reports.get("checkMesh"), dict):
+        return "checkMesh"
+    return "stokesmesh" if isinstance(reports.get(CHECK_STEP), dict) else ""
 
 
 def _report_of(status: dict[str, Any]) -> dict[str, Any]:
@@ -2447,6 +2662,56 @@ def _gmsh_notes(status: dict[str, Any]) -> list[str]:
         "this host's Gmsh has no Netgen optimiser, so the tetrahedra were not Netgen-optimised; "
         "check the non-orthogonality, or use a Gmsh built with Netgen"
     ]
+
+
+def _smoothing_notes(status: dict[str, Any]) -> list[str]:
+    """Say so when the layers were to be evened out and the mesher undid it (ADR-0070)."""
+    for report in (status.get("reports") or {}).values():
+        if isinstance(report, dict) and report.get("smoothing") == "undone":
+            return [
+                "the layers were not evened out: the mesh would have passed the limits set for it; "
+                "raise the skewness or the angle allowed, or use smaller cells"
+            ]
+    return []
+
+
+def _surface_notes(status: dict[str, Any]) -> list[str]:
+    """Say so when the surface mesh a volume was filled from has thin triangles (ADR-0072): the
+    cells on them are no better than they are."""
+    report = (status.get("reports") or {}).get("checkSurface")
+    if not isinstance(report, dict) or not report.get("under_ten_degrees"):
+        return []
+    count, least = int(report["under_ten_degrees"]), float(report.get("smallest_angle") or 0.0)
+    return [
+        f"{count} triangles of the surface mesh have a corner under 10 degrees, the sharpest "
+        f"{least:.1f}: use smaller cells on that boundary, or close tiny details with "
+        "surface_step: pinch"
+    ]
+
+
+def _refuse_old_tool(mesher: str, record: dict[str, Any], *, several: bool = False) -> None:
+    """Refuse a type the host's StokesMesh is too old for, before anything is staged. The program
+    is there under the same name, so the agent's own check for it says nothing."""
+    if mesher != "filled":
+        return
+    default = record.get("default_install_id")
+    for install in record.get("installs") or []:
+        if install.get("id") != default:
+            continue
+        fills = install.get("mesh_fill") is True
+        if fills and several and install.get("mesh_fill_bodies") is not True:
+            raise MeshInvalid(
+                "this host's StokesMesh fills one body at a time. Update it, or choose polyhedral "
+                "or poly-hexcore (cfMesh) for bodies that share their faces",
+                details={"code": "mesh.program_missing", "mesher": mesher},
+            )
+        if not fills:
+            raise MeshInvalid(
+                "this host has no StokesMesh that fills a volume from a surface mesh. It is in "
+                "FoamWin win.23 and later, and in StokesMesh's own repository for Linux. "
+                "Until then choose polyhedral or poly-hexcore (cfMesh)",
+                details={"code": "mesh.program_missing", "mesher": mesher},
+            )
 
 
 def _gmsh_error(status: dict[str, Any], error: Any) -> Any:

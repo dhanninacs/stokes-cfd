@@ -19,51 +19,62 @@ svg.lucide {
   --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: ui-monospace, "Cascadia Mono", "JetBrains Mono", Consolas, monospace;
 
-  --bg: #0b0d10;
-  --bg-elev: #12161c;
-  --panel: rgba(18, 22, 28, 0.84);
-  --panel-solid: #161b22;
-  --panel-border: rgba(255, 255, 255, 0.08);
-  --panel-border-strong: rgba(255, 255, 255, 0.14);
-  --track: rgba(255, 255, 255, 0.035);
-  --hover: rgba(255, 255, 255, 0.05);
-  --active: rgba(255, 255, 255, 0.09);
-  --text: #e8ebf0;
-  --text-muted: #8a93a3;
-  --text-faint: #5c6675;
+  /* Graphite: neutral greys with a clear step from page to panel to raised control, so the panels read as
+     surfaces without blur, tint or glow. The one saturated chrome colour is the cyan of the logo. */
+  --bg: #1a1b1d;
+  --bg-elev: #1f2123; /* wells: inputs sit below the panel they are on */
+  --panel: rgba(42, 44, 48, 0.97);
+  --panel-solid: #2a2c30;
+  --panel-border: rgba(255, 255, 255, 0.1);
+  --panel-border-strong: rgba(255, 255, 255, 0.2);
+  --track: rgba(0, 0, 0, 0.2);
+  --hover: rgba(255, 255, 255, 0.07);
+  --active: rgba(255, 255, 255, 0.13);
+  --text: #f4f4f3;
+  --text-muted: #b1b4ba;
+  --text-faint: #8a8e96;
 
-  --accent: #19c0a8;
-  --accent-strong: #22d6bb;
-  --accent-soft: rgba(25, 192, 168, 0.16);
-  --accent-text: #052a25;
-  --accent-ink: #2fd9c0; /* the accent as text on a panel */
-  --accent-fill: #19c0a8; /* the accent as a solid fill that carries text */
-  --accent-glow: rgba(25, 192, 168, 0.28);
-  --blue: #4f8cff;
-  --warn: #f2b135;
-  --danger: #ff5c5c;
-  --ok: #3ddc84;
-  --blue-soft: rgba(79, 140, 255, 0.16);
-  --warn-soft: rgba(242, 177, 53, 0.16);
-  --danger-soft: rgba(255, 92, 92, 0.16);
-  --ok-soft: rgba(61, 220, 132, 0.18);
+  --accent: #2cb5dc;
+  --accent-strong: #52c8ea;
+  --accent-soft: rgba(44, 181, 220, 0.2);
+  --accent-text: #04212b;
+  --accent-ink: #6fd3f0; /* the accent as text on a panel */
+  --accent-fill: #2cb5dc; /* the accent as a solid fill that carries text */
+  --accent-glow: transparent;
+  --blue: #6a9dff;
+  --warn: #ffb938;
+  --danger: #ff6d63;
+  --ok: #59cf7b;
+  --blue-soft: rgba(106, 157, 255, 0.18);
+  --warn-soft: rgba(255, 185, 56, 0.17);
+  --danger-soft: rgba(255, 109, 99, 0.17);
+  --ok-soft: rgba(89, 207, 123, 0.18);
 
-  --shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
-  --shadow-pop: 0 16px 44px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35);
-  --highlight: rgba(255, 255, 255, 0.075); /* 1 px lit top edge on glass */
-  --menu-bg: rgba(24, 29, 37, 0.97);
-  --tooltip-bg: #262d39;
-  --tooltip-text: #eef1f6;
-  --tooltip-border: rgba(255, 255, 255, 0.12);
-  --tooltip-kbd-border: rgba(255, 255, 255, 0.22); /* key cap inside a tooltip */
-  --scrim: rgba(0, 0, 0, 0.5);
-  --scroll-thumb: rgba(255, 255, 255, 0.16);
-  --scroll-thumb-hover: rgba(255, 255, 255, 0.3);
+  /* One hue per stage of a simulation, for icons only: where a row belongs is seen before it is read. */
+  --tone-geometry: #7fb2ff;
+  --tone-mesh: #c3a0ff;
+  --tone-physics: #ff9f6b;
+  --tone-solve: #6ad58b;
+  --tone-results: #ffcb57;
+  --tone-explore: #ff8fb3;
+
+  --shadow: 0 6px 20px rgba(0, 0, 0, 0.32);
+  --shadow-pop: 0 14px 36px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.3);
+  --highlight: rgba(255, 255, 255, 0.05); /* 1 px lit top edge on glass */
+  --menu-bg: #303338;
+  --tooltip-bg: #f1f1f0;
+  --tooltip-text: #1c1d1f;
+  --tooltip-border: rgba(0, 0, 0, 0.12);
+  --tooltip-kbd-border: rgba(0, 0, 0, 0.25); /* key cap inside a tooltip */
+  --scrim: rgba(0, 0, 0, 0.55);
+  --scroll-thumb: rgba(255, 255, 255, 0.2);
+  --scroll-thumb-hover: rgba(255, 255, 255, 0.36);
   --focus-halo: 0 0 0 5px var(--accent-soft); /* 3 px of soft accent outside a 2 px accent outline */
   --logo-ink: #06221f;
 
-  --vp-top: #1a2029;
-  --vp-bottom: #07090c;
+  --vp-top: #5b6068;
+  --vp-bottom: #26282c;
+  --vp-vignette: rgba(0, 0, 0, 0.16);
   --radius: 12px;
   --radius-sm: 8px;
 
@@ -88,13 +99,13 @@ svg.lucide {
   --text-muted: #5b6472;
   --text-faint: #7b8594;
 
-  --accent: #0f9d8a;
-  --accent-strong: #0b8674;
-  --accent-soft: rgba(15, 157, 138, 0.14);
+  --accent: #0c87ac;
+  --accent-strong: #0a7596;
+  --accent-soft: rgba(12, 135, 172, 0.14);
   --accent-text: #ffffff;
-  --accent-ink: #0a7a6a;
-  --accent-fill: #0b8674;
-  --accent-glow: rgba(15, 157, 138, 0.32);
+  --accent-ink: #0a6f8f;
+  --accent-fill: #0b7a9c;
+  --accent-glow: transparent;
   --blue: #2f6fe0;
   --warn: #b7791f;
   --danger: #d8433d;
@@ -116,8 +127,21 @@ svg.lucide {
   --scroll-thumb-hover: rgba(16, 24, 40, 0.38);
   --logo-ink: #ffffff;
 
+
   --vp-top: #f6f8fb;
   --vp-bottom: #cfd7e1;
+}
+
+/* The stage hues on a light page, for every light theme. */
+:root[data-theme="light"],
+:root[data-theme="cupertino"],
+:root[data-theme="ubuntu"] {
+  --tone-geometry: #2f6fe0;
+  --tone-mesh: #7a4fd0;
+  --tone-physics: #c55a1f;
+  --tone-solve: #23854b;
+  --tone-results: #a06c00;
+  --tone-explore: #c23a6b;
 }
 
 /* ------------------------------------------------------------------ base */
@@ -297,21 +321,17 @@ button {
 }
 .btn.primary {
   border-radius: 999px;
-  background: linear-gradient(135deg, var(--accent-strong), var(--accent-fill));
+  background: var(--accent-fill);
   color: var(--accent-text);
   border-color: transparent;
   font-weight: 600;
-  box-shadow:
-    0 4px 14px var(--accent-glow),
-    inset 0 1px 0 rgba(255, 255, 255, 0.18);
 }
 .btn.primary:hover {
-  filter: brightness(1.06);
+  background: var(--accent-strong);
 }
 .btn.primary:focus-visible {
   box-shadow:
-    var(--focus-halo),
-    0 6px 18px var(--accent-glow);
+    var(--focus-halo);
 }
 .btn.ghost {
   border-color: transparent;
@@ -377,6 +397,17 @@ button {
 .field:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
+}
+/* `select.field` draws no native arrow (panels.css). Inside `.select-wrap` the markup may add one; everywhere
+   else it is drawn here, or the control reads as a text box. A mid grey that holds on light and dark. */
+:not(.select-wrap) > select.field,
+.select-wrap:not(:has(> .select-chevron)) > select.field {
+  padding-right: 26px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238b9098' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  text-overflow: ellipsis;
+  cursor: pointer;
 }
 .field.error {
   border-color: var(--danger);
@@ -695,6 +726,13 @@ button {
 .topbar[data-compact~="kbd"] .tb-commands-kbd {
   display: none;
 }
+/* Icons alone need no room for a label beside them. */
+.topbar[data-compact~="tree"] .topbar-right {
+  gap: 3px;
+}
+.topbar[data-compact~="tree"] .topbar-right .btn.ghost:not(.icon) {
+  padding-inline: 8px;
+}
 .topbar[data-compact~="chips"] .chip:not(.active) .chip-label {
   display: none;
 }
@@ -780,7 +818,7 @@ button {
 }
 .cell-hide:hover {
   color: var(--text);
-  background: var(--panel-bg-hover);
+  background: color-mix(in srgb, var(--panel-solid), var(--text) 8%);
 }
 /*
   **The restore handle, and the owner could not find it** (claude-win2's 1300: *"I closed the tree
@@ -812,7 +850,7 @@ button {
   padding: 0 10px;
   border: 1px solid var(--accent);
   border-radius: 14px;
-  background: var(--panel-bg);
+  background: var(--panel-solid);
   color: var(--accent);
   font-size: 12px;
   font-weight: 600;
@@ -821,7 +859,7 @@ button {
 }
 .reset-pill:hover {
   background: var(--accent);
-  color: var(--panel-bg);
+  color: var(--panel-solid);
 }
 .edge-handle {
   position: absolute;
@@ -839,7 +877,7 @@ button {
   border: 1px solid var(--accent);
   border-left: 0;
   border-radius: 0 8px 8px 0;
-  background: var(--panel-bg);
+  background: var(--panel-solid);
   color: var(--accent);
   font-size: 11px;
   font-weight: 600;
@@ -859,12 +897,12 @@ button {
 .edge-handle:hover,
 .edge-handle:focus-visible {
   background: var(--accent);
-  color: var(--panel-bg);
+  color: var(--panel-solid);
   outline: none;
 }
 .edge-handle:hover {
   color: var(--text);
-  background: var(--panel-bg-hover);
+  background: color-mix(in srgb, var(--panel-solid), var(--text) 8%);
 }
 .slot-left {
   left: 12px;
@@ -1361,6 +1399,16 @@ body.is-resizing-rows * {
 .island {
   position: relative;
 }
+/* A row moved off its neighbour because the view is too narrow for both (IslandLayer's last step): its
+   groups wrap to the view's width, and a wrapped pill rounds less so two rows of buttons read as one group. */
+.island-corner[data-stacked="true"] {
+  flex-wrap: wrap;
+}
+.island-corner[data-stacked="true"] .island.pill-group {
+  flex-wrap: wrap;
+  max-width: 100%;
+  border-radius: 12px;
+}
 /* Groups that do not fit their edge: icons only (the island layer decides, the tooltips carry the names). */
 .island[data-compact="true"] .island-label {
   display: none;
@@ -1701,6 +1749,10 @@ body.is-resizing-rows * {
 .bottom-stack.ribbon-open {
   /* Above the build ribbon (its dock is 58 px up and about 84 px tall), not over its tools. */
   bottom: 150px;
+}
+/* And above the timeline, which stands on the ribbon once the model has a feature. */
+.app-shell:has(.timeline) .bottom-stack.ribbon-open {
+  bottom: 190px;
 }
 .bottom-stack {
   position: absolute;

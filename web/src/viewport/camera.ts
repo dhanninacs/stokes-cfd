@@ -19,6 +19,8 @@ const TAN_HALF_FOV = Math.tan(THREE.MathUtils.degToRad(FOV / 2));
 const UP = new THREE.Vector3(0, 1, 0);
 const IDENTITY = new THREE.Quaternion();
 const FIT_DURATION = 0.35;
+/** Below this share of the content's diagonal in view, an orbit is of a detail and not of the model. */
+const CLOSE_UP = 0.35;
 
 export interface ViewState {
   target: THREE.Vector3;
@@ -171,6 +173,16 @@ export class CameraRig {
    */
   private fitted: THREE.Vector3 | null = null;
 
+  /**
+   * What the current orbit turns about, chosen when the drag starts; null: the controls' own target.
+   *
+   * **The target is not always on the model.** A zoom to the cursor slides it along with the view, and so
+   * does a pan, so an orbit about it swung the model round an empty point and out of the picture.
+   */
+  private pivot: THREE.Vector3 | null = null;
+  /** The camera's orientation at the last `turnAboutPivot`. */
+  private readonly turnedFrom = new THREE.Quaternion();
+
   constructor(canvas: HTMLCanvasElement) {
     this.perspective.position.set(-0.42, 0.26, 0.5);
     this.controls = new OrbitControls<THREE.Camera>(this.perspective, canvas);
@@ -187,6 +199,8 @@ export class CameraRig {
       this.userTouched = true;
       this.fitted = null;
       this.endTween();
+      this.pivot = this.pivotForOrbit();
+      this.turnedFrom.copy(this.camera.quaternion);
     });
     this.setNavMode("paraview");
   }
@@ -343,10 +357,22 @@ export class CameraRig {
     if (this.pinned !== null || rect === null || rect.width <= 0 || rect.height <= 0 || this.canvasWidth <= 0 || this.canvasHeight <= 0) {
       this.shift = { dx: 0, dy: 0 };
     } else {
-      this.shift = this.centringFor(rect);
+      // Where the free area's centre lies from the canvas's: what the picture follows when a card opens.
+      const x = rect.x + (rect.width - this.canvasWidth) / 2;
+      const y = rect.y + (rect.height - this.canvasHeight) / 2;
+      if (!this.userTouched || this.tween !== null) {
+        const fitted = this.centringFor(rect);
+        this.beside = { dx: fitted.dx - x, dy: fitted.dy - y };
+      }
+      // **A view the user holds is not re-centred on the model**: measuring the model again here undid their pan
+      // each time a card opened or folded, and left the orbit's centre somewhere else on the screen.
+      this.shift = { dx: x + this.beside.dx, dy: y + this.beside.dy };
     }
     this.applyProjection();
   }
+
+  /** What the last fit's shift had beyond the free area's own offset: a perspective box's centre is not its centre's image. */
+  private beside = { dx: 0, dy: 0 };
 
 
   /** The principal-point shift, as a fraction of the canvas: +x moves the model right on screen. */
@@ -519,6 +545,7 @@ export class CameraRig {
 
   private applyState(state: ViewState): void {
     const cam = this.camera;
+    this.pivot = null; // a view that is set, not dragged: leftover inertia turns about its own target
     this.controls.target.copy(state.target);
     if (cam === this.perspective) {
       const distance = THREE.MathUtils.clamp(
@@ -549,6 +576,40 @@ export class CameraRig {
       frame._quat.setFromUnitVectors(up, UP);
       frame._quatInverse.copy(frame._quat).invert();
     }
+  }
+
+  // ------------------------------------------------------------------ orbiting
+  /**
+   * The centre of what is shown, when it is on screen and the view is not a close-up; else null.
+   *
+   * In a close-up the thing looked at is a detail, and turning about the whole model's centre would swing that
+   * detail away, so there the controls keep their own target.
+   */
+  private pivotForOrbit(): THREE.Vector3 | null {
+    if (this.points.length === 0) return null;
+    const box = new THREE.Box3().setFromPoints(this.points);
+    if (this.getState().span < box.getSize(new THREE.Vector3()).length() * CLOSE_UP) return null;
+    const centre = box.getCenter(new THREE.Vector3());
+    this.camera.updateMatrixWorld();
+    const seen = centre.clone().project(this.camera);
+    return Math.abs(seen.x) <= 1 && Math.abs(seen.y) <= 1 && Math.abs(seen.z) <= 1 ? centre : null;
+  }
+
+  /**
+   * Turns what the controls just did about their target into the same turn about the pivot: the camera and the
+   * target move together by the difference, so the direction, the distance and the roll stay the controls' own.
+   */
+  private turnAboutPivot(): void {
+    if (this.pivot === null) return;
+    const cam = this.camera;
+    const turn = cam.quaternion.clone().multiply(this.turnedFrom.clone().invert());
+    this.turnedFrom.copy(cam.quaternion);
+    if (Math.abs(turn.w) > 1 - 1e-15) return;
+    const arm = this.controls.target.clone().sub(this.pivot);
+    const move = arm.clone().applyQuaternion(turn).sub(arm);
+    this.controls.target.add(move);
+    cam.position.add(move);
+    cam.updateMatrixWorld();
   }
 
   // ------------------------------------------------------------------ framing
@@ -675,6 +736,7 @@ export class CameraRig {
     }
     // Controls keep the damping going and re-derive the orientation from the new position.
     if (this.controls.update()) moved = true;
+    this.turnAboutPivot();
     return moved;
   }
 

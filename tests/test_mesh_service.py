@@ -169,6 +169,10 @@ def test_generate_creates_a_running_result_and_finishes_on_the_event(tmp_path: P
     # mesh
     # passing, and this fake reports a good one.
     assert session.project.find(info["path"]).params["ok"] is True
+    # The state is set a moment before its event goes out.
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and "mesh.done" not in events:
+        time.sleep(0.02)
     assert "node.added" in events and "mesh.progress" in events and "mesh.done" in events
     # The order the brief asks for.
     assert events.index("node.added") < events.index("mesh.progress") < events.index("mesh.done")
@@ -1196,6 +1200,9 @@ def test_mesh_quality_returns_the_record(tmp_path: Path) -> None:
     while time.monotonic() < deadline and "pending" in (node.meta.get("quality_dist") or {}):
         time.sleep(0.02)
     reply = session.execute("mesh.quality")
+    while time.monotonic() < deadline and "metrics" not in (reply["distributions"] or {}):
+        time.sleep(0.02)
+        reply = session.execute("mesh.quality")
     assert reply["ok"] is True
     assert reply["checkmesh"]["mesh_ok"] is True
     assert reply["distributions"]["metrics"]["non_ortho"]["max"] == 5.95

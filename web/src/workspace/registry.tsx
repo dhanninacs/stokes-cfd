@@ -39,6 +39,7 @@ import DesignTable from "../panels/explore/DesignTable";
 import Plots from "../panels/explore/Plots";
 import OptimisePanel from "../panels/explore/OptimisePanel";
 import FastPanel from "../panels/FastPanel";
+import ParametersPanel from "../panels/ParametersPanel";
 import "../panels/explore/actions";
 import { ModeIsland, ViewIsland } from "../app/Islands";
 import {
@@ -123,6 +124,7 @@ const MemoDesignTable = memo(DesignTable);
 const MemoPlots = memo(Plots);
 const MemoOptimise = memo(OptimisePanel);
 const MemoFast = memo(FastPanel);
+const MemoParameters = memo(ParametersPanel);
 
 const panels = new Map<string, PanelDef>([
   [
@@ -153,6 +155,12 @@ const panels = new Map<string, PanelDef>([
   [
     "optimise",
     { kind: "panel", id: "optimise", title: "Optimise", icon: Target, component: MemoOptimise, defaultPlace: "right", width: [280, 520], height: [240, 4096], stages: ["Explore"],
+    grow: false },
+  ],
+  // Every named value of the case, and any other made one (ADR-0065). In every stage: what it changes is too.
+  [
+    "parameters",
+    { kind: "panel", id: "parameters", title: "Parameters", icon: SlidersHorizontal, component: MemoParameters, defaultPlace: "right", width: [280, 480], height: [240, 4096],
     grow: false },
   ],
   // The GPU preview (ADR-0047): solves on this computer's GPU while the shapes are edited.

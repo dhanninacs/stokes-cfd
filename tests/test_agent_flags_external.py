@@ -118,6 +118,7 @@ def test_current_profile_lists_are_unchanged() -> None:
         "extrudeMesh",  # ADR-0031: the 2D snappy recipe
         # ADR-0032: the cfMesh volume fills and the polyhedral dual.
         "cartesianMesh",
+        "cartesian2DMesh",  # ADR-0070: a swept body's outline
         "tetMesh",
         "pMesh",
         "polyDualMesh",
@@ -125,6 +126,10 @@ def test_current_profile_lists_are_unchanged() -> None:
         # (`foamDictionary` is pinned to that one edit by `flags.py`).
         "improveSymmetryPlanes",
         "foamDictionary",
+        # ADR-0070: StokesMesh; whole argument lists are matched (`flags.ARGV_PATTERNS`).
+        "surfaceFeatureEdges",
+        "stokesmesh",
+        "generateBoundaryLayers",  # layers in a flow whose walls are shared; no arguments
         # ADR-0038: Foundation 14's adjoint, on a case Stokes wrote; no flags.
         "adjointShapeOptimisationFoam",
         # ADR-0041: the open-source adjoint, for the flow split; no flags.
@@ -133,6 +138,10 @@ def test_current_profile_lists_are_unchanged() -> None:
         "topoSet",
         "splitMeshRegions",
         "foamMultiRun",
+        # ADR-0057 addendum: a sliding mesh; the first two take nothing, the third two patch names.
+        "createBaffles",
+        "splitBaffles",
+        "createNonConformalCouples",
         # ADR-0043: Gmsh on the case's own script and its conversion, each with one pinned path.
         "gmsh",
         "gmshToFoam",
@@ -142,6 +151,14 @@ def test_current_profile_lists_are_unchanged() -> None:
         "coupledSimpleFoamAmgX",
         # ADR-0054: gpuSimpleFoam, the incompressible case on one GPU; no arguments.
         "gpuSimpleFoam",
+        # ADR-0061: gpuPimpleFoam, its transient build; no arguments.
+        "gpuPimpleFoam",
+        # ADR-0062: gpuFluidFoam and gpuVoFFoam, the buoyant and two-phase builds; no arguments.
+        "gpuFluidFoam",
+        "gpuVoFFoam",
+        # ADR-0062 M4b: gpuSpeciesFoam and gpuAdjointFoam, the species and adjoint builds.
+        "gpuSpeciesFoam",
+        "gpuAdjointFoam",
         "foamPostProcess",
         "chemkinToFoam",  # ADR-0052: the species engine's mechanism conversion
         "potentialFoam",  # ADR-0022 addendum 2026-12-15: a solve's start; arguments pinned

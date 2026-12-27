@@ -161,10 +161,11 @@ time (duct +2.33 %, pipe +1.61 %, 11 to 17 s each).
 
 ### Bugs and limits found (recorded, not fixed)
 
-- **The run-away rule fails this long turbulent start-up as shipped.** Pinned configuration: air, pipe 40 D, Re 5,000,
+- **The run-away rule failed this long turbulent start-up** (fixed 2026-12-24, ADR-0047 addendum 5: the rule now
+  tells a ringing that dies away; what follows is as found). Pinned configuration: air, pipe 40 D, Re 5,000,
   fidelity 2 (cell Reynolds number 156), no warm start. As shipped the run ends in `fast.unstable` (reason
   `imbalance`) after two restarts at half the lattice speed (`details.restarts` is 2; asserted by
-  `test_a_long_turbulent_start_is_failed_by_the_runaway_rule_as_found`). Evidence from the same case with the rule's
+  the test of that day, now `test_a_long_turbulent_start_that_rings_is_not_taken_for_a_runaway`). Evidence from the same case with the rule's
   imbalance limit lifted (`Spec.lift_health`, this process only): the outflow overshoots the inflow by 67 % after
   the inlets' ramp (`imbalance_overshoot_max` 0.672; earlier probes saw +60 to +80 %), the guard idle (`guard_max`
   0), no NaN, and the run then settles to 0.2 % rms imbalance in the read window (`imbalance_rms` 0.0019, one

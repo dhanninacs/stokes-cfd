@@ -62,10 +62,20 @@ function mergeGeometries(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
 }
 
 /**
+ * The range arrows are coloured over: the legend's own for the speed. Spread between the slowest and the fastest
+ * ARROW, as it was, a 1.9 m/s arrow came out dark blue beside a bar that calls 1.9 yellow. Theirs is the answer
+ * only for a run that has no speed range of its own.
+ */
+export function arrowRange(legend: { min: number; max: number } | null, speeds: readonly number[]): { min: number; max: number } {
+  if (legend !== null && legend.max > legend.min) return legend;
+  return speeds.length === 0 ? { min: 0, max: 0 } : { min: Math.min(...speeds), max: Math.max(...speeds) };
+}
+
+/**
  * One instanced mesh for `seeds`, or null when there is nothing to draw.
  *
- * `length` is the world length of a full-speed arrow; `range` is the speed range across every arrow, so
- * two arrows at the same speed are the same colour - the same rule the streamlines follow.
+ * `length` is the world length of a full-speed arrow; `range` is the legend's range of the speed
+ * (`arrowRange`), so an arrow has the colour the bar gives its speed.
  */
 export function arrowMesh(
   seeds: readonly ArrowSeed[],
@@ -82,7 +92,23 @@ export function arrowMesh(
     cloud has a front and a back. The walls are faded while arrows show (`wallsFaded`), and a faded wall
     is drawn after the opaque pass, so it does not hide them.
   */
-  const material = new THREE.MeshBasicMaterial({ vertexColors: true });
+  // The colour is the INSTANCE's. `vertexColors` asked for one per vertex as well, which the geometry has not:
+  // WebGL reads a missing attribute as zero, and every arrow was drawn black.
+  const material = new THREE.MeshBasicMaterial({ toneMapped: false });
+  // Shaded by how far it turns from the eye, so a head reads as a cone; the hue stays the map's.
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying float vFacing;")
+      .replace("#include <project_vertex>", `#include <project_vertex>
+vec3 arrowNormal = normal;
+#ifdef USE_INSTANCING
+arrowNormal = mat3(instanceMatrix) * (arrowNormal / vec3(dot(instanceMatrix[0].xyz, instanceMatrix[0].xyz), dot(instanceMatrix[1].xyz, instanceMatrix[1].xyz), dot(instanceMatrix[2].xyz, instanceMatrix[2].xyz)));
+#endif
+vFacing = abs(dot(normalize(normalMatrix * arrowNormal), normalize(-mvPosition.xyz)));`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nvarying float vFacing;")
+      .replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.rgb *= 0.5 + 0.5 * vFacing;");
+  };
   const mesh = new THREE.InstancedMesh(arrowGeometry(), material, seeds.length);
   mesh.name = "arrows";
   mesh.renderOrder = 3;
@@ -107,7 +133,7 @@ export function arrowMesh(
     mesh.setMatrixAt(i, matrix);
     const tint = range.max > range.min ? fraction(seed.speed, range.min, range.max) : 1;
     const [r, g, b] = legible(colorAtIn(map ?? "viridis", tint, reverse));
-    colour.setRGB(r / 255, g / 255, b / 255);
+    colour.setRGB(r / 255, g / 255, b / 255, THREE.SRGBColorSpace);
     mesh.setColorAt(i, colour);
   });
   mesh.instanceMatrix.needsUpdate = true;

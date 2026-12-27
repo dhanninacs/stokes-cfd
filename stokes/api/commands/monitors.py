@@ -465,25 +465,25 @@ def _settings_params(project: Project) -> dict[str, Any]:  # Any: node params
 def _fields(project: Project) -> list[Any]:  # Any: monitor_specs.FieldChoice
     """The fields the current settings solve; with the species engine, also the species its
     mixtures name (the mechanism's whole list is only read for a solve)."""
-    from stokes.engines.catalogue import SPECIES_ENGINE
-    from stokes.engines.free_surface import FREE_SURFACE_ENGINE
+    from stokes.engines.catalogue import solves_species
+    from stokes.engines.free_surface import FREE_SURFACE_ENGINES
     from stokes.run.monitor_specs import fields_of
 
     params = _settings_params(project)
-    energy = bool(params.get("energy")) or params.get("engine") == SPECIES_ENGINE
+    energy = bool(params.get("energy")) or solves_species(str(params.get("engine") or ""))
     return fields_of(
         energy,
         str(params.get("turbulence") or "laminar"),
         _species(project, params),
-        two_fluids=params.get("engine") == FREE_SURFACE_ENGINE,
+        two_fluids=params.get("engine") in FREE_SURFACE_ENGINES,
     )
 
 
 def _species(project: Project, params: dict[str, Any]) -> tuple[str, ...]:  # Any: node params
     """The species named by the set-up's mixtures (the inlets' and the starting one's)."""
-    from stokes.engines.catalogue import SPECIES_ENGINE
+    from stokes.engines.catalogue import solves_species
 
-    if params.get("engine") != SPECIES_ENGINE:
+    if not solves_species(str(params.get("engine") or "")):
         return ()
     mixtures = [params.get("initial_composition")]
     mixtures += [n.params.get("composition") for n in project.nodes() if n.type == "boundary"]

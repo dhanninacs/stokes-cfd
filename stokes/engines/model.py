@@ -279,7 +279,8 @@ def solver_specs() -> tuple[NodeSpec, ...]:
                     label="Energy equation",
                     default=False,
                     doc="Solve the energy equation (temperature). Needs the of14.fluid engine "
-                    "(any of its flow models, steady or transient), or coupled.simple or "
+                    "(any of its flow models, steady or transient), gpu.fluid (a closed "
+                    "Boussinesq volume, transient, laminar), or coupled.simple or "
                     "coupled.gpu, whose temperature is a passive scalar (no buoyancy; with "
                     "several regions, constant-density fluids and their solids). Inlets then "
                     "take a temperature.",
@@ -645,7 +646,11 @@ def solver_specs() -> tuple[NodeSpec, ...]:
                     "cyclic patches, older installs run AmgX on one core without cyclic patches. "
                     "They pay on meshes of about a million cells and up: at 1-1.7M cells gpuAMG "
                     "was 7-34% faster per step than AmgX and twice GAMG on one core. For "
-                    "gpu.simple (gpuSimpleFoam) gpu means AmgX and gpu_amg gpuAMG. The coupled "
+                    "gpu.simple (gpuSimpleFoam) and gpu.pimple (gpuPimpleFoam) gpu means AmgX and "
+                    "gpu_amg gpuAMG; gpu.fluid, gpu.vof, gpu.species and gpu.adjoint solve the "
+                    "pressure on the GPU whatever "
+                    "is chosen, with gpuAMG (several times faster a step in their transient "
+                    "runs) unless gpu asks for AmgX. The coupled "
                     "engines ignore it.",
                 ),
                 ParamSpec(

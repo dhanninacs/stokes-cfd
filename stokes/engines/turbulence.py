@@ -23,8 +23,18 @@ _COUPLED = "coupled.simple"
 _COUPLED_GPU = "coupled.gpu"
 #: gpuSimpleFoam (ADR-0054): the models it implements on the GPU (kOmegaSST from win.18).
 _GPU_SIMPLE = "gpu.simple"
+#: gpuPimpleFoam (ADR-0061): the same models, transient.
+_GPU_PIMPLE = "gpu.pimple"
 #: Two fluids with a free surface (ADR-0059): laminar until a turbulent free surface is validated.
 _FREE_SURFACE = "of14.incompressibleVoF"
+#: gpuFluidFoam and gpuVoFFoam (ADR-0062 M4): laminar. gpuFluidFoam has kEpsilon, which no case
+#: can reach from here (`stokes.compile.of14.gpu_fluid`); gpuVoFFoam is laminar itself.
+_GPU_FLUID = "gpu.fluid"
+_GPU_VOF = "gpu.vof"
+#: gpuSpeciesFoam and gpuAdjointFoam (ADR-0062 M4b): laminar. gpuSpeciesFoam is laminar itself;
+#: gpuAdjointFoam has kEpsilon, which the adjoint writer never writes (ADR-0038).
+_GPU_SPECIES = "gpu.species"
+_GPU_ADJOINT = "gpu.adjoint"
 
 
 @dataclass(frozen=True)
@@ -64,13 +74,29 @@ MODELS: tuple[TurbulenceSpec, ...] = (
     TurbulenceSpec(
         "laminar",
         "laminar",
-        (*_BOTH, "of14.adjoint", _COUPLED, _COUPLED_GPU, _GPU_SIMPLE, _FREE_SURFACE),
+        (
+            *_BOTH,
+            "of14.adjoint",
+            _COUPLED,
+            _COUPLED_GPU,
+            _GPU_SIMPLE,
+            _GPU_PIMPLE,
+            _FREE_SURFACE,
+            _GPU_FLUID,
+            _GPU_VOF,
+            _GPU_SPECIES,
+            _GPU_ADJOINT,
+        ),
         (),
         (),
     ),
-    _ras("kEpsilon", ("k", "epsilon"), engines=(*_BOTH, _COUPLED, _COUPLED_GPU, _GPU_SIMPLE)),
+    _ras(
+        "kEpsilon",
+        ("k", "epsilon"),
+        engines=(*_BOTH, _COUPLED, _COUPLED_GPU, _GPU_SIMPLE, _GPU_PIMPLE),
+    ),
     _ras("RNGkEpsilon", ("k", "epsilon")),
-    _ras("realizableKE", ("k", "epsilon"), engines=(*_BOTH, _GPU_SIMPLE)),
+    _ras("realizableKE", ("k", "epsilon"), engines=(*_BOTH, _GPU_SIMPLE, _GPU_PIMPLE)),
     _ras("LaunderSharmaKE", ("k", "epsilon")),
     _ras("LamBremhorstKE", ("k", "epsilon"), engines=(_INCOMP,)),
     _ras("LienCubicKE", ("k", "epsilon"), engines=(_INCOMP,)),
@@ -89,7 +115,11 @@ MODELS: tuple[TurbulenceSpec, ...] = (
     _ras("kOmega", ("k", "omega")),
     _ras("kOmega2006", ("k", "omega")),
     # gpuSimpleFoam's kOmegaSST arrived with FoamWin win.18 (ADR-0055).
-    _ras("kOmegaSST", ("k", "omega"), engines=(*_BOTH, _COUPLED, _COUPLED_GPU, _GPU_SIMPLE)),
+    _ras(
+        "kOmegaSST",
+        ("k", "omega"),
+        engines=(*_BOTH, _COUPLED, _COUPLED_GPU, _GPU_SIMPLE, _GPU_PIMPLE),
+    ),
     _ras("kOmegaSSTLM", ("k", "omega", "gammaInt", "ReThetat")),
     _ras("kOmegaSSTSAS", ("k", "omega"), transient=True),
     _ras("SpalartAllmaras", ("nuTilda",)),

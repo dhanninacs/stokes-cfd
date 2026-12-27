@@ -1,5 +1,8 @@
 """Foundation 14 case writer for two immiscible fluids with a free surface (ADR-0059).
 
+The same case runs on one GPU with gpuVoFFoam as the `gpu.vof` engine (ADR-0062 M4): `gpu_vof` has
+what that program refuses and the entries its case differs in.
+
 `foamRun -solver incompressibleVoF`: one velocity and one pressure for both fluids, and the volume
 fraction `alpha.heavy` of the heavier one, carried with an interface-compression scheme (the
 volume-of-fluid method). Transient and laminar, both densities constant, no energy. What the case
@@ -48,7 +51,7 @@ from stokes.compile.snapshot import (
 )
 from stokes.compile.two_phase import ALPHA, ENGINE, HEAVY, LIGHT, TwoPhaseCase
 
-from . import start_velocity
+from . import gpu_vof, start_velocity
 from .boundaries import closed, velocity_field
 from .control import average_function, purge_write, stop_function, transient_write
 from .vof_setup import (
@@ -143,7 +146,10 @@ def steps(snap: SolveSnapshot) -> list[dict[str, Any]]:
     run.append(
         {
             "name": "solve",
-            "argv": ["foamRun", "-solver", SOLVER],
+            # gpuVoFFoam reads the solver from controlDict, as foamRun does (ADR-0062 M4).
+            "argv": [gpu_vof.APPLICATION]
+            if gpu_vof.on_gpu_vof(snap)
+            else ["foamRun", "-solver", SOLVER],
             **({"ranks": snap.cores} if snap.cores > 1 else {}),
             # A free surface holds the step down, so a run is long for its size: the day a
             # reacting one is allowed.
@@ -242,6 +248,10 @@ def _fv_schemes(snap: SolveSnapshot) -> Dict:
     grad: tuple[Entry, ...] = (Entry("default", Raw("Gauss linear")),)
     if snap.non_orthogonal:
         grad += (Entry("grad(U)", Raw("cellLimited Gauss linear 1")),)
+    # gpuVoFFoam reads no non-orthogonal correction, and runs on an orthogonal mesh only.
+    on_gpu = gpu_vof.on_gpu_vof(snap)
+    laplacian = gpu_vof.LAPLACIAN if on_gpu else laplacian_scheme(snap)
+    sn_grad = gpu_vof.SN_GRAD if on_gpu else sn_grad_scheme(snap)
     return Dict(
         (
             Entry("ddtSchemes", Dict((Entry("default", Word("Euler")),))),
@@ -257,20 +267,21 @@ def _fv_schemes(snap: SolveSnapshot) -> Dict:
                     )
                 ),
             ),
-            Entry("laplacianSchemes", Dict((Entry("default", Raw(laplacian_scheme(snap))),))),
+            Entry("laplacianSchemes", Dict((Entry("default", Raw(laplacian)),))),
             Entry("interpolationSchemes", Dict((Entry("default", Word("linear")),))),
-            Entry("snGradSchemes", Dict((Entry("default", Raw(sn_grad_scheme(snap))),))),
+            Entry("snGradSchemes", Dict((Entry("default", Raw(sn_grad)),))),
         )
     )
 
 
-def _pressure_solver(relative: float) -> Dict:
+def _pressure_solver(relative: float, *extra: Entry) -> Dict:
     return Dict(
         (
             Entry("solver", Word("GAMG")),
             Entry("smoother", Word("GaussSeidel")),
             Entry("tolerance", 1e-08),
             Entry("relTol", relative),
+            *extra,
         )
     )
 
@@ -278,6 +289,8 @@ def _pressure_solver(relative: float) -> Dict:
 def _fv_solution(snap: SolveSnapshot) -> Dict:
     smooth = (Entry("solver", Word("smoothSolver")), Entry("smoother", Word("symGaussSeidel")))
     correctors = 2 if snap.non_orthogonal else 0 if snap.orthogonal else 1
+    # gpuVoFFoam solves p_rgh with AmgX or its own gpuAMG and does not read the solver's name.
+    gpu = (gpu_vof.gpu_amg(snap),) if gpu_vof.on_gpu_vof(snap) else ()
     pimple = [
         Entry("momentumPredictor", Word("no")),
         Entry("nOuterCorrectors", 1),
@@ -301,8 +314,8 @@ def _fv_solution(snap: SolveSnapshot) -> Dict:
     solvers = (
         Entry(f'"{ALPHA}.*"', alpha),
         Entry('"pcorr.*"', _pressure_solver(0)),
-        Entry("p_rgh", _pressure_solver(0.01)),
-        Entry("p_rghFinal", _pressure_solver(0)),
+        Entry("p_rgh", _pressure_solver(0.01, *gpu)),
+        Entry("p_rghFinal", _pressure_solver(0, *gpu)),
         Entry('"U.*"', Dict((*smooth, Entry("tolerance", 1e-06), Entry("relTol", 0)))),
     )
     return Dict((Entry("solvers", Dict(solvers)), Entry("PIMPLE", Dict(tuple(pimple)))))

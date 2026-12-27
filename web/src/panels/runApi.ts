@@ -267,6 +267,8 @@ export interface SolveCheck {
   /** `run.start` when ready, else the first error's suggestion. */
   next: string;
   findings: SolveFinding[];
+  /** The finished runs that no longer solve the model's case; null from a server that does not say. */
+  staleRuns?: string[] | null;
 }
 
 /** `solve.check`; null for a payload that is not one (the panel then says it does not know yet). */
@@ -287,7 +289,7 @@ export function readSolveCheck(payload: unknown): SolveCheck | null {
       });
     }
   }
-  return { state, next: text(payload.next), findings };
+  return { state, next: text(payload.next), findings, staleRuns: Array.isArray(payload.stale_runs) ? strings(payload.stale_runs) : null };
 }
 
 export interface SolveEngine {
@@ -296,6 +298,8 @@ export interface SolveEngine {
   built: boolean;
   turbulence: string[];
   why: string;
+  /** The programs a host must have to run it (`solve.engines`' `needs`); empty from an older server. */
+  needs: string[];
 }
 
 /** `solve.engines`: unbuilt engines are listed too, with their reason. */
@@ -304,9 +308,24 @@ export function readSolveEngines(payload: unknown): SolveEngine[] {
   const out: SolveEngine[] = [];
   for (const e of payload.engines) {
     if (!isRecord(e) || text(e.id) === "") continue;
-    out.push({ id: text(e.id), label: text(e.label) || text(e.id), built: e.built === true, turbulence: strings(e.turbulence), why: text(e.why) });
+    out.push({ id: text(e.id), label: text(e.label) || text(e.id), built: e.built === true, turbulence: strings(e.turbulence), why: text(e.why), needs: strings(e.needs) });
   }
   return out;
+}
+
+/**
+ * The engines as a host sees them: an engine whose program the host reports missing stays listed,
+ * unavailable, with the program named (the Mesh card does the same for meshers). `tools` maps a program
+ * to where it is, or null when the host looked and has none; a program the host was not asked about,
+ * or no answer at all (null), refuses nothing.
+ */
+export function applyEngineHostTools(engines: readonly SolveEngine[], tools: Readonly<Record<string, string | null>> | null): SolveEngine[] {
+  if (tools === null) return [...engines];
+  return engines.map((e) => {
+    if (!e.built) return e;
+    const missing = e.needs.filter((name) => Object.prototype.hasOwnProperty.call(tools, name) && tools[name] === null);
+    return missing.length === 0 ? e : { ...e, built: false, why: `Not installed on this host: ${missing.join(", ")}` };
+  });
 }
 
 // ---------------------------------------------------------------------------------------------- residuals

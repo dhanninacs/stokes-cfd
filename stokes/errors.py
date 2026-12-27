@@ -97,6 +97,20 @@ class NoProject(StokesError):
     code = "api.no_project"
 
 
+class HumanOnly(StokesError):
+    """A command only the user may run (connecting to or trusting a host, installing an engine),
+    called by an agent (ADR-0062 decision 7)."""
+
+    code = "api.human_only"
+
+
+class UserProject(StokesError):
+    """An MCP or relayed agent tried to replace or close the user's project, or unsaved work
+    ."""
+
+    code = "api.user_project"
+
+
 class LicenceError(StokesError):
     code = "licence.invalid"
 

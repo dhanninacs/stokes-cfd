@@ -105,6 +105,33 @@ def test_body_role_assigns_the_fluid_and_clears_it_from_the_previous_holder(
     assert session.require_project().find(first).params["simulate"] is True
 
 
+def test_body_role_takes_the_fluid_over_from_a_part_that_became_a_group(session: Session) -> None:
+    """A STEP of several solids is one part until it is read, then a group of its bodies.
+
+    A fluid chosen in between leaves `domain_part` on what is now a group; clearing its flag
+    refused every later choice with "node type 'group' has no parameter 'simulate'".
+    """
+    session.execute("mesh.configure", values={})
+    group = session.execute("node.add", parent="/geometry", type="group", name="assembly")["id"]
+    body = session.execute(
+        "operation.create",
+        type="primitive",
+        params={
+            "shape": "box",
+            "size": ["10 [mm]", "10 [mm]", "10 [mm]"],
+            "position": ["0 [mm]", "0 [mm]", "0 [mm]"],
+        },
+        wait=True,
+    )["outputs"][0]
+    project = session.require_project()
+    settings = project.find("/mesh/settings")
+    assert settings is not None
+    settings.params["domain_part"] = group
+
+    session.execute("mesh.body_role", part=body, role="fluid")
+    assert settings.params["domain_part"] == body
+
+
 def test_body_role_left_out_clears_the_domain_slot(session: Session) -> None:
     """A body that becomes left out must not keep holding the domain slot."""
     made = session.execute(
@@ -197,4 +224,4 @@ def test_the_layers_row_says_what_the_settings_hold(session: Session) -> None:
     session.execute("mesh.configure", mesher="blockmesh", values={"layers": 3})
     assert row() == "3 layers requested; this mesher adds none"
     session.execute("mesh.configure", mesher="cfmesh_tet")
-    assert row() == "3 layers requested; this mesher adds none"
+    assert row() == "3 layers on walls"  # StokesMesh grows them (ADR-0070)

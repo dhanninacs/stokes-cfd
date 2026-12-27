@@ -84,10 +84,6 @@
   --cup-dot-ok: #c7c7cc; /* a node that is fine says nothing */
   --cup-light-border: rgba(0, 0, 0, 0.12);
   --cup-light-idle: #d1d1d6; /* traffic light of a window that is not in front */
-
-  /* The residuals chart reads --series-1..4 (panels.css: accent, blue, ok, warn). Here the accent
-     and the blue are one colour, so the second series needs a colour of its own. */
-  --series-2: #30b0c7;
 }
 
 /* macOS dark: graphite surfaces, the brighter system blue, hairlines in white. */
@@ -163,8 +159,6 @@
   --cup-dot-ok: #636366;
   --cup-light-border: rgba(0, 0, 0, 0.3);
   --cup-light-idle: #4a4a4e;
-
-  --series-2: #40c8e0; /* see the light appearance */
 }
 
 /* Tokens the two appearances share. */

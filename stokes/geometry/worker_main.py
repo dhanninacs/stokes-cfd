@@ -104,27 +104,36 @@ def child_main(conn: Connection) -> None:
             return
         version = str(getattr(OCP, "__version__", ""))
         _send_json(conn, {"type": "ready", "pid": os.getpid(), "ocp": version})
-        if not conn.poll(IDLE_TIMEOUT):
-            return
-        job = json.loads(conn.recv_bytes(MAX_JSON_BYTES).decode("utf-8"))
-        try:
-            _dispatch(conn, job)
-        except GeometryError as exc:
-            message = {"type": "error", "code": exc.code, "message": exc.message}
-            _send_json(conn, {**message, "details": _details(exc.details)})
-        except Exception as exc:
-            detail = "".join(traceback.format_exception_only(exc)).strip()
-            message = {"type": "error", "code": GeometryWorkerError.code, "message": detail}
-            _send_json(conn, message)
+        while conn.poll(IDLE_TIMEOUT):
+            job = json.loads(conn.recv_bytes(MAX_JSON_BYTES).decode("utf-8"))
+            if not _answer(conn, job) or job.get("stay") is not True:
+                return
     except (EOFError, OSError):
         return  # the parent went away or cancelled the job
     finally:
         conn.close()
 
 
+def _answer(conn: Connection, job: dict[str, Any]) -> bool:  # Any: JSON
+    """Run one job and send what came of it; False when it failed, which ends the process."""
+    try:
+        _dispatch(conn, job)
+    except GeometryError as exc:
+        message = {"type": "error", "code": exc.code, "message": exc.message}
+        _send_json(conn, {**message, "details": _details(exc.details)})
+        return False
+    except Exception as exc:
+        detail = "".join(traceback.format_exception_only(exc)).strip()
+        message = {"type": "error", "code": GeometryWorkerError.code, "message": detail}
+        _send_json(conn, message)
+        return False
+    return True
+
+
 def _dispatch(conn: Connection, job: dict[str, Any]) -> None:
     """Run the job the parent asked for: an import (B-rep or mesh-only), a B-rep check, a STEP
-    export, an operation, or an edge/vertex topology read (ADR-0022 §15.2)."""
+    export, an operation, an edge/vertex topology read (ADR-0022 §15.2) or the cell sizes its
+    curvature asks for (ADR-0070)."""
     kind = str(job.get("kind", "import"))
     if kind == "check_brep":
         _brep_job(conn, job)
@@ -136,6 +145,8 @@ def _dispatch(conn: Connection, job: dict[str, Any]) -> None:
         _operation_job(conn, job)
     elif kind == "topology":
         _topology_job(conn, job)
+    elif kind == "curvature":
+        _curvature_job(conn, job)
     elif formats.format_for(Path(str(job["path"]))).family == "mesh":
         _mesh_job(conn, job)
     else:
@@ -165,6 +176,7 @@ def _brep_job(conn: Connection, job: dict[str, Any]) -> None:
     """
     start = time.perf_counter()
     from stokes.geometry.brep import check_brep
+    from stokes.geometry.operations.detail_facts import details_of
     from stokes.geometry.shapes import MM, ShapeProvider
 
     specs = [s for s in job.get("parts") or [] if isinstance(s, dict)]
@@ -186,13 +198,18 @@ def _brep_job(conn: Connection, job: dict[str, Any]) -> None:
         )
 
     findings: list[dict[str, Any]] = []
+    room = MAX_JSON_BYTES // 2  # an assembly's details could fill the message; its checks do not
     for index, spec in enumerate(specs):
         part = str(spec.get("part") or "")
         name = str(spec.get("name") or part)[:128]
         progress(part, index, name)
         shape = provider.load(spec)
         found = check_brep([(index, name, shape)], unit_scale=MM)[0]
-        findings.append({"part": part, "name": name, **found.to_json()})
+        details = details_of(shape)
+        room -= len(json.dumps(details))
+        if room < 0:
+            details = {"skipped": "too many bodies at once; ask for this one by itself"}
+        findings.append({"part": part, "name": name, **found.to_json(), "details": details})
     _send_json(
         conn,
         {
@@ -235,6 +252,26 @@ def _topology_cache_write(path: Path, value: Any, policy: str = "") -> bool:
         )
         return False
     return True
+
+
+def _curvature_job(conn: Connection, job: dict[str, Any]) -> None:
+    """The cell sizes a part's curvature asks for: one header, then rows of x, y, z and size in
+    metres as float64 (:mod:`stokes.geometry.curvature`)."""
+    from stokes.geometry.curvature import curvature_sizes
+    from stokes.geometry.shapes import MM, ShapeProvider
+
+    spec = job.get("part") or {}
+    if not isinstance(spec, dict):
+        raise GeometryFileError("the curvature job needs a part specification")
+    shape = ShapeProvider().load(spec)
+    rows = MM * curvature_sizes(
+        shape, float(job["angle"]), float(job["largest"]) / MM, float(job["smallest"]) / MM
+    )
+    blob = np.ascontiguousarray(rows, dtype="<f8").tobytes()
+    _send_json(conn, {"type": "curvature", "points": len(rows), "bytes": len(blob)})
+    if blob:
+        conn.send_bytes(blob)
+    _send_json(conn, {"type": "done"})
 
 
 def _topology_job(conn: Connection, job: dict[str, Any]) -> None:
@@ -381,6 +418,9 @@ def _child_job(conn: Connection, job: dict[str, Any]) -> None:
         workdir.mkdir(parents=True, exist_ok=True)
         wanted = None if job.get("solids") is None else {int(i) for i in job["solids"]}
         chosen = [(i, s) for i, s in enumerate(solids) if wanted is None or i in wanted]
+        details = job.get("details") or {}
+        for i, solid in chosen:
+            solid.detail = str(details.get(str(i), "standard"))
         count = len(solids)
         cache = _BrepWriter.of(job, model)
         if pool is not None and pool.size and model.faces >= helpers.MIN_FACES:
@@ -401,7 +441,7 @@ def _spec_of(index: int, solid: StepSolid, quality: Quality) -> dict[str, Any]:
     """What tessellating one solid needs, as JSON: its place in the file, how it is named and
     coloured, and its deflections at ``quality`` (measured on the shape, which a helper does not
     have until it has read the batch)."""
-    linear, angular = step.deflections(solid.shape, quality)
+    linear, angular = step.deflections(solid.shape, step.finer(quality, solid.detail))
     return {
         "index": index,
         "name": solid.name,
@@ -669,7 +709,9 @@ def _mesh_job(conn: Connection, job: dict[str, Any]) -> None:
     unit = unit_scale(model.units)
     bodies: list[tuple[MeshBody, U32, int]] = []
     for body in model.bodies:
-        ids = split_faces(body.positions, body.triangles)
+        ids = body.face_ids
+        if ids is None:
+            ids = split_faces(body.positions, body.triangles)
         bodies.append((body, ids, int(ids.max()) + 1 if ids.size else 0))
     count = len(bodies)
     _send_json(
@@ -683,6 +725,7 @@ def _mesh_job(conn: Connection, job: dict[str, Any]) -> None:
                     "kind": "mesh",
                     "color": None if body.color is None else list(body.color),
                     "faces": faces,
+                    "facts": body.facts,
                 }
                 for index, (body, _ids, faces) in enumerate(bodies)
             ],
@@ -705,7 +748,13 @@ def _mesh_job(conn: Connection, job: dict[str, Any]) -> None:
 def _mesh_solid(body: MeshBody, face_ids: U32, faces: int, unit: float, pass_name: str) -> TriMesh:
     """One mesh body as the parent's mesh: corners welded per face, positions in metres."""
     corners = body.positions[body.triangles].reshape(-1, 3)
-    positions, indices = weld(corners, np.repeat(face_ids, 3))
+    shade = face_ids
+    if body.face_ids is not None:
+        # A zone can go round a corner: shaded smooth only within its flat or curved stretches
+        groups = split_faces(body.positions, body.triangles)
+        keys = np.stack([face_ids, groups], axis=1)
+        shade = np.unique(keys, axis=0, return_inverse=True)[1].reshape(-1).astype(np.uint32)
+    positions, indices = weld(corners, np.repeat(shade, 3))
     normals = vertex_normals(positions, indices)
     metres = (positions.astype(np.float64) * unit).astype(np.float32)
     color: Vec3 = body.color if body.color is not None else DEFAULT_COLOR
@@ -810,6 +859,7 @@ def _operation_job(conn: Connection, job: dict[str, Any]) -> None:
     from stokes.geometry import operations
     from stokes.geometry.errors import OperationFailed, OperationInvalid
     from stokes.geometry.operations.base import OpContext, OpInput
+    from stokes.geometry.operations.exact_of import solid_of
     from stokes.geometry.shapes import MM, ShapeProvider
 
     start = time.perf_counter()
@@ -830,7 +880,13 @@ def _operation_job(conn: Connection, job: dict[str, Any]) -> None:
     provider = ShapeProvider()
     specs = [s for s in job.get("inputs") or [] if isinstance(s, dict)]
     inputs = [
-        OpInput(str(s["part"]), str(s.get("name") or s["part"]), provider.load(s)) for s in specs
+        OpInput(
+            str(s["part"]),
+            str(s.get("name") or s["part"]),
+            solid_of(s["recipe"]) if s.get("recipe") else provider.load(s),
+            "implicit" if s.get("recipe") else "brep",
+        )
+        for s in specs
     ]
     result = run(OpContext(dict(job.get("params") or {}), inputs, progress))
     if not result.outputs:
@@ -840,12 +896,17 @@ def _operation_job(conn: Connection, job: dict[str, Any]) -> None:
         _send_json(conn, _shape_message(job, output, inputs, index, count, version, folder))
     workdir = Path(str(job["workdir"]))
     workdir.mkdir(parents=True, exist_ok=True)
+    details = job.get("details") or {}
     for quality in passes:
         progress("mesh", 0.0, f"{quality.name} mesh of {count} output(s)")
         began = time.perf_counter()
+        wanted = [
+            step.finer(quality, str(details.get(str(i), "standard")))
+            for i in range(len(result.outputs))
+        ]
         bodies = [
-            step.Body(o.shape, *step.deflections(o.shape, quality), o.name, "solid", None)
-            for o in result.outputs
+            step.Body(o.shape, *step.deflections(o.shape, q), o.name, "solid", None)
+            for o, q in zip(result.outputs, wanted, strict=True)
         ]
         meshes = step.tessellate_bodies(bodies, quality=quality.name, unit=MM, workdir=workdir)
         share = (time.perf_counter() - began) / count
@@ -887,6 +948,9 @@ def _shape_message(
     write_shape(brep_path(folder, part), output.shape, part=part, basis=basis, scale=MM)
     check = check_shape(output.shape)
     table = face_table(output.shape)
+    # An implicit body's faces are numbered as its field's, not as the solid made of it here: what
+    # became of the solid's says nothing about a tag on the body.
+    inputs = [i for i in inputs if i.family == "brep"]
     history = map_history(output.history, inputs, output.shape)
     # T-056-fix: edges and vertices are carried beside faces. They were dropped silently before, so
     # a
@@ -995,16 +1059,14 @@ def implicit_faces(
     low, high = pos.min(axis=0), pos.max(axis=0)
     near = 0.01 * cell  # a facet of a curved surface sits a sagitta inside the box, far more
     corners = pos[tri]
-    on_box = np.zeros(count, dtype=bool)
     box_side = np.full(count, -1, dtype=np.int64)
     for axis in range(3):
         for index, extreme in enumerate((low[axis], high[axis])):
             side = _side_plane(corners[:, :, axis], normal[:, axis], area, extreme, cell)
             lying = (np.abs(corners[:, :, axis] - side) <= near).all(axis=1)
-            on_box |= lying
             box_side[lying] = 2 * axis + index
     groups, strips = separate_flat_faces(
-        groups, normal, area, left, right, span, cell, angle_deg, on_box
+        groups, normal, area, left, right, span, cell, angle_deg, box_side >= 0
     )
     for _ in range(3):
         regions = int(groups.max()) + 1
@@ -1022,10 +1084,8 @@ def implicit_faces(
         sliver = (sizes <= SLIVER_TRIANGLES) & (width < floor)
         strips = strips[strips < regions]  # a strip merged away may have been the last id
         sliver[strips] = sizes[strips] > 0
-        for region in np.flatnonzero((sizes <= SLIVER_TRIANGLES) & ~sliver & (width < cell)):
-            sliver[region] = _between(
-                int(region), groups, normal, area, left, right, border, angle_deg
-            )
+        unsure = np.flatnonzero((sizes <= SLIVER_TRIANGLES) & ~sliver & (width < cell))
+        sliver[unsure] = _steps(unsure, groups, normal, area, left, right, border, angle_deg)
         small = sliver[groups]
         candidate = pairs[small[pairs[:, 0]] & ~small[pairs[:, 1]]]
         if candidate.shape[0] == 0:
@@ -1141,8 +1201,8 @@ def _box_side_faces(
     return out
 
 
-def _between(
-    region: int,
+def _steps(
+    wanted: Any,  # Any: I64 (k,), sorted region ids
     groups: Any,  # Any: I64 (m,), the region of every triangle
     normal: Any,  # Any: F64 (m, 3), unit triangle normals
     area: Any,  # Any: F64 (m,)
@@ -1150,19 +1210,49 @@ def _between(
     right: Any,
     border: Any,  # Any: bool, the shared edges between two regions
     angle_deg: float,
+) -> list[bool]:
+    """Which of the wanted regions are a step between their neighbours (:func:`_between`)."""
+    means = np.stack([np.bincount(groups, normal[:, k] * area) for k in range(3)], axis=1)
+    across = _across(wanted, groups, left, right, border)
+    return [
+        _between(means[region], normal[outside], angle_deg)
+        for region, outside in zip(wanted, across, strict=True)
+    ]
+
+
+def _across(
+    wanted: Any,  # Any: I64 (k,), sorted region ids
+    groups: Any,  # Any: I64 (m,), the region of every triangle
+    left: Any,  # Any: I64, the two triangles of every shared edge
+    right: Any,
+    border: Any,  # Any: bool, the shared edges between two regions
+) -> list[Any]:  # Any: I64, triangle ids
+    """For each wanted region, the triangles across its border. Found in one pass over the edges: a
+    lattice has thousands of small regions, and a scan of the mesh for each took minutes."""
+    mine = np.concatenate([groups[left][border], groups[right][border]])
+    other = np.concatenate([right[border], left[border]])
+    asked = np.isin(mine, wanted)
+    mine, other = mine[asked], other[asked]
+    order = np.lexsort((other, mine))
+    mine, other = mine[order], other[order]
+    first = np.searchsorted(mine, wanted, side="left")
+    last = np.searchsorted(mine, wanted, side="right")
+    return [np.unique(other[a:b]) for a, b in zip(first, last, strict=True)]
+
+
+def _between(
+    mean: Any,  # Any: F64 (3,), the region's area-weighted normal
+    near: Any,  # Any: F64 (n, 3), the unit normals of the triangles across its border
+    angle_deg: float,
 ) -> bool:
-    """Whether a small ``region`` is a step between its neighbours rather than a face: its normal
+    """Whether a small region is a step between its neighbours rather than a face: its normal
     is within ``angle_deg`` of the bisector of two triangles across its border (a facet of a curved
     surface the cell does not resolve, a wide sliver along an edge). A flat cap is not: its normal
     is square, or at least ``angle_deg`` off, to every bisector of the walls around it."""
-    mine = groups == region
-    mean = (normal[mine] * area[mine, None]).sum(axis=0)
     size = float(np.linalg.norm(mean))
     if size == 0.0:
         return True
-    mean /= size
-    outside = np.concatenate([right[border & mine[left]], left[border & mine[right]]])
-    near = normal[np.unique(outside)]
+    mean = mean / size
     if near.shape[0] == 0:
         return False
     bisector = near[:, None, :] + near[None, :, :]

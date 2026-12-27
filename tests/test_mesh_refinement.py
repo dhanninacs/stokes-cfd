@@ -145,6 +145,133 @@ def test_the_cfmesh_dictionary_has_each_shape_and_passes_the_lint(
         _files(session)
 
 
+def test_a_cylinder_is_hollow_or_a_line(duct: tuple[Session, dict[str, str]]) -> None:
+    session, _ = duct
+    session.execute("mesh.configure", mesher="cfmesh")
+    where = {"axis": "x", "centre": ["10 [mm]", "5 [mm]", "5 [mm]"], "length": "8 [mm]"}
+    ring = session.execute(
+        "mesh.refine_add", shape="cylinder", radius="4 [mm]", inner_radius="3 [mm]", **where
+    )
+    session.execute("mesh.refine_add", shape="cylinder", radius=0, **where)
+    counted = [r["cells"] for r in estimate(_snap(session))["regions"]]
+    assert counted[0] > 0 and counted[1] == 0
+    text = _squashed(_files(session)["system/meshDict"])
+    assert "type hollowCone; p0 (0.006 0.005 0.005); p1 (0.014 0.005 0.005);" in text
+    assert "radius0_Outer 0.004; radius1_Outer 0.004;" in text
+    assert "radius0_Inner 0.003; radius1_Inner 0.003;" in text
+    assert "type line; p0 (0.006 0.005 0.005); p1 (0.014 0.005 0.005);" in text
+    listed = session.execute("mesh.refine_list")["refinements"]
+    assert listed[0]["inner"] == pytest.approx(0.003) and "inner_radius" in listed[0]["uses"]
+
+    session.execute("mesh.configure", mesher="snappy")
+    with pytest.raises(StokesError, match="a hollow cylinder"):
+        _files(session)
+    session.execute("mesh.refine_remove", refinement=ring["id"])
+    with pytest.raises(StokesError, match="along a line"):
+        _files(session)
+    session.execute(
+        "mesh.refine_add", shape="cylinder", radius="1 [mm]", inner_radius="2 [mm]", **where
+    )
+    with pytest.raises(StokesError, match="inner radius below its radius"):
+        _snap(session)
+
+
+def test_the_shapes_stokesmesh_adds(duct: tuple[Session, dict[str, str]]) -> None:
+    """A tapered box, the inside of another part and a slab (ADR-0070)."""
+    from stokes.geometry.store import GeometryStore
+
+    session, _ = duct
+    session.execute("mesh.configure", mesher="cfmesh")
+    session.execute(
+        "mesh.refine_add",
+        shape="taper",
+        axis="z",
+        near_size=["2 [mm]", "4 [mm]", "1 [mm]"],
+        far_size=["8 [mm]", "6 [mm]", "1 [mm]"],
+        length="40 [mm]",
+    )
+    made = session.execute(
+        "cad.build",
+        features=[
+            {
+                "name": "zone",
+                "type": "box",
+                "params": {"width": "4 [mm]", "height": "4 [mm]", "depth": "9 [mm]"},
+            }
+        ],
+    )
+    zone = session.require_project().find(made["bodies"][0]["id"])
+    assert zone is not None
+    assert GeometryStore.of(session).wait(str(zone.id), timeout=120)
+    session.execute("mesh.refine_add", shape="body", body=zone.name)
+    session.execute("mesh.refine_add", shape="slab", axis="y", distance="1 [mm]")
+    box = {"centre": ["10 [mm]", "5 [mm]", "5 [mm]"], "size": ["4 [mm]", "6 [mm]", "8 [mm]"]}
+    session.execute("mesh.refine_add", shape="directional", axis="x", **box)
+    record = _snap(session)
+    assert record.controls == {"refined_shapes": True}
+    # The count leaves out what has no volume of its own, and still counts the tapered box
+    counted = {r["refinement"]: r["cells"] for r in estimate(record)["regions"]}
+    assert [c > 0 for c in counted.values()] == [True, False, False, False]
+    files = _files(session)
+    text = _squashed(files["system/meshDict"])
+    assert "type taperedBox;" in text
+    assert "side (1 0 0); size0 (0.002 0.004); size1 (0.008 0.006);" in text
+    assert "refineInside yes;" in text and "refine_2.stl" in text
+    assert files["constant/geometry/refine_2.stl"].count("facet normal") >= 12
+    assert "type gradedPlane;" in text and "normal (0 1 0); scalingFactor 0.5;" in text
+    assert "type box; centre (0.01 0.005 0.005); lengthX 0.004; scaleX 0.5;" in text
+    assert "lengthY 0.006; scaleY 1; lengthZ 0.008; scaleZ 1;" in text
+    for rel, body in files.items():
+        assert not lint_text(rel, body), rel
+
+    # snappyHexMesh refines inside a part, and has no word for the other two.
+    session.execute("mesh.configure", mesher="snappy")
+    with pytest.raises(StokesError, match="tapered box"):
+        _files(session)
+    for region in session.execute("mesh.refine_list")["refinements"]:
+        if region["shape"] != "body":
+            session.execute("mesh.refine_remove", refinement=region["id"])
+    text = _squashed(_files(session)["system/snappyHexMeshDict"])
+    assert "type triSurface;" in text and "mode inside; level 1;" in text
+
+
+def test_cells_along_edges_and_from_a_run(duct: tuple[Session, dict[str, str]]) -> None:
+    session, _ = duct
+    session.execute("mesh.configure", mesher="cfmesh")
+    session.execute("mesh.refine_add", shape="edges", tag="inlet", end_size="0.25 [mm]")
+    files = _files(session)
+    text = _squashed(files["system/meshDict"])
+    assert 'minCellSize 0.00025; sizesFrom "constant/geometry/sizes.txt";' in text
+    rows = files["constant/geometry/sizes.txt"].splitlines()
+    assert int(rows[0]) == len(rows) - 3 > 100
+    assert estimate(_snap(session))["regions"][0]["cells"] == 0
+
+    with pytest.raises(StokesError, match="no finished run to follow"):
+        session.execute("mesh.adapt")
+    with pytest.raises(StokesError, match="name the finished run"):
+        session.execute("mesh.refine_add", shape="solution")
+    session.execute("mesh.refine_add", shape="solution", run="r_1", field="T")
+    with pytest.raises(StokesError, match="there is no run 'r_1'"):
+        _snap(session)
+    session.execute("mesh.configure", mesher="snappy")
+    with pytest.raises(StokesError, match="snappyHexMesh cannot make cells"):
+        _files(session)
+
+
+def test_a_tapered_boxs_volume_is_the_hand_calculated_one() -> None:
+    record = {
+        "shape": "taper",
+        "point1": (0.0, 0.0, 0.0),
+        "point2": (0.0, 0.0, 3.0),
+        "axis": "z",
+        "size1": (1.0, 1.0),
+        "size2": (2.0, 2.0),
+    }
+    # The frustum of a pyramid: h/3 (A + B + sqrt(AB))
+    assert volume_in(record, (-9.0, -9.0, -9.0, 9.0, 9.0, 9.0)) == pytest.approx(7.0)
+    assert bounds_of(record) == (-1.0, -1.0, 0.0, 1.0, 1.0, 3.0)
+
+
 def test_gmsh_takes_near_and_refuses_volumes_and_blockmesh_refuses_both(
     duct: tuple[Session, dict[str, str]],
 ) -> None:

@@ -19,12 +19,13 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
+from stokes.api import caller as caller_mod
 from stokes.api import legacy
 from stokes.api.events import EventBus
 from stokes.api.journal import Journal
 from stokes.api.registry import CommandContext, CommandRegistry
 from stokes.api.summaries import announce
-from stokes.errors import LicenceFeatureMissing, NoProject
+from stokes.errors import HumanOnly, LicenceFeatureMissing, NoProject, UserProject
 from stokes.license import Features
 from stokes.log import fields, get_logger
 from stokes.model import Project, UndoStack
@@ -104,6 +105,7 @@ class Session:
         *,
         journal_path: Path | None = None,
         features: Features | None = None,
+        caller: str = caller_mod.API,
     ) -> None:
         if registry is None:
             from stokes.api import default_registry
@@ -131,11 +133,28 @@ class Session:
         self.events = EventBus()
         self.journal = Journal(journal_path)
         self.features = features or Features.free()
+        #: Who calls when no front end says otherwise (:mod:`stokes.api.caller`): each front end
+        #: makes its session with its own, and one that shares a session sets it per call.
+        self.default_caller = caller_mod.check(caller)
         # Per-session services owned by optional subsystems (geometry meshes, the workspace),
         # keyed by subsystem name, so they never need to touch this class. One that implements
         # the SessionExtension hooks hears when the project is opened, saved and closed.
         self.extensions: dict[str, Any] = {}
         self._depth = 0
+        #: Who opened the project now open: an MCP agent may not replace
+        #: a project the user opened.
+        self.project_opened_by: str | None = None
+        #: The project's revision when it was opened or made: untouched since is not unsaved work.
+        self.opened_revision = -1
+        #: The undo step on top before an unsupervised agent's first change to this project:
+        #: `history.undo_agent` goes back to it. ``agent_marked`` says whether there is one.
+        self.agent_mark: Any = None  # Any: stokes.model.Command | None
+        self.agent_marked = False
+
+    @property
+    def caller(self) -> str:
+        """The caller of the command running now (:func:`stokes.api.caller.acting_as`)."""
+        return caller_mod.current(self.default_caller)
 
     def require_project(self) -> Project:
         if self.project is None:
@@ -157,19 +176,53 @@ class Session:
                 f"command {name!r} needs the {definition.feature!r} feature",
                 details={"feature": definition.feature, "command": name},
             )
+        caller = self.caller
+        if definition.human_only and caller_mod.is_agent(caller):
+            raise HumanOnly(
+                f"{name!r} is for the user to run, not an assistant: ask the user to run it in "
+                "Stokes (Settings > Compute) or with the stokes command line",
+                details={"command": name, "caller": caller},
+            )
         clean = definition.validate(legacy.rewrite_params(legacy.rename_parameters(name, params)))
         if definition.requires_project:
             self.require_project()
+        unsupervised = caller in caller_mod.UNSUPERVISED
+        if unsupervised and name in caller_mod.REPLACES_PROJECT:
+            self._guard_project(name, caller)
+        project, top = self.project, self.undo.top
         ctx = CommandContext(self)
         self._depth += 1
         try:
             result = definition.handler(ctx, **clean)
         finally:
             self._depth -= 1
-        if definition.mutates and self._depth == 0:
-            self.journal.append(name, {**clean, **ctx.journal_extra})
+        if self.project is not project:
+            self.project_opened_by = caller if self.project is not None else None
+            self.opened_revision = self.project.revision if self.project is not None else -1
+            self.agent_mark, self.agent_marked = self.undo.top, unsupervised
+        elif unsupervised and definition.mutates and not self.agent_marked:
+            self.agent_mark, self.agent_marked = top, True
+        if definition.mutates and self._depth == 0 and ctx.journaled:
+            self.journal.append(name, {**clean, **ctx.journal_extra}, caller)
         log.debug("command", extra=fields(command=name, mutates=definition.mutates))
         return result
+
+    def _guard_project(self, name: str, caller: str) -> None:
+        """Refuse an unsupervised agent replacing the user's project or unsaved work (R4)."""
+        if self.project is None:
+            return
+        if self.project_opened_by not in caller_mod.UNSUPERVISED:
+            raise UserProject(
+                f"{name!r} would replace the project the user has open; ask the user to run it in "
+                "Stokes, or work in the project that is open",
+                details={"command": name, "caller": caller, "opened_by": self.project_opened_by},
+            )
+        if self.project.revision not in (self.saved_revision, self.opened_revision):
+            raise UserProject(
+                f"{name!r} would drop unsaved changes; save them first (project.save, or "
+                "project.save_as for a new project) or take them back (history.undo_agent)",
+                details={"command": name, "caller": caller, "unsaved": True},
+            )
 
     def project_opened_data(self) -> dict[str, Any] | None:
         """The payload of ``project.opened`` for the open project, or ``None`` with none open.

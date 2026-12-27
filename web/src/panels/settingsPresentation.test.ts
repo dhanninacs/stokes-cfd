@@ -1,3 +1,4 @@
+import { AUTOMATIC_SIZE_FIELDS, BODIES_FIELDS, FILL_FIELDS, FINER_LAYER_FIELDS, FINISH_FIELDS, SURFACE_FIELDS, SWEEP_FIELDS } from "./meshControls";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
@@ -170,13 +171,20 @@ describe("settings presentation taxonomy", () => {
     const fields = fieldsOf(MESH_SETTINGS_SECTIONS);
     expect(fields).toEqual([
       "mesher", "domain", "domain_part", "box", "margin", "two_d", "plane", "thickness", "wedge_angle",
-      "base_size", "surface_size", "max_cells", "feature_angle",
+      "separate_bodies", "shared_faces", "volume_fill", "fill_growth", "outer_box", "sweep_layers", "sweep_ratio", "sweep_thin", "along_size",
+      "base_size", "surface_size", "max_cells",
+      "curvature_angle", "curvature_source", "gap_cells", "part_gap_cells", "triangle_cells", "smallest_size", "largest_gap", "sticky_gap", "size_rows", "keep_thin_passages", "open_touching",
+      "mark_edges", "shortest_edge", "surface_step", "surface_step_size", "wrap_gap", "wrap_centre", "wrap_size", "clean_holes", "clean_pieces", "fit_passes", "fit_step", "fit_move", "fit_smoothing", "feature_angle",
       "layers", "layer_mode", "expansion_ratio", "final_ratio", "first_layer_height", "min_thickness_ratio", "layer_feature_angle",
-      "max_non_ortho", "max_skewness", "accept_unassigned", "host", "cores", "speed",
+      "total_layer_thickness", "layer_aspect_ratio", "outer_layers", "outer_ratio", "layer_fit", "max_layer_step", "layer_exit_angle", "layer_smoothing", "smoothing_skewness", "smoothing_angle", "layer_evenness", "layer_gap_share",
+      "stop_after", "improve_mesh", "join_bad_cells", "strict_features", "cell_finish", "core_rows",
+      "mesh_check", "max_non_ortho", "max_skewness", "accept_unassigned", "host", "cores", "speed",
     ]);
     expect(fields).toHaveLength(new Set(fields).size);
     // Every mesh setting the user can edit is in a section (the mesh node's other params are not settings).
-    for (const name of fields) expect(MESH_NAMES).toContain(name);
+    // The finer ones (ADR-0070) are checked against the core in `meshControls.test.ts`.
+    const finer = [...AUTOMATIC_SIZE_FIELDS, ...SURFACE_FIELDS, ...FINER_LAYER_FIELDS, ...SWEEP_FIELDS, ...FILL_FIELDS, ...BODIES_FIELDS, ...FINISH_FIELDS];
+    for (const name of fields.filter((f) => !finer.includes(f))) expect(MESH_NAMES).toContain(name);
   });
 
   it("filters mesh controls by mesher, domain, and layer mode while retaining extensions", () => {

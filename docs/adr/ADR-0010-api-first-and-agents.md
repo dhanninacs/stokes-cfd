@@ -1,6 +1,6 @@
 # ADR-0010 · One API behind every client; agents are first-class users
 
-**Status:** accepted · 2026-10-02 (decisions L1, L2, L3, H5, J4)
+**Status:** accepted · 2026-10-02 (decisions L1, L2, L3, H5, J4) · decision 3 amended by ADR-0068
 
 ## Context
 
@@ -22,7 +22,8 @@ and headless server are free.
    - `stokes serve` runs the HTTP/JSON-RPC server with OpenAPI and event
      streaming, with or without a window (headless mode). Free.
    - `stokes mcp` (and the in-app MCP endpoint) exposes commands as MCP tools
-     and project state as MCP resources. Paid flag `assistant`.
+     and project state as MCP resources. Free since ADR-0068 (it carried the
+     paid flag `assistant` before).
    - The `stokes` CLI offers every command with JSON output and replays
      journals. Free.
    - The embedded assistant panel runs a tool-use loop over the API with a

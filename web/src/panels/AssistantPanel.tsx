@@ -35,7 +35,7 @@ export default function AssistantPanel() {
   const bottom = useRef<HTMLDivElement>(null);
 
   const refresh = useCallback(() => {
-    void execute("assistant.models", {})
+    void execute("assistant.models", {}, { quiet: true })
       .then((r) => {
         const reply = r as ModelsReply;
         setModels(reply);
@@ -64,7 +64,7 @@ export default function AssistantPanel() {
       if (event === "assistant.asked") setChanges(0);
       if (event === "assistant.done") {
         setState("ready");
-        void execute("assistant.status", {})
+        void execute("assistant.status", {}, { quiet: true })
           .then((s) => setChanges(Number((s as { changes?: number | null }).changes ?? 0)))
           .catch(() => setChanges(0));
       }

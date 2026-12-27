@@ -25,7 +25,7 @@
 import { GeometryHttpError, type StokesClient } from "../api/client";
 import { assignPatchNames, type PartNode } from "../state/parts";
 import { useStore, type StokesState } from "../state/store";
-import { parseGeometry, type ParsedGeometry } from "./geometry";
+import { asBodies, parseGeometry, type ParsedGeometry } from "./geometry";
 import { type PartStyle, type SceneManager } from "./scene";
 
 /** Single meshes fetched at once. They come from the local server, which answers from a thread pool. */
@@ -419,7 +419,7 @@ export class PartsController {
     this.setMulti(slot.id, groups);
     const style = styleOf(node);
     slot.style = styleKey(style);
-    this.scene.setSource(slot.id, parsed.groups, this.namesFor(partNodes).get(slot.id) ?? groups, style);
+    this.scene.setSource(slot.id, asBodies(parsed.groups), this.namesFor(partNodes).get(slot.id) ?? groups, style);
     // Only a part with several groups can move another part's name; the usual one cannot.
     if (wasMulti || groups.length > 1) this.syncNames(partNodes);
   }

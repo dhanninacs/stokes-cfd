@@ -15,7 +15,7 @@ import { openPanelById } from "../paletteItems";
 import { cancelStudy, describeError, invoke, showPoint, updateTable } from "./commands";
 import type { DataColumn, Dataset } from "./dataset";
 import { formatCell, formatTick, withUnit } from "./format";
-import { INPUT_GROUPS, STEP_WORDS, headed, tryValues } from "./runEngine";
+import { INPUT_GROUPS, STEP_WORDS, headed, tryPlaceholder, tryValues } from "./runEngine";
 import { useExplore, useExploreFeed } from "./store";
 import { listStudies } from "./study";
 import { tryChart } from "./tryChart";
@@ -99,7 +99,7 @@ export default function TryValues({ blocked }: { blocked: string | undefined }) 
       </label>
       <label className="guided-field" title="Three to seven numbers, separated by commas">
         <span>Values{unit ? `, ${unit}` : ""}</span>
-        <input className="field" inputMode="decimal" spellCheck={false} autoComplete="off" placeholder="1, 2, 3" aria-label="Values to try" value={typed} disabled={running || busy} onChange={(e) => setTyped(e.target.value)} data-ws="try-levels" />
+        <input className="field" inputMode="decimal" spellCheck={false} autoComplete="off" placeholder={input ? tryPlaceholder(input.display) : "1, 2, 3"} aria-label="Values to try" value={typed} disabled={running || busy} onChange={(e) => setTyped(e.target.value)} data-ws="try-levels" />
       </label>
       <label className="guided-field" title="What to read from each run">
         <span>Watch</span>

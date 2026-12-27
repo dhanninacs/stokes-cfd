@@ -67,6 +67,7 @@ import StreamlineSection from "./StreamlineSection";
 import ResidualPlot from "./ResidualPlot";
 import { findSolverSettings, formatResidual, residualTarget } from "./runPanelModel";
 import { Note } from "../components/Note";
+import { sliderFill } from "../util/slider";
 
 /** The Full panel keeps no streamline seeds or first-picture default of its own for the saved views to tell. */
 const NOTHING = (): void => undefined;
@@ -116,6 +117,7 @@ function FadeSection({ hasResults }: { hasResults: boolean }) {
         <div className="fade-row">
           <input
             type="range"
+            style={sliderFill(value * 100, 5, 100)}
             className="fade-slider"
             aria-label="Fade the results"
             aria-valuetext={`${Math.round(value * 100)} percent opaque`}
@@ -230,12 +232,12 @@ function BandSection({ bands, disabled, onChange }: { bands: number; disabled: b
  * A native select like the field and band ones, so the menu looks and behaves the same; a strip under it
  * shows the map as it will be drawn (reversed too), because a name does not say what a map looks like.
  */
-function MapSection({ map, reverse, disabled, onMap, onReverse }: { map: ColormapId; reverse: boolean; disabled: boolean; onMap: (map: ColormapId) => void; onReverse: (reverse: boolean) => void }) {
+function MapSection({ map, auto, reverse, disabled, onMap, onReverse }: { map: ColormapId; auto: boolean; reverse: boolean; disabled: boolean; onMap: (map: ColormapId | null) => void; onReverse: (reverse: boolean) => void }) {
   return (
     <section className="mesh-section" aria-label="Map" data-ws="results-map">
       <div className="section-title">Map</div>
       <div className="field-picker-row-wrap">
-        <ColormapPicker map={map} reverse={reverse} disabled={disabled} onMap={onMap} onReverse={onReverse} ws="results-map-picker" />
+        <ColormapPicker map={map} auto={auto} reverse={reverse} disabled={disabled} onMap={onMap} onReverse={onReverse} ws="results-map-picker" />
       </div>
       <Tooltip label="Read the map from the other end: high values take the low colour" side="top">
         <div>
@@ -375,6 +377,7 @@ export default function FieldsPanel({ section }: { section?: string } = {}) {
       {shown("map") && (
         <MapSection
           map={legendOf(view).map}
+          auto={legendOf(view).auto}
           reverse={legendOf(view).reverse}
           disabled={!colouring}
           onMap={(id) => update((live) => setView(live, setMap(live.view, id)))}

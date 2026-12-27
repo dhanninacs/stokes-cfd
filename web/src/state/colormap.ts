@@ -11,7 +11,7 @@
  * `steppedGradientCss` meaning "the viridis one", so every reader written before the registry keeps working.
  * `magma`, `turbo` and `coolwarm` are short samples of the published maps (matplotlib / Google / Moreland), a
  * few more stops than the eye can tell from the originals when interpolated linearly; `greys` is ColorBrewer's.
- * `aurora`, `ember`, `ocean` and `iceburn` are the bespoke maps of the old Stokes viewer (stops only).
+ * `aurora`, `ember`, `ocean`, `iceburn` and `eclipse` are Stokes' own (rebuilt 2026-12-22 at even perceived steps).
  * Added 2026-11-25: the rest of matplotlib's uniform family (`inferno`, `plasma`), `cividis`, seaborn's `mako` and
  * `rocket`, and ColorBrewer's `bluered` (RdBu) and `spectral`, sampled the same way; `cvdSafe` marks the ones that
  * hold up under colour-vision deficiency.
@@ -42,7 +42,8 @@ export type ColormapId =
   | "coolwarm"
   | "bluered"
   | "spectral"
-  | "iceburn";
+  | "iceburn"
+  | "eclipse";
 
 export interface Colormap {
   id: ColormapId;
@@ -164,9 +165,39 @@ export const COLORMAPS: Record<ColormapId, Colormap> = {
     stops: hexStops(["#f0f0f0", "#d9d9d9", "#bdbdbd", "#969696", "#737373", "#525252", "#252525"]),
     diverging: false,
   },
-  aurora: { id: "aurora", label: "Aurora", stops: hexStops(["#0b0d3a", "#16357f", "#0f8aa6", "#3ddc97", "#e8ffb0"]), diverging: false },
-  ember: { id: "ember", label: "Ember", stops: hexStops(["#0b0b15", "#3b0f6b", "#9b1d64", "#e8473f", "#f99e1c", "#fce96b"]), diverging: false },
-  ocean: { id: "ocean", label: "Ocean", stops: hexStops(["#04203f", "#0a5a8a", "#16a0c0", "#7fdbe6", "#eafcff"]), diverging: false },
+  // The house maps. Each runs through a few chosen colours and is then sampled at equal steps of perceived
+  // difference (arc length in OKLab), so one step of value looks the same size anywhere on the bar; the sequential
+  // ones only ever get lighter. `colormap.test.ts` holds them to it.
+  aurora: {
+    id: "aurora",
+    label: "Aurora",
+    stops: hexStops([
+      "#1a1446", "#1f205c", "#232d74", "#253a8b", "#264b9f", "#225ea9", "#1b71ab", "#1382a8", "#0c93a5",
+      "#07a49e", "#19b395", "#3ac187", "#61cc72", "#8ad457", "#b4da48", "#dbde48", "#ffe04a",
+    ]),
+    diverging: false,
+    cvdSafe: true,
+  },
+  ember: {
+    id: "ember",
+    label: "Ember",
+    stops: hexStops([
+      "#150c26", "#26103c", "#371254", "#4c1668", "#661b6d", "#7f1d69", "#991e62", "#b12659", "#c6324b",
+      "#d94239", "#e7592b", "#ef7423", "#f38d2b", "#f7a743", "#fabf65", "#fbd787", "#fbeea6",
+    ]),
+    diverging: false,
+    cvdSafe: true,
+  },
+  ocean: {
+    id: "ocean",
+    label: "Ocean",
+    stops: hexStops([
+      "#081c38", "#0b2b4f", "#0d3c68", "#0e4e7f", "#0e6292", "#1377a3", "#238cb3", "#37a1bf", "#52b5ca",
+      "#75c8d5", "#9bd9e0", "#c0e8e9", "#e4f8f3",
+    ]),
+    diverging: false,
+    cvdSafe: true,
+  },
   coolwarm: {
     id: "coolwarm",
     label: "Cool-warm",
@@ -188,7 +219,27 @@ export const COLORMAPS: Record<ColormapId, Colormap> = {
     stops: hexStops(["#5e4fa2", "#3288bd", "#66c2a5", "#abdda4", "#e6f598", "#ffffbf", "#fee08b", "#fdae61", "#f46d43", "#d53e4f", "#9e0142"]),
     diverging: true,
   },
-  iceburn: { id: "iceburn", label: "Ice-burn", stops: hexStops(["#1b4965", "#62b6cb", "#f1faee", "#ffb703", "#e63946"]), diverging: true },
+  iceburn: {
+    id: "iceburn",
+    label: "Ice-burn",
+    stops: hexStops([
+      "#134a72", "#17608c", "#1e77a6", "#368eba", "#55a5c8", "#76bbd2", "#9cd0db", "#c7e1e2", "#f3f1e8",
+      "#f5dbad", "#f6c370", "#f4a346", "#f18136", "#e3602f", "#c8462d", "#ab322e", "#8e1b2c",
+    ]),
+    diverging: true,
+    cvdSafe: true,
+  },
+  // Dark in the middle: on the dark viewport nothing happening recedes and both directions light up.
+  eclipse: {
+    id: "eclipse",
+    label: "Eclipse",
+    stops: hexStops([
+      "#a6e3ff", "#7dc9f8", "#53afef", "#3392dc", "#2676c2", "#235ba0", "#224677", "#21334d", "#1d2026",
+      "#47292a", "#722e2b", "#9c382d", "#c24b2f", "#e46739", "#f98c53", "#ffb578", "#ffdc9c",
+    ]),
+    diverging: true,
+    cvdSafe: true,
+  },
 };
 
 /** Every id, in menu order. */
@@ -209,11 +260,30 @@ export const COLORMAP_IDS: readonly ColormapId[] = [
   "bluered",
   "spectral",
   "iceburn",
+  "eclipse",
 ];
 
 export const DEFAULT_COLORMAP: ColormapId = "viridis";
 
 const VIRIDIS = COLORMAPS.viridis;
+
+/**
+ * The map a field gets when the user has chosen none, so a change of field changes the look and a picture says
+ * what kind of quantity it shows. A signed quantity (a pressure, a component) gets a diverging map; anything
+ * unknown gets viridis, as everything did before.
+ */
+export function autoMap(field: string | null | undefined): ColormapId {
+  const name = field ?? "";
+  if (/^(U|UMean)([_.]?[xyzXYZ])$|^vorticity[_.]?[xyzXYZ]$|^wallShearStress[_.]?[xyzXYZ]$/.test(name)) return "iceburn";
+  if (/^(U|UMean)(_?mag)?$|^speed$|^velocity$/i.test(name)) return "aurora";
+  if (/^p(_rgh|Mean|_static|_total)?$|pressure/i.test(name)) return "iceburn";
+  if (/^T(Mean)?$|temperature/i.test(name)) return "ember";
+  if (/^(k|epsilon|omega|nut|nuTilda|alphat)$/.test(name)) return "plasma";
+  if (/^alpha\./.test(name)) return "ocean";
+  if (/^wallShearStress/.test(name)) return "rocket";
+  if (/^(vorticity|Q$)/.test(name)) return "magma";
+  return DEFAULT_COLORMAP;
+}
 
 export function isColormapId(value: unknown): value is ColormapId {
   return typeof value === "string" && Object.prototype.hasOwnProperty.call(COLORMAPS, value);
@@ -287,6 +357,12 @@ export interface BandRange {
 function mapPosition(map: Colormap, u: number, range?: BandRange): number {
   if (range === undefined || !spansZero(map, range.min, range.max)) return u;
   return fractionIn(map, range.min + u * (range.max - range.min), range.min, range.max);
+}
+
+/** The colour of the value a fraction `u` (0..1) of the way through the range, smooth: 0..255 floats. */
+export function colorOfFraction(u: number, map?: Colormap | ColormapId, reverse = false, range?: BandRange): [number, number, number] {
+  const m = colormapOf(map);
+  return colorAtIn(m, mapPosition(m, u, range), reverse);
 }
 
 function rounded(c: readonly number[]): [number, number, number] {

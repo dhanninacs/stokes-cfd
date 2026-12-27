@@ -176,7 +176,9 @@ LAYER_KEY_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 
 #: The two layer modes (brief M-504), from `stokes.mesh.model` — the validator's own vocabulary,
 #: imported so the writer and the model cannot drift.
-LAYER_MODES = ("final_ratio", "first_height")
+LAYER_MODES = ("final_ratio", "first_height", "total", "first_and_total", "aspect_ratio")
+#: The most layers a wall may ask for; 10 until 50 were measured in a sound mesh (ADR-0070).
+MAX_LAYERS = 50
 
 #: The relaxed `meshQualityControls`' `maxNonOrtho`, in degrees - the propeller tutorial's 75,
 #: above the ordinary 65..70 bar, so the last layer iterations accept a worse mesh instead of
@@ -286,6 +288,15 @@ class SnappySnapshot:
     #: MPI ranks for snappyHexMesh; one retains the serial case and steps.
     cores: int = 1
     features: tuple[Feature, ...] = ()
+    #: Whether the mesher goes on from a preview's cells (`stokes.mesh.resume`). Not in the basis:
+    #: the finished mesh is the one a whole run makes.
+    go_on: bool = False
+    #: The boundaries that make a square box round everything (`stokes.mesh.outer_box`), for the
+    #: mesher that fills from a surface mesh; empty for others. Not in the basis either: it follows
+    #: from the geometry there, and an older program makes the same mesh without it, only slower.
+    outer_box: tuple[str, ...] = ()
+    #: Bodies with meshes of their own that are put into this one (`stokes.mesh.placed`).
+    placed: tuple[Any, ...] = ()  # Any: Placed, which holds a record like this one
     background_min: tuple[float, float, float] = (0.0, 0.0, 0.0)
     background_max: tuple[float, float, float] = (1.0, 1.0, 1.0)
     background_cells: tuple[int, int, int] = (1, 1, 1)
@@ -310,6 +321,10 @@ class SnappySnapshot:
     #: height (SI metres), minimum thickness ratio, feature angle. Written beside the counts
     #: only when a count is above 0, and hashed into the basis's `layers` part with them.
     layer_settings: dict[str, Any] = field(default_factory=dict)
+    #: The finer mesh settings that are on (`stokes.mesh.controls`, ADR-0070); empty when none is.
+    controls: dict[str, Any] = field(default_factory=dict)
+    #: The bodies whose curved faces are cut finer than usual, `{part id: detail}`.
+    surface_detail: dict[str, str] = field(default_factory=dict)
     #: The per-body mesh controls that reached this mesh, as `{body name: {size, refinement}}`.
     #:
     #: **Present so the BASIS can see them** (brief M-501). `mesh_basis` hashes this record's
@@ -396,6 +411,15 @@ class SnappySnapshot:
     region_patches: dict[str, tuple[str, ...]] = field(default_factory=dict)
     #: The bodies laid inside the flow (ADR-0057), each a cell zone of its host's own mesh.
     inner_zones: tuple[InnerZone, ...] = ()
+    #: Bodies meshed one at a time (`stokes.mesh.apart`): each region's own record, in the order
+    #: of ``zones``; **empty for a mesh made in one run**.
+    apart: tuple[Any, ...] = ()
+    #: Those bodies as one mesh, cut apart along their shared walls instead of coupled across them.
+    shared_faces: bool = False
+    #: Region name -> what its own mesh follows from, and the finished job whose mesh of it still
+    #: stands because nothing it follows from has changed. Neither is part of the mesh's basis.
+    body_basis: dict[str, str] = field(default_factory=dict)
+    reuse: dict[str, str] = field(default_factory=dict)
 
     @property
     def bbox(self) -> tuple[float, float, float, float, float, float]:
@@ -556,7 +580,7 @@ def _is_first_height(settings: dict[str, Any]) -> bool:
     must test the mode the same way, or an unknown mode skips the first-height guard while the
     writer treats it as absolute — the bypass the review measured.
     """
-    return settings.get("mode") == "first_height"
+    return settings.get("mode") in ("first_height", "first_and_total")
 
 
 def _finite(value: Any, what: str, low: float, high: float) -> float:
@@ -596,9 +620,10 @@ def _validate_layers(snap: SnappySnapshot) -> None:
         return
     settings = snap.layer_settings
     for name, count in snap.layer_counts.items():
-        if isinstance(count, bool) or not isinstance(count, int) or not 0 <= count <= 10:
+        if isinstance(count, bool) or not isinstance(count, int) or not 0 <= count <= MAX_LAYERS:
             raise MeshInvalid(
-                f"the layer count of {name!r} must be an integer between 0 and 10; got {count!r}",
+                f"the layer count of {name!r} must be an integer between 0 and {MAX_LAYERS}; "
+                f"got {count!r}",
                 details={"code": "mesh.invalid"},
             )
     if settings.get("mode") not in LAYER_MODES:
@@ -610,6 +635,21 @@ def _validate_layers(snap: SnappySnapshot) -> None:
     _finite(settings.get("final_ratio", 0.3), "the final layer ratio", 0.05, 1.0)
     _finite(settings.get("min_thickness_ratio", 0.1), "the minimum thickness ratio", 0.01, 1.0)
     _finite(settings.get("feature_angle", 100.0), "the layer feature angle", 0.0, 180.0)
+    mode = settings.get("mode")
+    if mode in ("total", "first_and_total"):
+        total = _finite(
+            snap.controls.get("total_layer_thickness", 0.0), "the total layer thickness", 0.0, 1e3
+        )
+        if total <= 0.0:
+            raise MeshInvalid(
+                "this layer mode needs a total thickness; set one or change the layer mode",
+                details={"code": "mesh.no_total_thickness"},
+            )
+    if mode == "aspect_ratio" and not snap.controls.get("layer_aspect_ratio"):
+        raise MeshInvalid(
+            "this layer mode needs a first layer aspect ratio, such as 20",
+            details={"code": "mesh.no_aspect_ratio"},
+        )
     if not _is_first_height(settings):
         return
     height = _finite(settings.get("first_layer_height", 0.0), "the first layer height", 0.0, 1.0)
@@ -839,6 +879,36 @@ def _features_dict(snap: SnappySnapshot) -> str:
     return render_file("surfaceFeaturesDict", body, location="system")
 
 
+def _layers_by_total(snap: SnappySnapshot, total: float) -> Dict:
+    """`addLayersControls` for a total thickness, with a growth or a first height (ADR-0070).
+
+    snappyHexMesh takes two of the first height, the final height, the total and the growth
+    (`layerParameters.C`), so the block is the first-height one with those two exchanged: same
+    keys, same order.
+    """
+    import dataclasses
+
+    settings = dict(snap.layer_settings)
+    count = max(snap.layer_counts.values(), default=1)
+    ratio = float(settings.get("expansion_ratio", 1.2))
+    first = float(settings.get("first_layer_height", 0.0))
+    if settings.get("mode") == "total":
+        # The thinnest layer, for `minThickness`, which is a part of it
+        first = total / sum(ratio**i for i in range(count))
+    plain = dataclasses.replace(
+        snap, layer_settings={**settings, "mode": "first_height", "first_layer_height": first}
+    )
+    # The block has a first height and a growth; the total takes the place of one of them.
+    replaced = "firstLayerThickness" if settings.get("mode") == "total" else "expansionRatio"
+    entries = [
+        Entry("thickness", Raw(_num(total)))
+        if isinstance(entry, Entry) and entry.key == replaced
+        else entry
+        for entry in _add_layers_controls(plain, True).items
+    ]
+    return Dict(tuple(entries))
+
+
 def _add_layers_controls(snap: SnappySnapshot, layers_on: bool) -> Dict:
     """`addLayersControls`: the layer counts and how they are grown.
 
@@ -874,6 +944,9 @@ def _add_layers_controls(snap: SnappySnapshot, layers_on: bool) -> Dict:
     feature_angle = float(settings.get("feature_angle", 100.0))
     min_ratio = float(settings.get("min_thickness_ratio", 0.1))
     relative = mode == "final_ratio"
+    total = float(snap.controls.get("total_layer_thickness", 0.0))
+    if mode in ("total", "first_and_total"):
+        return _layers_by_total(snap, total)
     thickness = (
         Entry("finalLayerThickness", Raw(_num(float(settings.get("final_ratio", 0.3)))))
         if relative

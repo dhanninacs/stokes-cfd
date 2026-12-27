@@ -18,17 +18,22 @@ interface Props {
   /** The units each column can be typed in, SI first. */
   choices: [readonly string[], readonly string[]];
   valueLabel: string;
+  /** The first column's heading, when it is not a temperature. */
+  axisLabel?: string;
+  /** What the hint under the table says on hover. */
+  tip?: string;
   disabled?: boolean;
   onRows(rows: Cells[]): void;
   onUnits(units: Cells): void;
 }
 
+const HELD = "Copy two columns in a spreadsheet and paste them into any cell. Values are held constant outside the table.";
 const EMPTY: readonly Cells[] = [["", ""]];
 
-export default function MaterialTable({ rows, units, choices, valueLabel, disabled, onRows, onUnits }: Props) {
+export default function MaterialTable({ rows, units, choices, valueLabel, axisLabel = "Temperature", tip = HELD, disabled, onRows, onUnits }: Props) {
   const [said, setSaid] = useState("");
   const shown = rows.length === 0 ? EMPTY : rows;
-  const labels: Cells = ["Temperature", valueLabel];
+  const labels: Cells = [axisLabel, valueLabel];
 
   const edit = (index: number, column: 0 | 1, text: string) => {
     onRows(shown.map((row, i): Cells => (i !== index ? row : column === 0 ? [text, row[1]] : [row[0], text])));
@@ -80,7 +85,7 @@ export default function MaterialTable({ rows, units, choices, valueLabel, disabl
         {unit(1)}
         <span />
       </div>
-      <div className="mt-1 flex max-h-[220px] flex-col gap-1 overflow-y-auto">
+      <div className="mt-1 flex max-h-[220px] flex-col gap-1 overflow-x-hidden overflow-y-auto">
         {shown.map((row, index) => (
           <div key={index} className="grid grid-cols-[1fr_1fr_28px] items-center gap-1">
             {input(index, 0, row)}
@@ -95,7 +100,7 @@ export default function MaterialTable({ rows, units, choices, valueLabel, disabl
         <Button onClick={() => onRows([...shown, ["", ""]])} disabled={disabled}>
           <Plus size={13} /> Row
         </Button>
-        <Note tip="Copy two columns in a spreadsheet and paste them into any cell. Values are held constant outside the table.">
+        <Note tip={tip}>
           {said === "" ? "Paste from a spreadsheet" : said}
         </Note>
       </div>

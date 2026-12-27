@@ -48,6 +48,7 @@ import FieldsPanel from "./panels/FieldsPanel";
 import ExportImageDialog from "./panels/ExportImageDialog";
 import AnimationDialog from "./panels/AnimationDialog";
 import ReportDialog from "./panels/ReportDialog";
+import SideBySide from "./compare/SideBySide";
 import { editBody } from "./app/editOperation";
 import { ChartLine, Cpu, Grid3x3, ListChecks, PanelRight, ShieldQuestion, Users, Tag as TagIcon } from "lucide-react";
 
@@ -387,6 +388,7 @@ export default function App() {
       <ExportImageDialog />
       <AnimationDialog />
       <ReportDialog />
+      <SideBySide />
       <ThemeEditor />
       <CustomiseOverlay />
     </div>

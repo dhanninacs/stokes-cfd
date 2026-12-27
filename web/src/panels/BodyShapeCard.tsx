@@ -13,13 +13,14 @@ import { Pencil } from "lucide-react";
 import type { NodeSummary } from "../api/types";
 import { findNode, useStore } from "../state/store";
 import { Button } from "../components/ui";
-import { GEOMETRY_UNIT_SYSTEM, implicitShows, implicitTitle, isImplicitOperation, optionLabel } from "../state/implicitFields";
+import { GEOMETRY_UNIT_SYSTEM, implicitShows, implicitTitle, isModellingOperation, optionLabel } from "../state/implicitFields";
 import SchemaFields from "./SchemaFields.tsx"; // the .tsx: "./SchemaFields" would case-match the helpers' schemaFields.ts on Windows
 import { operationOf, roleWords, targetAndTools } from "./bodySteps";
 import { bodyEdit, editBody } from "../app/editOperation";
+import PathTable from "./PathTable";
 
 /** What an operation's form never shows on a body's page: the lists of bodies, the run setting, the drawn entities. */
-const NOT_DRIVING: ReadonlySet<string> = new Set(["inputs", "tools", "outputs", "auto_run", "entities"]);
+const NOT_DRIVING: ReadonlySet<string> = new Set(["inputs", "tools", "outputs", "auto_run", "entities", "faces", "edges", "combine"]);
 
 /** The operation's lists of bodies, never drawn as JSON on an implicit operation's page. */
 export const OPERATION_LISTS: ReadonlySet<string> = new Set(["inputs", "tools", "outputs"]);
@@ -52,7 +53,7 @@ export function BodyShapeCard({ node }: { node: NodeSummary }) {
     },
     [execute, op],
   );
-  if (op === null || !isImplicitOperation(op.type)) return null;
+  if (op === null || !isModellingOperation(op.type)) return null;
   const schema = nodeTypes[op.type];
   const edit = bodyEdit(tree, node.id);
   const params = op.params as Record<string, unknown>;
@@ -68,6 +69,7 @@ export function BodyShapeCard({ node }: { node: NodeSummary }) {
           </Button>
         )}
       </div>
+      {op.type === "pipe" && <PathTable value={params.path} onChange={(path) => void commit("path", path).catch(() => undefined)} />}
       {schema && (
         <SchemaFields
           key={op.id}
@@ -97,7 +99,7 @@ export function BodyShapeCard({ node }: { node: NodeSummary }) {
 /** On an implicit operation's page: the bodies it reads and makes, by name. */
 export function OperationBodies({ node }: { node: NodeSummary }) {
   const tree = useStore((s) => s.tree);
-  if (!isImplicitOperation(node.type)) return null;
+  if (!isModellingOperation(node.type)) return null;
   const nameOf = (id: string): string => findNode(tree, id)?.name ?? "a removed body";
   const reads = [...ids(node.params.inputs), ...ids(node.params.tools)];
   const roles = targetAndTools(node.type, reads);

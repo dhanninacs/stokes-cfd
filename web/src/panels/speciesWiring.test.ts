@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { hiddenByPhysics } from "./conditions";
-import { SPECIES_BASIC, SPECIES_ENGINE, SPECIES_FIELDS, SPECIES_SECTION, SOLVER_SETTINGS_SECTIONS, solverOptionLabel, solverSettingIncluded } from "./settingsPresentation";
+import { GPU_SPECIES_ENGINE, SPECIES_BASIC, SPECIES_ENGINE, SPECIES_FIELDS, SPECIES_SECTION, SOLVER_SETTINGS_SECTIONS, solverOptionLabel, solverSettingIncluded } from "./settingsPresentation";
 import { mechanismLine, mechanismTip, readMechanism } from "./speciesModel";
 import { setupContextOf, visibleFields } from "../setup/basicSets";
 import { kind } from "../setup/kindFixtures";
@@ -17,6 +17,14 @@ describe("species settings (ADR-0052)", () => {
     expect(SOLVER_SETTINGS_SECTIONS.find((s) => s.id === SPECIES_SECTION)?.fields).toEqual(SPECIES_FIELDS.filter((name) => name !== "initial_temperature"));
     // The starting temperature is with the other starting fields; with species it is Basic all the same.
     expect(SPECIES_BASIC).toContain("initial_temperature");
+  });
+
+  it("shows the same section for its GPU twin, gpu.species (ADR-0062 M4b)", () => {
+    for (const name of SPECIES_FIELDS) {
+      expect(solverSettingIncluded(name, { ...base, engine: GPU_SPECIES_ENGINE, mechanism: "file" })).toBe(true);
+    }
+    expect(solverSettingIncluded("energy", { ...base, engine: GPU_SPECIES_ENGINE })).toBe(false);
+    expect(setupContextOf({ engine: GPU_SPECIES_ENGINE }).species).toBe(true);
   });
 
   it("shows the mechanism file only for a file mechanism", () => {

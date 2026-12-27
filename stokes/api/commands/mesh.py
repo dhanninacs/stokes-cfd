@@ -29,14 +29,26 @@ from stokes.model.ids import stable_id
 SETTINGS_ID = stable_id("n", SETTINGS_PATH)
 
 
-def _as_si(values: dict[str, Any], kind: str) -> dict[str, Any]:
+def _is_formula(value: Any) -> bool:
+    """Whether a quantity was given as an expression of the parameters (``"D / 20"``)."""
+    from stokes.units import is_quantity_text
+
+    return isinstance(value, str) and bool(value.strip()) and not is_quantity_text(value.strip())
+
+
+def _as_si(values: dict[str, Any], kind: str, project: Any) -> dict[str, Any]:
     """The ``values`` map with every quantity and sized array converted to SI.
 
-    A caller may send ``"2 [mm]"`` (the palette and the card do) or a bare SI number. ``box`` is six
-    lengths and may mix the two forms per entry, exactly like ``operation._arrays_in_si``.
+    A caller may send ``"2 [mm]"`` (the palette and the card do), a bare SI number, or an expression
+    of the project's parameters, worked out as it is now. ``box`` is six lengths and may mix the
+    forms per entry, exactly like ``operation._arrays_in_si``.
     """
     from stokes.model import registry
     from stokes.units import dimension, parse_quantity, to_si
+
+    def number(text: str, dim: Any) -> float:  # Any: a Dimension
+        formula = _is_formula(text)
+        return to_si(project.evaluate(text, dim) if formula else parse_quantity(text, dim), dim)
 
     spec = registry.get(kind)
     out: dict[str, Any] = {}
@@ -47,15 +59,18 @@ def _as_si(values: dict[str, Any], kind: str) -> dict[str, Any]:
             continue
         dim = dimension(param.dimension)
         if param.kind == "quantity" and isinstance(value, str):
-            out[name] = to_si(parse_quantity(value, dim), dim)
+            out[name] = number(value, dim)
         elif param.kind == "array" and isinstance(value, list):
-            out[name] = [
-                to_si(parse_quantity(item, dim), dim) if isinstance(item, str) else item
-                for item in value
-            ]
+            out[name] = [number(item, dim) if isinstance(item, str) else item for item in value]
         else:
             out[name] = value
     return out
+
+
+def _is_quantity(name: str) -> bool:
+    from stokes.model import registry
+
+    return registry.get("mesh_settings").param(name).kind == "quantity"
 
 
 def _check_box(box: Any) -> None:
@@ -202,6 +217,7 @@ def mesh_body_role(  # noqa: PLR0912 - one branch per refusal and per role, each
                 details={"code": "mesh.invalid", "parameter": "part"},
             )
         nodes.append(node)
+    _refuse_steps(project, nodes if role != "left_out" else [])
 
     from stokes.mesh.model import SETTINGS_PATH
 
@@ -217,14 +233,15 @@ def mesh_body_role(  # noqa: PLR0912 - one branch per refusal and per role, each
             old_ref = settings.params.get(field)
             if old_ref:
                 old_holder = project.find(str(old_ref))
-                # A hidden implicit part is a step another implicit operation consumed (ADR-0035):
-                # it stays out of the simulation rather than coming back as a solid.
-                step = (
+                # A file of several solids is one part until it has been read, and a group of its
+                # bodies after: a fluid chosen in between names the group, which has no flag to
+                # clear. Trying to refused this and every later choice of a fluid.
+                if (
                     old_holder is not None
-                    and old_holder.params.get("family") == "implicit"
-                    and old_holder.params.get("visible") is False
-                )
-                if old_holder is not None and old_holder.id != first.id and not step:
+                    and old_holder.type == "part"
+                    and old_holder.id != first.id
+                    and not _is_step(project, old_holder)
+                ):
                     changes.append(SetParam(old_holder.id, "simulate", True))
         for node in nodes:
             changes.append(SetParam(node.id, "simulate", True))
@@ -255,6 +272,26 @@ def mesh_body_role(  # noqa: PLR0912 - one branch per refusal and per role, each
         **Lister(ctx).entry(first),
         "changed": Composite(label="mesh.body_role", commands=changes),
     }
+
+
+def _is_step(project: Any, part: Any) -> bool:
+    """A step another operation consumed (ADR-0035, ADR-0065) stays out of the simulation rather
+    than coming back as a solid when its successor takes the fluid role."""
+    from stokes.geometry.opplan import is_model_step
+
+    return is_model_step(project, part)
+
+
+def _refuse_steps(project: Any, parts: list[Any]) -> None:
+    """A body a later feature replaced takes no role: given one, it would be meshed beside the body
+    it became. The window's own guess can arrive just after the feature that replaced it."""
+    part = next((p for p in parts if _is_step(project, p)), None)
+    if part is not None:
+        raise MeshInvalid(
+            f"{part.path} is a step of the model, which a later feature replaced: give the role to "
+            "the body it became",
+            details={"code": "mesh.model_step", "parameter": "part"},
+        )
 
 
 def _settings_by_id(project: Any) -> Any:
@@ -332,7 +369,7 @@ def mesh_configure(  # noqa: PLR0912 - the brief's checks, in its order, in one 
         from stokes.cores import core_count
 
         given["cores"] = core_count(given["cores"])
-    converted = _as_si(given, "mesh_settings")
+    converted = _as_si(given, "mesh_settings", project)
     _check_box(converted.get("box"))
     if "base_size" in converted:
         _positive(converted["base_size"], "base_size")
@@ -341,6 +378,9 @@ def mesh_configure(  # noqa: PLR0912 - the brief's checks, in its order, in one 
         value = converted["surface_size"]
         if isinstance(value, (int, float)) and not isinstance(value, bool) and value < 0:
             raise MeshInvalid(f"surface_size may not be negative; got {value}")
+
+    # A formula is checked by its value and stored as it is, so the cells follow the part's size.
+    converted |= {k: v for k, v in given.items() if _is_quantity(k) and _is_formula(v)}
 
     # **Found by PATH, and a rename breaks that** (claude-win2's verdict, leftover 4): he saw the
     # `settings` row offering Rename and Delete, asked whether the node is protected, and the honest
@@ -489,6 +529,7 @@ def _service(ctx: CommandContext) -> Any:
 
 @command(
     "mesh.generate",
+    primary=True,  # a step a case is built from
     params=(
         ParamDef(
             "host",
@@ -510,6 +551,13 @@ def _service(ctx: CommandContext) -> Any:
             default=False,
             description="Mesh again even when nothing that decides the mesh has changed.",
         ),
+        ParamDef(
+            "from_preview",
+            "boolean",
+            required=False,
+            description="Whether to go on from the preview (`stop_after`) in place: true or it is "
+            "refused, false never; default: when only later steps changed. The mesh is the same.",
+        ),
         ParamDef("result_id", "string", required=False, description="Reuse an id (journals)."),
     ),
 )
@@ -519,6 +567,7 @@ def mesh_generate(
     wait: bool = False,
     force: bool = False,
     result_id: str | None = None,
+    from_preview: bool | None = None,
 ) -> dict[str, Any]:
     """Mesh the model: build the case, send it to a host and follow the job.
 
@@ -552,6 +601,7 @@ def mesh_generate(
     on_session_thread = GeometryStore.of(ctx.session).blocks_session()
     if wait and on_session_thread:
         raise ValidationError("wait=true would block the server; follow the mesh.* events")
+    _wait_for_surfaces(ctx, on_session_thread)
     # **`dict(...)`, so the declared return type is real.** `MeshService.generate` is a session
     # extension
     # reached through `Any`, and mypy cannot see through it: an explicit copy says the command
@@ -561,7 +611,18 @@ def mesh_generate(
     # the snapshot's STL export and the staging upload took seconds to minutes on the server's
     # event loop. The answer is `state: "preparing"` with the result id the worker will use, which
     # is the id journaled, so a replay (inline, off that thread) makes the same node.
-    info = dict(service.generate(project, chosen, force, result_id, background=on_session_thread))
+    info = dict(
+        service.generate(
+            project,
+            chosen,
+            force,
+            result_id,
+            background=on_session_thread,
+            from_preview=from_preview,
+        )
+    )
+    if from_preview:  # a replay has no preview to go on from, and a whole run makes the same mesh
+        ctx.record(from_preview=False)
     if info.get("result"):
         ctx.record(result_id=str(info["result"]))
     if wait:
@@ -569,6 +630,24 @@ def mesh_generate(
         info = dict(service.status())
         info["reused"] = False
     return info
+
+
+def _wait_for_surfaces(ctx: CommandContext, on_session_thread: bool) -> None:
+    """A body being made again must be finished first: its old surface would be meshed otherwise."""
+    from stokes.geometry.opstore import OperationStore
+    from stokes.geometry.store import GeometryStore
+    from stokes.mesh.errors import MeshInvalid
+
+    store = GeometryStore.of(ctx.session)
+    if not on_session_thread:
+        store.wait()
+        OperationStore.of(ctx.session).settle(None)
+    if making := store.being_made():
+        names = ", ".join(repr(n.name) for n in making[:3])
+        raise MeshInvalid(
+            f"the surface of {names} is still being made; mesh it when geometry.info says ready",
+            details={"code": "mesh.geometry_busy", "parts": [n.path for n in making[:32]]},
+        )
 
 
 @command(
@@ -594,7 +673,8 @@ def mesh_cancel(ctx: CommandContext) -> dict[str, Any]:
 
 @command("mesh.status", params=(), mutates=False)
 def mesh_status(ctx: CommandContext) -> dict[str, Any]:
-    """What the mesh is doing: its state, the step it is on, and whether it is stale."""
+    """What the mesh is doing: its state, the step it is on, whether it is stale, its warnings, and
+    why it failed (``error``)."""
     return dict(_service(ctx).status())
 
 
@@ -698,7 +778,7 @@ def mesh_estimate(ctx: CommandContext, values: dict[str, Any] | None = None) -> 
         # **The same conversion `mesh.configure` uses**: quantities as text with a unit or SI
         # numbers, so the page can send what its fields hold. Only the two sizes the estimate
         # can move are accepted — anything else is a refusal, not a silently ignored key.
-        tried = _as_si(dict(values), "mesh_settings")
+        tried = _as_si(dict(values), "mesh_settings", ctx.session.require_project())
         unknown = set(tried) - {"base_size", "surface_size"}
         if unknown:
             raise MeshInvalid(
@@ -862,9 +942,14 @@ def mesh_quality(ctx: CommandContext) -> dict[str, Any]:
     the result's `quality` parameter, the distributions and the worst faces (Part B) from
     `meta.quality_dist` — which says `{"pending": true}` until the follow-up fetch returns, and
     `{"error": ...}` when it failed. The Quality page reads this one command. `grades` says how
-    good each worst value is (good, acceptable, poor), and what to do about a poor one.
+    good each worst value is (good, acceptable, poor), and what to do about a poor one. ``next``
+    is what to do before solving, each with ``why`` and, where a setting helps, the call in ``do``;
+    empty means go on. ``problems`` says where the bad cells are (``at``, in metres, and ``near``
+    which boundary), with the call that mends one place; ``layers`` has the layers each wall really
+    got. Both need StokesMesh on the host.
     """
     from stokes.mesh.grade import grades
+    from stokes.mesh.review import what_next
 
     project = ctx.session.require_project()
     result = active_result(project.find(RESULTS_PATH))
@@ -877,4 +962,7 @@ def mesh_quality(ctx: CommandContext) -> dict[str, Any]:
         "checkmesh": quality,
         "grades": grades(quality),
         "distributions": result.meta.get("quality_dist", {"pending": True}),
+        "problems": list(result.meta.get("problems") or []),
+        "layers": list(result.meta.get("layers") or []),
+        "next": what_next(result, project.find(SETTINGS_PATH)),
     }

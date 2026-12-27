@@ -21,6 +21,8 @@ summary.
 | Input | Boundary module | Validation |
 |---|---|---|
 | CAD files (STEP, IGES, STL, OBJ, 3MF) | `stokes.geometry` | size limits, OCCT reader errors mapped to typed errors, tessellation in a worker with a timeout, never trust names in the file for paths |
+| Fluent mesh files (`.msh`) | `stokes.mesh.fluent_file` | 4 GiB; every section's claimed size is checked against the bytes that follow, every index against the mesh; names are made into words before they reach the tree or a case |
+| Mesh files staged by a client | `stokes_agent.lint` | up to 8 MiB scanned as text; `points`, `faces`, `owner`, `neighbour` and `cellZones` of `constant/polyMesh` may be larger (2 GiB) and are then read whole against a closed set of bytes: after the header, digits, signs, brackets and white space, and for `cellZones` words and braces. No `#`, `$`, quote or slash can pass (`lint_large_mesh`) |
 | OpenFOAM dictionaries, logs, `postProcessing` data | `stokes.compile` parser, agent log parsers | grammar-based parsing, line-length and file-size limits, no regex on unbounded input without anchors |
 | Agent protocol frames | `stokes_agent.protocol` | length prefix checked against `MAX_FRAME` before reading, msgpack with `raw=False` and `strict_map_key`, schema check per method |
 | Licence files | `stokes.license` | signature verified before any field is read; expiry and product checked; file size limit |
@@ -168,7 +170,8 @@ OpenFOAM binaries themselves.
 
 ## Dependencies and build
 
-- The allow-list audit and `pip-audit` run in CI on every change.
+- The allow-list audit and `pip-audit` run in CI on every change; an advisory passes only by a named
+  exception that ends when a fix exists (`tools/audit_vulnerabilities.py`, ADR-0067).
 - Release builds install from a hash-pinned lockfile.
 - Binaries are signed (Authenticode on Windows, GPG on Linux).
 - No post-install scripts, no downloads at first run except user-approved

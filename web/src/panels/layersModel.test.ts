@@ -60,6 +60,13 @@ describe("nonWallLine", () => {
 });
 
 describe("coverageView", () => {
+  it("a measured wall says how many layers it has, and how high the first is against what was asked", () => {
+    const row = { patch: "blade", coverage_percent: 97.6, measured: true, layers_mean: 5, fewest: 3, most: 5, first: 4.7e-5, first_asked: 1e-4, thickness_mean: 3.1e-4 };
+    const view = coverageView("blade", [row]);
+    expect(view).toMatchObject({ text: "5 on 98 %", warning: false });
+    expect(view?.tip).toContain("the first 0.047 mm high (0.1 mm asked)");
+    expect(coverageView("blade", [{ ...row, layers_mean: 0, coverage_percent: 0 }])).toMatchObject({ text: "none", warning: true });
+  });
   it("warning tone under 80 %, plain at or above", () => {
     const coverage = [
       { patch: "walls", coverage_percent: 64 },

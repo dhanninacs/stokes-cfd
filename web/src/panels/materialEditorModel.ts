@@ -49,6 +49,8 @@ export interface EvaluatedProperty {
   method: (number | null)[] | (number | null)[][] | null;
   library: (number | null)[] | null;
   display?: string;
+  /** The measured points the property was fitted to, and how far its present method is from them. */
+  data?: { x: number[]; values: number[]; source?: string; max_rel_err?: number; rms_rel_err?: number } | null;
 }
 
 export interface Evaluated {

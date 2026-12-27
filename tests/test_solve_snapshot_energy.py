@@ -107,6 +107,7 @@ def legacy_basis(snap: SolveSnapshot) -> str:
     body.pop("radiation")  # ADR-0058: out of the basis when there is none
     body.pop("two_phase")  # ADR-0059: the free-surface engine's only; out of the basis when None
     body.pop("orthogonal")  # ADR-0053: out of the basis while the mesh is not known orthogonal
+    body.pop("tetrahedral")  # the same for a mesh without tetrahedra
     # ADR-0023 addendum 2026-12-15: the user's monitors, out of the basis while there are none.
     for name in ("user_monitors", "stop_rule"):
         body.pop(name)

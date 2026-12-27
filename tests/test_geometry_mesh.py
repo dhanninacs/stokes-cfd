@@ -335,6 +335,9 @@ def test_part_node_schema_and_persistence(tmp_path: Path) -> None:
         # settings say, so every existing project keeps its dictionary byte for byte. `layers`
         # materialises null - no default, because `0` is a meaning (none), not "not set".
         "mesh_size": QuantityValue(value=0.0, unit="m", expr=None),
+        "body_mesher": "same",
+        "surface_detail": "standard",
+        "body_base_size": QuantityValue(value=0.0, unit="m", expr=None),
         "refinement": 0,
         "layers": None,
         "basis": "",

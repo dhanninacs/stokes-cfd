@@ -49,11 +49,9 @@ def _streams(session: Session) -> dict[str, dict[str, Any]]:
 
 def _volume_flow(session: Session) -> bool:
     """Whether the engine reports a volume flow (`results.streams`' own rule)."""
-    from stokes.api.commands.results_streams import _openings
-    from stokes.run.pressure import KINEMATIC_ENGINES
+    from stokes.api.commands.results_streams import density_free
 
-    engine = str(_params(session).get("engine") or "")
-    return engine in KINEMATIC_ENGINES and len(_openings(session.require_project())) < 2
+    return density_free(session.require_project(), str(_params(session).get("engine") or ""))
 
 
 def _stream_measures(session: Session) -> list[Measure]:

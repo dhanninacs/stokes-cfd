@@ -106,6 +106,7 @@ import {
   parseHexColor,
   setLookColor,
   setLookOpacity,
+  syncFieldLut,
   TINT_ATTRIBUTE,
   type PartLook,
 } from "./materials";
@@ -146,6 +147,7 @@ import { scaleBar, type ScaleBar } from "./scale";
 import { SelectionHighlight, type FacePick } from "./selection";
 import { ContactShadow } from "./shadow";
 import type { SceneTheme } from "./theme";
+import { tagAlpha } from "../state/fieldLut";
 import { chooseTint, groupSlice, tintedTriangles, tintLayout } from "./vertexTint";
 import { upFor } from "./viewDirections";
 
@@ -175,7 +177,7 @@ const LITTLE_ENDIAN = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
  */
 export function packTint(srgb: readonly [number, number, number], strength: number): number {
   const byte = (v: number): number => Math.round(THREE.MathUtils.clamp(v, 0, 1) * 255);
-  const [r, g, b, a] = [byte(srgb[0]), byte(srgb[1]), byte(srgb[2]), byte(strength)];
+  const [r, g, b, a] = [byte(srgb[0]), byte(srgb[1]), byte(srgb[2]), tagAlpha(byte(strength))];
   if (a === 0) return 0;
   return (LITTLE_ENDIAN ? r | (g << 8) | (b << 16) | (a << 24) : (r << 24) | (g << 16) | (b << 8) | a) >>> 0;
 }
@@ -732,6 +734,8 @@ export class SceneManager {
    * this, when present, in place of the source's face tint.
    */
   private readonly vertexTints = new Map<string, Uint8Array>();
+  /** The sources drawn turned from where their points are (`setSourceTurn`). */
+  private readonly turns = new Map<string, THREE.Matrix4>();
   /**
    * Which layers the view draws: the geometry parts, and the mesh patches (kind `mesh`). A view filter,
    * not a part parameter: nothing is journaled and no part's own `visible` changes (T-211).
@@ -1503,6 +1507,7 @@ export class SceneManager {
     this.sources.clear();
     this.parts.clear();
     this.vertexTints.clear();
+    this.turns.clear();
     for (const source of [...this.cellEdges.keys()]) this.dropCellEdges(source);
     for (const source of [...this.contourLines.keys()]) this.dropContours(source);
     this.batched = false;
@@ -1568,6 +1573,7 @@ export class SceneManager {
     for (const part of parts) this.discard(part);
     this.sources.delete(source);
     this.vertexTints.delete(source);
+    this.turns.delete(source);
     this.dropCellEdges(source);
     this.dropContours(source);
     if (!isCutSource(source)) this.sourcesChanged = true;
@@ -1906,6 +1912,7 @@ export class SceneManager {
     const lines = edgeLines(segments, this.edgeMaterial, `${source}:cells`);
     if (lines === null) return;
     this.scene.add(lines);
+    this.applyTurn(lines, source);
     this.cellEdges.set(source, lines);
     if (own) this.ownCellEdges.add(source);
     this.applyCellEdges();
@@ -2523,7 +2530,9 @@ export class SceneManager {
   ): void {
     const matrices = new Map<string, THREE.Matrix4>();
     for (const part of this.parts.values()) {
-      matrices.set(part.name, part.mesh.matrixWorld);
+      // By the body's id, which is what a pick holds and the records are kept by. Keyed by the drawn patch's
+      // name, no picked edge or point of a real part was ever drawn: only the sample's two names are one.
+      matrices.set(part.source ?? part.name, part.mesh.matrixWorld);
     }
     // The parts' world matrices are current because the frame loop updates them; a caller that
     // changes the pick between frames still gets the last frame's transform, which is what is on
@@ -2829,9 +2838,40 @@ export class SceneManager {
   setSourceVertexTint(source: string, rgba: Uint8Array | null): void {
     if (rgba === null) this.vertexTints.delete(source);
     else this.vertexTints.set(source, rgba);
+    syncFieldLut();
     let changed = false;
     for (const part of this.sources.get(source) ?? []) changed = this.applyTint(part) || changed;
     if (changed) this.needsRender = true;
+  }
+
+  /**
+   * Draws a source turned about an axis from where its points are (a rotor's walls in the results of a sliding
+   * mesh), or back in its place with `null`. Its parts, their edges and its cell edges turn together, and picking and
+   * measuring follow, because they read the same matrices.
+   */
+  setSourceTurn(source: string, turn: { origin: readonly number[]; axis: readonly number[]; angle: number } | null): void {
+    if (turn === null && !this.turns.has(source)) return;
+    if (turn === null) this.turns.delete(source);
+    else {
+      const [x, y, z] = turn.origin;
+      const about = new THREE.Matrix4().makeRotationAxis(new THREE.Vector3(...(turn.axis as [number, number, number])).normalize(), turn.angle);
+      this.turns.set(source, new THREE.Matrix4().makeTranslation(x, y, z).multiply(about).multiply(new THREE.Matrix4().makeTranslation(-x, -y, -z)));
+    }
+    for (const part of this.sources.get(source) ?? []) {
+      this.applyTurn(part.mesh, source);
+      if (part.edges !== null) this.applyTurn(part.edges, source);
+    }
+    const cells = this.cellEdges.get(source);
+    if (cells !== undefined) this.applyTurn(cells, source);
+    this.needsRender = true;
+  }
+
+  private applyTurn(object: THREE.Object3D, source: string): void {
+    const turn = this.turns.get(source);
+    object.matrixAutoUpdate = turn === undefined;
+    object.updateMatrix();
+    if (turn !== undefined) object.matrix.premultiply(turn);
+    object.updateMatrixWorld(true);
   }
 
   /**
@@ -3028,6 +3068,7 @@ export class SceneManager {
     this.applyTint(part, false);
     // A batched scene takes the part into a batch straight away; its own mesh stays out of the scene.
     if (!this.batched || !this.toBatch(part)) this.scene.add(mesh);
+    if (this.turns.has(part.source)) this.applyTurn(mesh, part.source);
     return part;
   }
 
@@ -4112,6 +4153,7 @@ export class SceneManager {
     const lines = edgeLines(this.edgeSegmentsOf(part), this.edgeMaterial, `${part.name}:edges`);
     if (!lines) return;
     this.scene.add(lines);
+    this.applyTurn(lines, part.source);
     part.edges = lines;
   }
 

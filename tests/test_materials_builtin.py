@@ -59,11 +59,11 @@ def si(cited: dict[str, Any], prop: str) -> float:
     return float(q.to(target).magnitude)
 
 
-def test_the_catalogue_loads_twenty_unique_records() -> None:
+def test_the_catalogue_loads_twenty_seven_unique_records() -> None:
     loaded = builtin.load()
-    assert len(loaded) == 20
-    assert len({r["id"] for r in loaded}) == 20
-    assert len(records("fluid")) == 11 and len(records("solid")) == 9
+    assert len(loaded) == 27
+    assert len({r["id"] for r in loaded}) == 27
+    assert len(records("fluid")) == 18 and len(records("solid")) == 9
     for record in loaded:
         assert set(record["properties"]) == set(KIND_PROPERTIES[record["kind"]])
         for prop, entry in record["properties"].items():
@@ -162,7 +162,7 @@ def test_search_ranks_exact_names_then_cas_and_formula_then_substrings() -> None
     steels = [r.fluid for r in provider.search("steel")]
     assert steels[0] == "carbon_steel" and {"stainless_304", "stainless_316"} <= set(steels)
     assert all(r.kind == "solid" for r in provider.search("", "solid"))
-    assert len(provider.search("")) == 20
+    assert len(provider.search("")) == 27
     assert provider.search("no such material") == []
     with pytest.raises(Exception, match="kind"):
         provider.search("", "plasma")
@@ -201,3 +201,20 @@ def test_unknown_materials_and_absent_providers_are_typed_errors(
     assert available_providers() == ["builtin", "user_library"]
     with pytest.raises(ValidationError):
         get_provider("nonsense")
+
+
+def test_a_solid_measured_at_room_temperature_says_so_when_it_runs_hot() -> None:
+    """The constants are values near 300 K; steel's conductivity is half as high again at 1000 K."""
+    from stokes.api import Session
+
+    session = Session()
+    session.execute("project.new", name="hot")
+    session.execute("material.add_from_library", fluid="stainless_304", name="steel")
+    check = lambda: [  # noqa: E731
+        (f["code"], f["property"])
+        for f in session.execute("material.check", material="steel")["findings"]
+    ]
+    assert check() == []
+    session.execute("material.set_state", material="steel", T_max=1000.0)
+    assert ("materials.extrapolation", "thermal_conductivity") in check()
+    assert ("materials.extrapolation", "specific_heat") in check()

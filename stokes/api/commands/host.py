@@ -93,6 +93,7 @@ def host_fingerprint(ctx: CommandContext, host: str) -> dict[str, Any]:
 
 @command(
     "host.trust",
+    human_only=True,  # only the user sets up and trusts hosts
     params=(
         ParamDef("host", "string", description="The host to trust."),
         ParamDef(
@@ -155,6 +156,7 @@ def _ssh_record(ctx: CommandContext, name: str) -> Any:
 
 @command(
     "host.add",
+    human_only=True,  # only the user sets up and trusts hosts
     params=(
         ParamDef("name", "string", description="A short name for the list, such as buildbox."),
         ParamDef("host", "string", description="The machine's address or name."),

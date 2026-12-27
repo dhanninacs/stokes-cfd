@@ -76,19 +76,15 @@
 /* The app's own primary button (`.btn.primary` in styles.css): the accent as a fill, and the text made for it. */
 .start-action--primary {
   margin-bottom: 6px;
-  background: linear-gradient(135deg, var(--accent-strong), var(--accent-fill));
+  background: var(--accent-fill);
   color: var(--accent-text);
   font-weight: 600;
-  box-shadow:
-    0 4px 14px var(--accent-glow),
-    inset 0 1px 0 rgba(255, 255, 255, 0.18);
 }
 .start-action--primary svg {
   color: inherit;
 }
 .start-action--primary:hover:not(:disabled) {
-  background: linear-gradient(135deg, var(--accent-strong), var(--accent-fill));
-  filter: brightness(1.06);
+  background: var(--accent-strong);
 }
 .start-action--quiet {
   height: 30px;
@@ -100,6 +96,32 @@
   flex-direction: column;
   gap: 6px;
   margin-top: auto;
+}
+.start-ready {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--warn-soft);
+  color: var(--text);
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.start-ready svg {
+  color: var(--warn);
+}
+.start-ready[data-ready] {
+  background: transparent;
+  color: var(--text-muted);
+}
+.start-ready[data-ready] svg {
+  color: var(--ok);
+}
+.start-ready:hover {
+  background: var(--hover);
 }
 .start-status {
   display: flex;

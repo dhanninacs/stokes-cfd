@@ -61,12 +61,11 @@ describe("a boundary page: layers belong to walls", () => {
     expect(at({ kind: "wall" })("advanced")).toContain("layers");
   });
 
-  it("hides it on an inlet, an outlet and a symmetry plane", () => {
+  it("keeps it out of the basics on an inlet, an outlet and a symmetry plane", () => {
     for (const id of ["velocity_inlet", "pressure_outlet", "symmetry", "mass_flow_inlet"]) {
       const levels = at({ kind: id });
-      expect(levels("hidden")).toContain("layers");
       expect(levels("basic")).not.toContain("layers");
-      expect(levels("advanced")).not.toContain("layers");
+      expect(levels("advanced")).toContain("layers");
     }
   });
 

@@ -23,7 +23,7 @@ def test_the_case_is_plain_simple_relaxed() -> None:
     fv = write(_gpu())["system/fvSolution"]
     assert "consistent      no;" in fv
     assert "fields" in fv and "0.3" in fv and "0.7" in fv
-    assert "GAMG" in fv and "gpuAMG" not in fv
+    assert "solver          GAMG;" in fv and "AmgX" not in fv
 
 
 def test_the_users_factors_replace_simples() -> None:
@@ -37,10 +37,12 @@ def test_an_outlet_is_inlet_outlet() -> None:
     assert "pressureInletOutletVelocity" in write(duct())["0/U"]
 
 
-def test_gpu_amg_is_asked_for_in_the_p_dictionary() -> None:
-    fv = write(_gpu(pressure_solver="gpu_amg"))["system/fvSolution"]
-    assert "gpuAMG          yes;" in fv or "gpuAMG yes;" in fv
-    assert "gpuAMG" not in write(_gpu(pressure_solver="gpu"))["system/fvSolution"]
+@pytest.mark.parametrize(("chosen", "written"), [("gpu_amg", "yes"), ("gpu", "no"), (None, "no")])
+def test_the_p_dictionary_always_says_which_gpu_solver(chosen: str | None, written: str) -> None:
+    """Never left to the program: its default is AmgX in some builds and gpuAMG in others."""
+    fv = write(_gpu(pressure_solver=chosen))["system/fvSolution"]
+    assert fv.count("gpuAMG") == 1 and f"gpuAMG          {written};" in fv
+    assert "gpuAMG" not in write(duct())["system/fvSolution"]
 
 
 def test_it_runs_gpu_simple_foam_with_foam_runs_parser() -> None:

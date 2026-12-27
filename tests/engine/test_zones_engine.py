@@ -134,6 +134,7 @@ def drop(solved: Solved, rho: float) -> float:
     ("where", "engine"),
     [
         ("inside", "of14.incompressibleFluid"),
+        ("structured", "of14.incompressibleFluid"),
         ("whole", "of14.incompressibleFluid"),
         ("whole", "coupled.simple"),
     ],
@@ -145,6 +146,8 @@ def test_a_porous_block_loses_the_pressure_its_law_says(
     pipe = body(session, "box", [0.1, 0.02, 0.02], [0.0, 0.0, 0.0])
     length = 0.1
     parts = [pipe]
+    regular = where == "structured"
+    where = "inside" if regular else where
     if where == "inside":
         length = 0.04
         parts.append(body(session, "box", [0.04, 0.02, 0.02], [0.03, 0.0, 0.0]))
@@ -153,7 +156,10 @@ def test_a_porous_block_loses_the_pressure_its_law_says(
     coefficients |= {f"forchheimer_{i}": f"{F} [1/m]" for i in (1, 2, 3)}
     made = session.execute("zone.create", kind="porous_zone", body=parts[-1], **coefficients)
     assert (made["placement"], made["region"]["name"]) == (where, "fluid")
-    status = mesh(session, pipe, "snappy" if where == "inside" else "blockmesh", "2 [mm]")
+    mesher = "structured" if regular else "snappy" if where == "inside" else "blockmesh"
+    # At the block's two ends the solver loses a quarter of a cell between them, so the even cells
+    # of a structured mesh are as small as those snappyHexMesh puts there (1.1 % off at 2 mm)
+    status = mesh(session, pipe, mesher, "1 [mm]" if regular else "2 [mm]")
     solved = Solved(run(session, tmp_path, engine=engine, iterations=400, residual_target=1e-6), "")
     # Centre to centre, so a cell short of a duct that is porous from end to end (whose inlet, with
     # no pressure gradient at the face, adds about a third of a cell more: +0.7 % here).
@@ -162,14 +168,88 @@ def test_a_porous_block_loses_the_pressure_its_law_says(
     speed = solved.flux("outlet") / 0.02**2
     wanted = length * (mu * D * speed + 0.5 * rho * F * speed**2)
     print(
-        f"porous {where} {engine}: {status['cells']} cells, {got:.1f} Pa, law {wanted:.1f} Pa, "
-        f"{got / wanted - 1:+.3%}"
+        f"porous {where} {mesher} {engine}: {status['cells']} cells, {got:.1f} Pa, "
+        f"law {wanted:.1f} Pa, {got / wanted - 1:+.3%}"
     )
     assert got == pytest.approx(wanted, rel=0.01)
 
 
+@pytest.mark.parametrize(("mesher", "cores"), [("snappy", 1), ("structured", 4)])
+def test_a_heat_exchanger_warms_the_flow_by_its_effectiveness(
+    session: Any, tmp_path: Path, mesher: str, cores: int
+) -> None:
+    """A heater core filling a duct, with a porous zone for its pressure drop on the same body: the
+    heat the water leaves with is effectiveness x m cp x 50 K, and the drop is the porous law's."""
+    pipe = body(session, "box", [0.1, 0.02, 0.02], [0.0, 0.0, 0.0])
+    core = body(session, "box", [0.02, 0.02, 0.02], [0.04, 0.0, 0.0])
+    duct(session, pipe, core)
+    for opening, name in (("inlet", "temperature"), ("outlet", "backflow_temperature")):
+        found = session.execute("boundary.list")
+        node = next(b["id"] for b in found if b["name"] == opening)
+        session.execute("parameter.set", node=node, name=name, value="300 [K]")
+    flow = property_of(session, "density") * U * 0.02**2
+    made = session.execute(
+        "zone.create",
+        kind="heat_exchanger",
+        body=core,
+        given="effectiveness",
+        effectiveness=0.6,
+        rated_flow=f"{flow} [kg/s]",
+        other_temperature="350 [K]",
+    )
+    assert made["placement"] == "inside"
+    session.execute("zone.create", kind="porous_zone", body=core, darcy_1=f"{D} [1/m^2]")
+    mesh(session, pipe, mesher, "2 [mm]")
+    settings = {"engine": "of14.fluid", "energy": True, "iterations": 1500, "cores": cores}
+    run(session, tmp_path, **settings, residual_target=1e-6)
+    stream = session.execute("results.streams")["streams"][0]
+    wanted = 0.6 * stream["mass_flow_out"] * property_of(session, "specific_heat") * 50.0
+    print(f"heat {mesher}: {stream['heat']:.1f} W, law {wanted:.1f} W, out {stream['T_out']:.2f} K")
+    assert stream["heat"] == pytest.approx(wanted, rel=0.02)
+    assert stream["pressure_drop"] == pytest.approx(
+        0.02 * property_of(session, "viscosity") * D * U, rel=0.1
+    )
+
+
+@pytest.mark.parametrize("coolant", ["0.002 [kg/s]", "0.02 [kg/s]"])
+def test_a_radiator_whose_coolant_cools_down(session: Any, tmp_path: Path, coolant: str) -> None:
+    """Coolant at 350 K across a water flow at 300 K: the heat is the crossflow law's at a coolant
+    with a quarter of the water's heat capacity, and at one with more than twice as much."""
+    from stokes.run.zones import effectiveness
+
+    pipe = body(session, "box", [0.1, 0.02, 0.02], [0.0, 0.0, 0.0])
+    core = body(session, "box", [0.02, 0.02, 0.02], [0.04, 0.0, 0.0])
+    duct(session, pipe, core)
+    for opening, name in (("inlet", "temperature"), ("outlet", "backflow_temperature")):
+        found = session.execute("boundary.list")
+        node = next(b["id"] for b in found if b["name"] == opening)
+        session.execute("parameter.set", node=node, name=name, value="300 [K]")
+    heat = property_of(session, "specific_heat")
+    flow = property_of(session, "density") * U * 0.02**2
+    made = session.execute(
+        "zone.create",
+        kind="heat_exchanger",
+        body=core,
+        conductance="40 [W/K]",
+        rated_flow=f"{flow} [kg/s]",
+        other_temperature="350 [K]",
+        other_flow=coolant,
+    )
+    assert made["placement"] == "inside"
+    session.execute("zone.create", kind="porous_zone", body=core, darcy_1=f"{D} [1/m^2]")
+    mesh(session, pipe, "structured", "2 [mm]")
+    run(session, tmp_path, engine="of14.fluid", energy=True, iterations=1500, residual_target=1e-6)
+    stream = session.execute("results.streams")["streams"][0]
+    here, there = flow * heat, float(coolant.split(maxsplit=1)[0]) * 4180.0
+    least = min(here, there)
+    share = effectiveness(40.0 / least, least / max(here, there), "crossflow")
+    print(f"heat with {coolant}: {stream['heat']:.2f} W, law {share * least * 50.0:.2f} W")
+    assert stream["heat"] == pytest.approx(share * least * 50.0, rel=0.02)
+
+
+@pytest.mark.parametrize(("motion", "cores"), [("frozen", 1), ("sliding", 1), ("sliding", 4)])
 def test_a_turning_shaft_drives_the_exact_profile_across_the_zones_edge(
-    session: Any, tmp_path: Path
+    session: Any, tmp_path: Path, motion: str, cores: int
 ) -> None:
     from tools.e2e_support import _output_part
 
@@ -207,12 +287,18 @@ def test_a_turning_shaft_drives_the_exact_profile_across_the_zones_edge(
         axis=[0, 0, 1],
         speed=f"{speed} [rad/s]",
         stationary=["ends"],
+        motion=motion,
     )
     states = {wall["patch"]: wall["state"] for wall in made["walls"]}
     assert states == {"shaft": "turns", "ends": "still"}, made
     assert made["placement"] == "inside"
-    status = mesh(session, gap, "snappy", "1 [mm]")
-    solved = Solved(run(session, tmp_path, iterations=3000, residual_target=1e-6), "")
+    status = mesh(session, gap, "snappy", "1 [mm]" if motion == "frozen" else "2 [mm]")
+    settings: dict[str, Any] = {"iterations": 3000, "residual_target": 1e-6}
+    if motion == "sliding":
+        # Water across 10 mm settles in about 10 s; in 40 s the shaft turns by 46 degrees. The step
+        # is a cell's own diffusion time: the solver's explicit terms allow no more (2026-12-26).
+        settings = {"transient": True, "end_time": "40 [s]", "delta_t": "0.2 [s]", "cores": cores}
+    solved = Solved(run(session, tmp_path, **settings), "")
     x, y, z = solved.centres.T
     r = np.hypot(x, y)
     u = np.asarray(solved.field("U").internal)
@@ -224,11 +310,69 @@ def test_a_turning_shaft_drives_the_exact_profile_across_the_zones_edge(
     middle = np.abs(z - height / 2) < 0.003
     error = np.abs(swirl - exact)[middle] / top
     print(
-        f"rotating: {status['cells']} cells, error over the shaft's speed: mean "
+        f"rotating {motion}: {status['cells']} cells, error over the shaft's speed: mean "
         f"{error.mean():.3%}, largest {error.max():.3%}"
     )
-    assert error.mean() < 0.01
-    assert error.max() < 0.05
+    # Turning, on cells twice as large and with 2 % of the start still to die away
+    assert error.mean() < (0.01 if motion == "frozen" else 0.02)
+    assert error.max() < (0.05 if motion == "frozen" else 0.1)
+
+
+@pytest.mark.parametrize("turbulence", ["laminar", "kOmegaSST"])
+def test_a_paddle_is_where_it_turned_to(session: Any, tmp_path: Path, turbulence: str) -> None:
+    """A 16 x 4 mm paddle turned by 45 degrees on a sliding mesh: the results show it there, with
+    the fastest water at its tips."""
+    from tools.e2e_support import _output_part
+
+    height, speed, time = 0.010, 5.0, np.pi / 4 / 5.0  # m, rad/s, s
+    housing = body(session, "cylinder", [0.02, height, 0.0], [0.0, 0.0, 0.0])
+    paddle = body(session, "box", [0.016, 0.004, height], [-0.008, -0.002, 0.0])
+    cut = session.execute(
+        "operation.create",
+        type="boolean",
+        inputs=[housing],
+        params={"op": "cut", "tools": [paddle]},
+        wait=True,
+    )
+    flow = str(_output_part(session, cut))
+    zone = body(session, "cylinder", [0.012, height, 0.0], [0.0, 0.0, 0.0])
+    session.execute("region.create", name="fluid", kind="fluid", bodies=[flow], material="water")
+
+    def radius(p: Any) -> Any:
+        return np.hypot(p[:, 0], p[:, 1])
+
+    boundary(session, flow, "paddle", "wall", lambda p: radius(p) < 0.0083)
+    boundary(session, flow, "casing", "wall", lambda p: np.abs(radius(p) - 0.02) < 1e-4)
+    boundary(session, flow, "ends", "wall", flat_at(2, 0.0, height), shear="slip")
+    session.execute(
+        "zone.create",
+        kind="rotating_zone",
+        body=zone,
+        axis=[0, 0, 1],
+        speed=f"{speed} [rad/s]",
+        stationary=["ends"],
+        motion="sliding",
+    )
+    mesh(session, flow, "snappy", "2 [mm]")
+    settings = {"transient": True, "end_time": f"{time} [s]", "delta_t": f"{time / 50} [s]"}
+    settings["turbulence"] = turbulence
+    solved = Solved(run(session, tmp_path, **settings), "")
+    # The mesh: the paddle's points, from its own axes, lie on the paddle turned back
+    patch = solved.mesh.patch("paddle")
+    at = solved.faces[patch.start : patch.start + patch.size, :2]
+    turned = np.arctan2(at[:, 1], at[:, 0]) - np.pi / 4
+    along, across = radius(at) * np.cos(turned), radius(at) * np.sin(turned)
+    assert np.abs(along).max() < 0.0083 and np.abs(across).max() < 0.0023
+    # The results, as the app and an agent read them
+    found = session.execute("results.extrema", field="U_mag")
+    place = found["max"]["position"]
+    angle = np.degrees(np.arctan2(place[1], place[0])) % 180.0
+    print(
+        f"paddle: fastest {found['max']['value']:.4f} m/s at {np.hypot(*place[:2]):.4f} m, "
+        f"{angle:.0f} degrees"
+    )
+    assert found["max"]["value"] == pytest.approx(speed * 0.00825, rel=0.15)
+    assert 45 - 20 < angle < 45 + 20
 
 
 @pytest.mark.parametrize("engine", ["of14.fluid", "coupled.simple"])
@@ -353,7 +497,7 @@ def test_a_slab_with_heat_in_it_is_hottest_in_the_middle(tmp_path: Path) -> None
         patches=("sides",),
         zones=(ZoneCase("heater", "heat_source", power=q * thick * 0.01 * 0.01),),
     )
-    files = {**_solid_files(region), **solid_files(region)}
+    files = {**_solid_files(region, {}, 1e-5), **solid_files(region)}
     files = {path.replace("/slab/", "/"): text for path, text in files.items()}
     files["0/T"] = files["0/T"].replace(
         "    sides",

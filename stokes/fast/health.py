@@ -19,6 +19,13 @@ guard on in the same frame, or when it does not die away (``settling``); in a cr
 (``CREEPING_REYNOLDS``) only when both hold: the same duct at 0.05 m/s filled with the guard on
 while its lattice speed was halved, and ended steady and balanced.
 
+Nor is the ringing of a start (measured 2026-12-24): the pressure wave an inlet's ramp sends down a
+duct swings the outflow about the inflow and dies away, by about half each period (73 %, 34 %, 16 %,
+8 % on a pipe 40 diameters long, the guard idle). It is told from a runaway by its peaks over whole
+periods, counted in **steps** (``ringing``): a number of frames is another stretch of the wave on a
+fast GPU than on a shared one, where the climb to one peak was read as a runaway. An imbalance with
+the guard on does not wait for it, and neither do the other signs.
+
 Pure, so the rule is tested without a GPU.
 """
 
@@ -41,6 +48,10 @@ DENSITY_MAX = 0.5
 #: **The share of cell-steps the guard may hold** in a valid frame. A restrictive core's guard holds
 #: about 1e-4 before its speed is halved; a laminar lattice past its limit held every cell.
 GUARD_SHARE_MAX = 0.01
+#: **The most a period's largest imbalance may be of the period's before it** while a start rings
+#: down. Measured 0.46 to 0.48 each period on a pipe, 0.39 or less on a square duct; an oscillation
+#: that lasts keeps 1.
+RING_DECAY = 0.8
 #: A run has run away when at least ``RUNAWAY_SHARE`` of its last ``WINDOW`` judged frames were
 #: not valid. A share, not a run of frames: an oscillating runaway passes through valid-looking
 #: values (out/in 0.64, 1.34, 0.76 measured).
@@ -52,6 +63,27 @@ RECOVERIES = 2
 #: lattice is far inside its stable range (stable at 6.3 on a square duct; the measured runaways
 #: were at 7.8 and up, their throats several times that), and a flow this viscous only fills.
 CREEPING_REYNOLDS = 1.0
+
+
+def acoustic_period(nx: int, ny: int, nz: int) -> int:
+    """The steps one period of the slowest pressure wave takes in a lattice of this size: four
+    times its longest side (a flow set at one end and a pressure at the other hold a quarter of the
+    wave) at the lattice's speed of sound, ``1 / sqrt(3)`` cells a step. A passage that winds is
+    longer than its box; one up to twice as long still shows a peak in every such stretch."""
+    return math.ceil(4.0 * max(nx, ny, nz) * math.sqrt(3.0))
+
+
+def ringing(swings: Sequence[tuple[int, float]], since: int, period: int) -> bool:
+    """Whether the imbalances ``swings`` (step, imbalance; oldest first, the last one now) may still
+    be a start's pressure wave dying away: fewer than two periods have passed since the step
+    ``since`` (the end of the ramp, or a change), so nothing can be told, or the largest of the last
+    period is at most ``RING_DECAY`` of the largest of the period before."""
+    if not swings or swings[-1][0] - since < 2 * period:
+        return True
+    now = swings[-1][0]
+    last = [abs(b) for step, b in swings if step > now - period]
+    earlier = [abs(b) for step, b in swings if now - 2 * period <= step <= now - period]
+    return not earlier or max(last) <= RING_DECAY * max(earlier)
 
 
 def settling(imbalance: float, before: Sequence[float]) -> bool:
@@ -78,6 +110,7 @@ def instability(
     nan: bool = False,
     before: Sequence[float] = (),
     reynolds: float = math.inf,
+    rings: bool = False,
 ) -> str:
     """The first sign that a frame is not valid, or "": ``not_finite`` (the lattice went NaN or a
     figure is not a number), ``density`` (a port's density deviation ``swing`` past
@@ -86,7 +119,8 @@ def instability(
     the guard holds cells, or not ``settling`` against the ``before`` frames' imbalances). In a
     creeping flow (a cell Reynolds number ``reynolds`` below ``CREEPING_REYNOLDS``) an imbalance
     is a sign only when the guard holds cells and it does not settle: the guard there is the
-    restrictive core's, which the runner's speed halving answers."""
+    restrictive core's, which the runner's speed halving answers. One that ``rings`` (``ringing``)
+    is a sign only when the guard holds cells past a creeping flow."""
     if nan or not all(math.isfinite(v) for v in (dp, flow_in, flow_out, swing)):
         return "not_finite"
     if swing > DENSITY_MAX:
@@ -99,7 +133,7 @@ def instability(
         if (
             abs(imbalance) > IMBALANCE_MAX
             and not (creeping and guard == 0)
-            and ((guard > 0 and not creeping) or not settling(imbalance, before))
+            and ((guard > 0 and not creeping) or not (rings or settling(imbalance, before)))
         ):
             return "imbalance"
     return ""
@@ -158,8 +192,23 @@ class Health:
     recent: deque[str] = field(default_factory=lambda: deque(maxlen=WINDOW))
     imbalances: deque[float] = field(default_factory=lambda: deque(maxlen=WINDOW))
     """The judged frames' imbalances (outflow less inflow over inflow), oldest first."""
+    swings: deque[tuple[int, float]] = field(default_factory=deque)
+    """The step and imbalance of every frame of the last two periods since ``since``."""
+    since: int = 0
     recoveries: int = 0
     """Restarts already made for a runaway or a NaN."""
+
+    def rings(self, step: int, imbalance: float, since: int, period: int) -> bool:
+        """Record a frame's imbalance and say whether the start may still be ringing (``ringing``).
+        ``since`` is the step the ramp ended or the case last changed: a new one starts again."""
+        if since != self.since:
+            self.swings.clear()
+            self.since = since
+        if step >= since and math.isfinite(imbalance):
+            self.swings.append((step, imbalance))
+        while self.swings and self.swings[0][0] < step - 2 * period:
+            self.swings.popleft()
+        return ringing(self.swings, since, period)
 
     def judge(self, sign: str, imbalance: float = 0.0) -> bool:
         """Record one judged frame's sign ("" for a valid frame) and imbalance; True when the run
@@ -182,6 +231,7 @@ class Health:
         """A new window: the lattice started again from rest (the frames before say nothing)."""
         self.recent.clear()
         self.imbalances.clear()
+        self.swings.clear()
 
     @property
     def spent(self) -> bool:

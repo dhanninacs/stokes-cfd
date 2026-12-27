@@ -181,7 +181,7 @@ endorsement.
   limits on cells, cores or concurrent jobs, ever.
 - **Paid features**, as flags in a licence file: `remote` (SSH hosts;
   schedulers and containers when they ship), `fluent`, `assistant` (embedded
-  assistant and MCP server), `reports` (HTML/PDF reports, run comparison,
+  assistant with cloud providers; the MCP server is free, ADR-0068), `reports` (HTML/PDF reports, run comparison,
   parametric sweeps when they ship).
 - **Licence file**: JSON payload (holder, product, flags, machine fingerprint
   or "any", issue and expiry dates, grace days) plus an Ed25519 signature;

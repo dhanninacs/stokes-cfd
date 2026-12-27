@@ -85,11 +85,35 @@ CELL_FACTORS: dict[str, float] = {
     "polyhex": 0.83,
     "cfmesh_poly": 3.5,
     "cfmesh_tet": 12.9,
+    # ADR-0070: about one cell per base-size square of the outline and per layer; not measured
+    # against snappyHexMesh yet.
+    "swept": 0.5,
+    # The same count over the whole volume, and more for the thin cells at walls; not measured.
+    "structured": 0.8,
     # ADR-0043, measured 2026-11-20: Gmsh's tetrahedra on the 20x10x10 mm duct at 1.5 mm (12,949
     # against this formula's 10,997) and on a 10 mm pipe at 1 mm (24,543 tetrahedra against
     # 20,213). Prism layers add `layers x wall faces` on top, which the formula does not model.
     "gmsh": 1.2,
 }
+
+#: The same for the fill from a surface mesh (ADR-0072): without layers, and more for each layer.
+#: Measured 2026-12-27 on the Flanged pipe at 5 and 8 mm with 0 and 3 layers, each within 25 %.
+FILL_FACTORS: dict[str, tuple[float, float]] = {
+    "poly_hexcore": (0.37, 0.13),
+    "polyhedra": (0.38, 0.12),
+    "hexcore": (1.24, 0.25),
+    "tetrahedra": (1.9, 0.22),
+    "hexahedra": (1.3, 0.13),  # on a pipe at 1.4 and 0.9 mm
+}
+
+
+def cell_factor(snap: Any) -> float:
+    """How many cells this mesher makes for each of the formula's."""
+    fill = (getattr(snap, "controls", None) or {}).get("fill") or {}
+    if own := FILL_FACTORS.get(str(fill.get("with") or "")):
+        layers = max((int(n) for n in (snap.layer_counts or {}).values()), default=0)
+        return round(own[0] + layers * own[1], 2)
+    return CELL_FACTORS.get(str(getattr(snap, "mesher", "") or ""), 1.0)
 
 
 def estimate(
@@ -112,7 +136,7 @@ def estimate(
     total * (1 - BAND)` to `high = total * (1 + BAND)`. ``over`` is `high > max_cells` - the
     honest test, since the band's top is what a job would actually hit.
     """
-    from stokes.mesh.refinements import volume_in
+    from stokes.mesh.refinements import VOLUMES, volume_in
     from stokes.mesh.sizing import surface_target
 
     base = float(base_size if base_size is not None else snap.base_size)
@@ -173,7 +197,9 @@ def estimate(
             areas = getattr(snap, "surface_areas", {}) or {}
             volume = float(areas.get(record["surface"], 0.0)) * float(record["distance"])
         else:
-            volume = volume_in(record, domain_bbox)
+            # Without a volume of its own a refinement is left out of the count, not guessed at
+            known = record["shape"] in VOLUMES
+            volume = volume_in(record, domain_bbox) if known else 0.0
         added = volume / choice.achieved**3 - volume / base**3
         total += max(0.0, added)
         regions.append(
@@ -190,7 +216,7 @@ def estimate(
         "background block + sum over surfaces of area/achieved^2"
         " * (1 + cells-between-levels * level), band +/-50 %"
     )
-    factor = CELL_FACTORS.get(str(getattr(snap, "mesher", "") or ""), 1.0)
+    factor = cell_factor(snap)
     if factor != 1.0:
         total *= factor
         method += f", times {factor:g} for this cell type"

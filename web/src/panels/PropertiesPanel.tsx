@@ -1,5 +1,6 @@
-import { GEOMETRY_UNIT_SYSTEM, implicitShows, implicitTitle, isImplicitOperation, optionLabel } from "../state/implicitFields";
+import { GEOMETRY_UNIT_SYSTEM, implicitShows, implicitTitle, isModellingOperation, optionLabel } from "../state/implicitFields";
 import { BodyShapeCard, OPERATION_LISTS, OperationBodies } from "./BodyShapeCard";
+import PathTable from "./PathTable";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MousePointerClick, TriangleAlert } from "lucide-react";
 import type { NodeStatus, NodeSummary } from "../api/types";
@@ -42,6 +43,7 @@ import { FOCUS_PROPERTIES_EVENT } from "./treeKeyboard";
 import { Note } from "../components/Note";
 import { CopyToSelect } from "./BoundaryBulk";
 import DetailsMoreButton from "./DetailsMoreButton";
+import { optionWords } from "./boundaryTogether";
 import EditSketchButton from "../sketch/EditSketchButton";
 import { drawnSketchOf } from "../sketch/drawnSketch";
 
@@ -310,7 +312,7 @@ export default function PropertiesPanel() {
   }, [isPart, schema]);
   const pickerOwned = node === null ? undefined : PICKER_FIELDS[node.type];
   // An implicit operation's page counts in millimetres and degrees, as its card did (review A5).
-  const implicitOp = node !== null && isImplicitOperation(node.type);
+  const implicitOp = node !== null && isModellingOperation(node.type);
   // Boundary, region, material and body pages show a few Basic fields and the rest under Advanced. The field
   // levels follow the boundary's kind and the run's physics (`setup/basicSets.ts`); other pages show all.
   const conditionKinds = useStore((s) => s.conditionKinds);
@@ -430,7 +432,7 @@ export default function PropertiesPanel() {
         include={include_}
         errors={fieldErrors}
         unitSystem={implicitOp ? GEOMETRY_UNIT_SYSTEM : undefined}
-        optionLabel={implicitOp ? optionLabel : undefined}
+        optionLabel={implicitOp ? optionLabel : node.type === "boundary" ? optionWords : undefined}
         /*
           **A property whose method computes its value shows a dash** (verdict leftover 3):
           measured as "density 0 kg/m³" for air, whose method is `ideal_gas` - the stored
@@ -575,6 +577,7 @@ export default function PropertiesPanel() {
                   {verbs}
                   {isPart && <BodyShapeCard node={node} />}
                   {implicitOp && <OperationBodies node={node} />}
+                  {node.type === "pipe" && <PathTable value={(node.params as Record<string, unknown>).path} onChange={(path) => void commitParam("path", path).catch(() => undefined)} />}
                   {schema && mode !== null && (
                     <SettingsNodeFields
                       key={`${node.id}:settings`}

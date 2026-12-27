@@ -1,4 +1,4 @@
-"""Regenerating the built-in fluid records from CoolProp (ADR-0018 slice 2): the eleven fluid
+"""Regenerating the built-in fluid records from CoolProp (ADR-0018 slice 2): the fluid
 records of ``data/materials.json`` were fitted to CoolProp at stated states; running the same
 fits now must choose the same method and degree, stay within the record's tolerance, and agree
 with the stored record within its stored error. With the CoolProp version the records name, the
@@ -35,8 +35,8 @@ def library_source(record: dict[str, Any]) -> tuple[str, str, str, str]:  # Any:
     return str(generated["provider"]), fluid, "", ""
 
 
-def test_there_are_eleven_fluid_records() -> None:
-    assert len(FLUIDS) == 11
+def test_there_are_eighteen_fluid_records() -> None:
+    assert len(FLUIDS) == 18
 
 
 @pytest.mark.parametrize("rid", FLUIDS)

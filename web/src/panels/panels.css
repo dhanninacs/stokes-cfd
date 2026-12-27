@@ -8,14 +8,37 @@
  */
 
 /* ------------------------------------------------------------------ residual chart */
-/* Series colours, read by Residuals.tsx whenever a plot is built. Dark and light keep the accent,
-   blue, green and amber they always had; Cupertino overrides --series-2 because its accent and its
-   blue are the same colour there. Red stays reserved for errors. */
+/* Series colours, read whenever a plot is built: eight hues far enough apart to tell on one plot, because a
+   turbulent run draws six residuals and four colours made two pairs of them the same. Orange follows blue so the
+   first three stay apart for red-green colour blindness. Red stays reserved for errors. */
 :root {
   --series-1: var(--accent);
+  --series-2: #ff9f55;
+  --series-3: #b79bff;
+  --series-4: #6ad58b;
+  --series-5: #ff86b6;
+  --series-6: #f3d250;
+  --series-7: #7e9dff;
+  --series-8: #c9a27c;
+}
+:root[data-theme="light"],
+:root[data-theme="cupertino"],
+:root[data-theme="ubuntu"] {
+  --series-2: #c9590c;
+  --series-3: #7448d6;
+  --series-4: #1f8a4c;
+  --series-5: #c7377c;
+  --series-6: #9a7400;
+  --series-7: #3a5fd9;
+  --series-8: #7d5a38;
+}
+/* Where a family's accent is close to one of the hues above, that series takes another. */
+:root[data-theme^="cupertino"] {
+  --series-7: #30b0c7;
+}
+:root[data-theme^="ubuntu"] {
   --series-2: var(--blue);
-  --series-3: var(--ok);
-  --series-4: var(--warn);
+  --series-7: #2ab3a3;
 }
 
 /* uPlot draws a stock legend (checkbox squares, a "--" per value, the system font, centred below
@@ -98,8 +121,29 @@
   order: 2;
   line-height: 0;
 }
+.tree-icon[data-tone] {
+  color: color-mix(in srgb, var(--tone, var(--text-muted)) 78%, var(--text-muted));
+}
 .tree-icon.top {
-  color: var(--accent-ink);
+  color: var(--tone, var(--text));
+}
+.tree-icon[data-tone="geometry"] {
+  --tone: var(--tone-geometry);
+}
+.tree-icon[data-tone="mesh"] {
+  --tone: var(--tone-mesh);
+}
+.tree-icon[data-tone="physics"] {
+  --tone: var(--tone-physics);
+}
+.tree-icon[data-tone="solve"] {
+  --tone: var(--tone-solve);
+}
+.tree-icon[data-tone="results"] {
+  --tone: var(--tone-results);
+}
+.tree-icon[data-tone="explore"] {
+  --tone: var(--tone-explore);
 }
 /* The row's "..." button sits over the status dot and the last 3 px of the value. While it shows
    (hover, or its menu open; it is absent while the name is being edited) the dot gives way and
@@ -238,37 +282,47 @@
   padding: 0 10px;
   font-size: 12px;
 }
-/* The opacity slider: a 2 px track under a 12 px accent thumb (the theme editor's is the same
-   pattern at 4 px and 14 px). It writes on `change`, once per gesture. */
-.slider {
-  flex: 1 1 auto;
-  min-width: 0;
-  height: 16px;
+/* Every range input: a 4 px track filled up to the thumb (`--at`, set by `sliderFill`; none when unset) and a
+   14 px thumb that is the panel's text colour, so it is the brightest thing on the track. */
+input[type="range"] {
+  height: 18px;
   margin: 0;
   background: transparent;
   appearance: none;
   -webkit-appearance: none;
   cursor: pointer;
 }
-.slider::-webkit-slider-runnable-track {
-  height: 2px;
-  border-radius: 2px;
-  background: var(--panel-border-strong);
+.slider {
+  flex: 1 1 auto;
+  min-width: 0;
 }
-.slider::-webkit-slider-thumb {
-  width: 12px;
-  height: 12px;
-  margin-top: -5px; /* (2 - 12) / 2, to centre the thumb on the track */
-  border: 0;
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(to right, var(--accent-fill) var(--at, 0%), var(--panel-border-strong) var(--at, 0%));
+}
+input[type="range"]::-webkit-slider-thumb {
+  width: 14px;
+  height: 14px;
+  margin-top: -5px; /* (4 - 14) / 2, to centre the thumb on the track */
+  border: 3px solid var(--panel-solid);
   border-radius: 999px;
-  background: var(--accent-fill);
+  background: var(--text);
+  box-shadow: 0 0 0 1px var(--panel-border-strong);
   -webkit-appearance: none;
 }
-.slider:focus {
+input[type="range"]:hover:not(:disabled)::-webkit-slider-thumb {
+  background: var(--accent-fill);
+}
+input[type="range"]:focus {
   outline: none;
 }
-.slider:focus-visible::-webkit-slider-thumb {
+input[type="range"]:focus-visible::-webkit-slider-thumb {
   box-shadow: var(--focus-halo);
+}
+input[type="range"]:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 /* ------------------------------------------------------------------ selects */
@@ -1172,7 +1226,7 @@ select.field {
 /* The chosen colour, so the card shows what the node holds even for a colour the eye reads as
    close to another. A ring rather than a border swap: a border would change the circle's size. */
 .sp-swatch[aria-pressed="true"] {
-  box-shadow: 0 0 0 2px var(--panel-bg, #000), 0 0 0 3px var(--text);
+  box-shadow: 0 0 0 2px var(--panel-solid), 0 0 0 3px var(--text);
 }
 .sp-swatch:focus-visible {
   outline: 2px solid var(--accent);
@@ -1861,4 +1915,30 @@ select.field {
 }
 .time-scope .segmented button {
   white-space: nowrap;
+}
+
+/* One form of a material fit: a row to pick, its error at the end. */
+.fit-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 26px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+  text-align: left;
+}
+.fit-row:hover {
+  background: var(--hover);
+}
+.fit-row.active {
+  background: var(--accent-soft);
+}
+.fit-row:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--accent);
 }

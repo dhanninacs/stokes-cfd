@@ -7,6 +7,8 @@ import { useFastStore } from "../fast/fastStore";
 import { steppedGradientCssFor } from "../state/colormap";
 import { useStore } from "../state/store";
 import "./fast.css";
+import { sliderFill } from "../util/slider";
+import { legendOf as resultsLegend } from "./legendModel";
 
 /** The panel's full explanation, in its tooltip (notes on a panel stay at eight words or fewer). */
 const ABOUT =
@@ -127,6 +129,7 @@ export default function FastPanel() {
   const lines = live !== null ? statsLines({ ...live, frame: shownFrame }) : [];
   const notes = live !== null ? gridNotes(live) : [];
   const view = useStore((s) => s.results.view);
+  const look = resultsLegend(view, field);
   const thermal = live?.thermal === true;
   const reacting = live?.reacting ?? null;
   const fields = fieldsFor(thermal, reacting);
@@ -245,6 +248,7 @@ export default function FastPanel() {
             <span>Position along it</span>
             <input
               type="range"
+            style={sliderFill(position, 0, 1)}
               className="fast-slider"
               aria-label="Plane position"
               min={0}
@@ -342,7 +346,7 @@ export default function FastPanel() {
         {legend !== null && (
           <div className="fast-legend" data-ws="fast-legend">
             <span className="muted">{legend.title}</span>
-            <div className="fast-legend-bar" style={{ background: steppedGradientCssFor(view.map, view.bands ?? 0, view.reverse === true, "to right") }} aria-hidden="true" />
+            <div className="fast-legend-bar" style={{ background: steppedGradientCssFor(look.map, look.bands, look.reverse, "to right") }} aria-hidden="true" />
             <div className="fast-legend-ends">
               <span>{legend.low}</span>
               <span>{legend.high}</span>

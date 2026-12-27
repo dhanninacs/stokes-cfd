@@ -71,6 +71,7 @@ export async function loadMeshContext(): Promise<void> {
   const defaultHost = (compute as { effective_host?: unknown } | null)?.effective_host;
   // A new connection may mean programs were installed meanwhile: forget what the hosts said.
   toolsByHost.clear();
+  for (const listener of toolListeners) listener();
   const catalogue = readMeshers(meshers);
   useMeshContext.setState({
     meshers: catalogue,
@@ -103,23 +104,43 @@ function applyTools(): void {
   useMeshContext.setState({ meshers: applyHostTools(ctx.catalogue, tools) });
 }
 
+/** Who else follows the hosts' programs (the engine list): told after each host answers. */
+const toolListeners = new Set<() => void>();
+
+/** Follow the hosts' answers; returns the unsubscribe. */
+export function subscribeHostTools(listener: () => void): () => void {
+  toolListeners.add(listener);
+  return () => toolListeners.delete(listener);
+}
+
+/** What a host said it has, or null when it has not answered (or could not): nothing is refused on null. */
+export function hostToolsOf(host: string): HostTools | null {
+  return toolsByHost.get(host) ?? null;
+}
+
+/** Ask a host once what it has (the answer is kept per host until the next connection). Never throws. */
+export function askHostTools(host: string): void {
+  const state = useStore.getState();
+  if (!state.connected || state.client === null) return;
+  if (toolsByHost.has(host) || asking.has(host)) return;
+  asking.add(host);
+  void state
+    .execute("host.probe", { host }, { silent: true })
+    .then((reply) => toolsByHost.set(host, readHostTools((reply as { record?: unknown } | null)?.record)))
+    .catch(() => toolsByHost.set(host, null))
+    .finally(() => {
+      asking.delete(host);
+      applyTools();
+      for (const listener of toolListeners) listener();
+    });
+}
+
 /** Ask the chosen host once what it has (the answer is kept per host), then apply it. Never throws. */
 function syncHostTools(): void {
   const state = useStore.getState();
   const ctx = useMeshContext.getState();
   if (!state.connected || state.client === null || !ctx.loaded) return;
-  const host = meshHostName(state.tree, ctx.defaultHost);
-  if (!toolsByHost.has(host) && !asking.has(host)) {
-    asking.add(host);
-    void state
-      .execute("host.probe", { host }, { silent: true })
-      .then((reply) => toolsByHost.set(host, readHostTools((reply as { record?: unknown } | null)?.record)))
-      .catch(() => toolsByHost.set(host, null))
-      .finally(() => {
-        asking.delete(host);
-        applyTools();
-      });
-  }
+  askHostTools(meshHostName(state.tree, ctx.defaultHost));
   applyTools();
 }
 

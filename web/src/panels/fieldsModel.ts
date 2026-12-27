@@ -10,7 +10,8 @@
  */
 
 import type { NodeSummary } from "../api/types";
-import { fraction, tintFor, type ColormapId } from "../state/colormap";
+import { fraction, type ColormapId } from "../state/colormap";
+import { encodeField } from "../state/fieldLut";
 import type { LegendSettings } from "./legendModel";
 import type { FieldValues } from "../state/fieldCodec";
 import type { Stage } from "../state/store";
@@ -382,7 +383,7 @@ export function patchTint(
     return null;
   }
   if (values.count !== vertices || values.values.length !== vertices) return null;
-  return tintFor(values.values, range.min, range.max, bandCount(bands), map, reverse, clip);
+  return encodeField(values.values, range, { map, reverse, bands: bandCount(bands), clip });
 }
 
 /** The key one field of one surface is cached under: a run's results are replaced as a whole (`seq`). */

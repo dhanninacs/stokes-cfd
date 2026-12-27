@@ -19,6 +19,7 @@ import { makeReport, savedViewCount, type PlotOnScreen } from "./reportControl";
 import { findSolverSettings, residualTarget } from "./runPanelModel";
 import type { StreamExtras } from "./viewsModel";
 import "./ExportImageDialog.css";
+import { SERIES_COUNT } from "./seriesColours";
 
 const useReportDialog = create<{ open: boolean; stream: StreamExtras | null }>(() => ({ open: false, stream: null }));
 
@@ -64,7 +65,7 @@ function Body({ stream }: { stream: StreamExtras | null }) {
     setError("");
     setProgress("Drawing…");
     const onScreen: PlotOnScreen[] = hasResiduals
-      ? [{ svg: () => residualBox.current?.querySelector<SVGSVGElement>(".run-chart svg") ?? null, title: "Residuals", legend: residuals.fields.map((f, i) => ({ name: residualLabel(f.name), colour: `var(--series-${(i % 4) + 1})` })) }]
+      ? [{ svg: () => residualBox.current?.querySelector<SVGSVGElement>(".run-chart svg") ?? null, title: "Residuals", legend: residuals.fields.map((f, i) => ({ name: residualLabel(f.name), colour: `var(--series-${(i % SERIES_COUNT) + 1})` })) }]
       : [];
     try {
       const left = await makeReport({ views, plots, notes }, stream, onScreen, setProgress);

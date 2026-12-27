@@ -18,10 +18,20 @@ from __future__ import annotations
 
 from typing import Any
 
+from stokes.api.commands.local_probe import local_programs, local_record
 from stokes.api.registry import CommandContext, ParamDef, command
-from stokes.engines.catalogue import ENERGY_ENGINE, ENGINES, SPECIES_ENGINE, solves_energy
+from stokes.engines.catalogue import (
+    ENERGY_ENGINE,
+    ENGINES,
+    GPU_FLUID_ENGINE,
+    GPU_SPECIES_ENGINE,
+    SPECIES_ENGINES,
+    THERMAL_ENGINES,
+    engine_needs,
+    solves_energy,
+)
 from stokes.engines.catalogue import engine as find_engine
-from stokes.engines.free_surface import FREE_SURFACE_ENGINE, with_free_surface_settings
+from stokes.engines.free_surface import FREE_SURFACE_ENGINES, with_free_surface_settings
 from stokes.engines.model import SETTINGS_PATH, SOLVER_PATH
 from stokes.errors import ValidationError
 from stokes.model.ids import stable_id
@@ -46,8 +56,19 @@ def solve_engines(ctx: CommandContext) -> dict[str, Any]:
     **The unbuilt ones are listed**, so a client shows what is coming rather than a shorter
     menu with no
     explanation.
+
+    **`missing` is what this computer's probe found absent** among `needs`, so an assistant
+    picks an engine the host can run without starting a job to find out. It is None when no
+    probe ran in this session (nothing is contacted here), and says nothing about other hosts:
+    `host.probe` asks one of those.
     """
-    del ctx
+    programs = local_programs(record) if (record := local_record(ctx)) is not None else None
+
+    def missing(engine_id: str) -> list[str] | None:
+        if programs is None:
+            return None
+        return [p for p in engine_needs(engine_id) if p in programs and not programs[p]]
+
     return {
         "engines": [
             {
@@ -56,6 +77,10 @@ def solve_engines(ctx: CommandContext) -> dict[str, Any]:
                 "built": spec.built,
                 "turbulence": list(spec.turbulence),
                 "why": spec.why,
+                # The programs a host must have to run it: a client marks the engine unavailable
+                # on a host that reports one of them missing, as the Mesh card does for meshers.
+                "needs": list(engine_needs(spec.id)),
+                "missing": missing(spec.id),
             }
             for spec in ENGINES
         ]
@@ -82,8 +107,11 @@ def _params(values: dict[str, Any] | None, engine: str | None) -> dict[str, Any]
     if "engine" in out:
         out["engine"] = find_engine(str(out["engine"])).id
         if "energy" not in out:
-            out["energy"] = out["engine"] in (ENERGY_ENGINE, SPECIES_ENGINE)
-        if out["engine"] != ENERGY_ENGINE and "density_model" not in out:
+            out["energy"] = out["engine"] in (*THERMAL_ENGINES, *SPECIES_ENGINES)
+        if out["engine"] == GPU_FLUID_ENGINE:
+            # the one density law gpuFluidFoam's engine takes (`compile.of14.gpu_fluid`)
+            out.setdefault("density_model", "Boussinesq")
+        elif out["engine"] != ENERGY_ENGINE and "density_model" not in out:
             out["density_model"] = "constant"
         find_engine(str(out["engine"]))  # raises SolveInvalid for an unknown id
     if "iterations" in out and int(out["iterations"]) < 1:
@@ -120,7 +148,7 @@ def _refuse_thermal_without_energy(wanted: dict[str, Any], current: dict[str, An
     """
     energy_on = bool(wanted.get("energy", current.get("energy", False)))
     named = [name for name in THERMAL_ONLY if name in wanted]
-    if wanted.get("engine", current.get("engine")) == FREE_SURFACE_ENGINE:
+    if wanted.get("engine", current.get("engine")) in FREE_SURFACE_ENGINES:
         named = [name for name in named if name != "gravity"]  # it shapes the surface (ADR-0059)
     if named and not energy_on:
         raise SolveInvalid(
@@ -372,7 +400,7 @@ def solve_check(ctx: CommandContext) -> dict[str, Any]:
         )
     # **The snapshot's own material rules**, so a set-up that would be refused at solve time is
     # not ready now. The reason is the refusal's, with its code, so a client branches on one family.
-    from stokes.run.snapshot import material_problem
+    from stokes.run.snapshot import _mesh_tetrahedral, material_problem
 
     problem = material_problem(ctx.session)
     if problem is not None:
@@ -416,6 +444,18 @@ def solve_check(ctx: CommandContext) -> dict[str, Any]:
                 "nodes": [str(status.get("result"))],
             }
         )
+    if status.get("state") == "done" and _mesh_tetrahedral(status):
+        findings.append(
+            {
+                "code": "solve.tetrahedra",
+                "severity": "warning",
+                "message": "this mesh has tetrahedra, on which wall friction and pressure loss "
+                "read high at every cell size: up to 4 % in a slow pipe flow, and 6 to 9 % with "
+                "the energy equation on",
+                "suggestion": "use polyhedra or hexahedra where these figures matter",
+                "nodes": [str(status.get("result"))],
+            }
+        )
     # **The energy equation needs a specific heat and a conductivity** (ADR-0027 decision 3). Asked
     # only with energy on, so a flow-only set-up with a material that lacks them stays ready.
     if settings is not None and bool(settings.params.get("energy")):
@@ -453,13 +493,21 @@ def solve_check(ctx: CommandContext) -> dict[str, Any]:
         findings.extend(_model_findings(settings))
         findings.extend(_viscosity_findings(project, settings))
         findings.extend(_radiation_findings(settings))
+    case_basis = ""
     if settings is not None and not any(f["severity"] == "error" for f in findings):
         from stokes.errors import StokesError
         from stokes.run.executors import case_for
-        from stokes.run.snapshot import build_solve_snapshot
+        from stokes.run.snapshot import build_solve_snapshot, solve_basis
 
         try:
-            case_for(build_solve_snapshot(ctx.session, settings, status))
+            snap = build_solve_snapshot(ctx.session, settings, status)
+            case_for(snap)
+            case_basis = solve_basis(
+                snap,
+                str(status.get("basis") or ""),
+                str(status.get("job") or ""),
+                str(settings.params.get("engine") or ""),
+            )
         except StokesError as exc:
             findings.append(
                 {
@@ -471,10 +519,16 @@ def solve_check(ctx: CommandContext) -> dict[str, Any]:
                 }
             )
     errors = [finding for finding in findings if finding["severity"] == "error"]
+    # **Which finished runs no longer solve this case**, the same comparison `run.start` makes to
+    # reuse one; the store keeps it so `run.list` and `run.status` say it too.
+    from stokes.run.store import RunStore
+
+    stale = RunStore.of(ctx.session).note_case(str(settings.id) if settings else "", case_basis)
     return {
         "state": "not_ready" if errors else "ready",
         "findings": findings,
         "next": errors[0]["suggestion"] if errors else "run.start",
+        "stale_runs": stale,
     }
 
 
@@ -568,15 +622,25 @@ def _model_findings(settings: Any) -> list[dict[str, Any]]:  # Any: model node
         ):
             message = "Perfect-gas compressible flow requires the fluid engine and energy equation"
         elif params.get("density_model", "constant") == "Boussinesq" and (
-            spec.id != ENERGY_ENGINE or not params.get("energy")
+            spec.id not in THERMAL_ENGINES or not params.get("energy")
         ):
             message = "Boussinesq buoyancy requires the fluid engine and energy equation"
-        elif spec.id == ENERGY_ENGINE and not params.get("energy"):
+        elif spec.id in THERMAL_ENGINES and not params.get("energy"):
             message = "The fluid engine requires the energy equation"
-        elif spec.id == FREE_SURFACE_ENGINE and not params.get("transient", False):
+        elif spec.id in FREE_SURFACE_ENGINES and not params.get("transient", False):
             message = "A free surface needs a transient simulation; enable Transient simulation"
-        elif spec.id == SPECIES_ENGINE and _species_message(params, turbulence.family):
+        elif spec.id == GPU_FLUID_ENGINE and not params.get("transient", False):
+            message = (
+                "gpuFluidFoam's engine runs transient cases only; enable Transient simulation, "
+                "or choose the OpenFOAM 14 thermal engine"
+            )
+        elif spec.id in SPECIES_ENGINES and _species_message(params, turbulence.family):
             message = _species_message(params, turbulence.family)
+        elif spec.id == GPU_SPECIES_ENGINE and not params.get("transient", False):
+            message = (
+                "gpuSpeciesFoam's engine runs transient cases only; enable Transient simulation, "
+                "or choose the OpenFOAM 14 species engine"
+            )
         else:
             return []
     return [

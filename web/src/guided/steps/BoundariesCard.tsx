@@ -13,7 +13,7 @@
  * live pick so the chips apply to it without orbiting.
  */
 import { useEffect, useMemo, useState } from "react";
-import { Check, SlidersHorizontal, X } from "lucide-react";
+import { Check, SlidersHorizontal, TriangleAlert, X } from "lucide-react";
 import type { ConditionKind, NodeSummary, UncoveredAnswer } from "../../api/types";
 import TimeProfileEditor from "../../panels/TimeProfileEditor";
 import { VariesToggle, profilableValues } from "../../panels/TimeProfileSection";
@@ -23,7 +23,7 @@ import { readSetupContext, type InlineValue, type SetupContext } from "../../set
 import { boundaryNodes } from "../../panels/boundaryTogether";
 import GuidedCard from "../GuidedCard";
 import { ErrorLine, Note } from "../controls";
-import { assignPickedFaces, removeBoundary, renameBoundary, setBoundaryValue } from "../commands";
+import { assignPickedFaces, removeBoundary, renameBoundary, runSetupFixes, setBoundaryValue } from "../commands";
 import { faceRowText, type GuidedStep } from "../guidedModel";
 import { fluidBody, readBodies, readBoundaries, unassignedFaces, type BoundaryRow } from "../guidedTree";
 import { INLET_UNITS, OUTLET_UNITS, inletUnit, inletValue, outletUnit, outletValue, sharedText } from "../inletUnits";
@@ -232,7 +232,7 @@ function NameBox({ row, action }: { row: BoundaryRow; action: ReturnType<typeof 
  * in time has the "Varies in time" toggle beside it (ADR-0022 addendum 2026-11-24); it opens the shared
  * profile editor under the row, and a value that varies shows its profile in a few words instead of a number.
  */
-function Item({ row, action, context, profiles, node, kind, chosen, targets, onChoose }: { row: BoundaryRow; action: ReturnType<typeof useAction>; context: SetupContext; profiles: RowProfiles; node: NodeSummary | undefined; kind: ConditionKind | undefined; chosen: boolean; targets: readonly string[]; onChoose: (() => void) | null }) {
+function Item({ row, action, context, profiles, node, kind, chosen, empty = false, targets, onChoose }: { row: BoundaryRow; action: ReturnType<typeof useAction>; context: SetupContext; profiles: RowProfiles; node: NodeSummary | undefined; kind: ConditionKind | undefined; chosen: boolean; empty?: boolean; targets: readonly string[]; onChoose: (() => void) | null }) {
   const { energy } = context;
   const species = context.species === true;
   const [more, setMore] = useState(false);
@@ -271,6 +271,11 @@ function Item({ row, action, context, profiles, node, kind, chosen, targets, onC
           </button>
         )}
         <NameBox row={row} action={action} />
+        {empty && (
+          <span className="guided-bnd-empty" role="img" aria-label={`${row.name} has no faces`} title="No faces: pick faces in the view and press its kind again, or delete it" data-ws="guided-boundary-empty">
+            <TriangleAlert size={12} aria-hidden="true" />
+          </span>
+        )}
         {editable !== null && varies(editable.param) ? (
           <span className="tp-summary guided-bnd-summary" title={profileSummary(stored[editable.param], editable.param)} data-ws="guided-profile-summary">
             {profileSummary(stored[editable.param], editable.param)}
@@ -358,6 +363,8 @@ export default function BoundariesCard({ step }: { step: GuidedStep }) {
   const nodes = useMemo(() => new Map(boundaryNodes(tree).map((n) => [n.id, n])), [tree]);
   const [chosenIds, setChosenIds] = useState<ReadonlySet<string>>(() => new Set());
   const chosenRows = rows.filter((row) => chosenIds.has(row.id));
+  // The boundaries whose tag holds no faces (a re-match that could not place them), as the check names them.
+  const emptyIds = useMemo(() => new Set((setup?.findings ?? []).filter((f) => f.code === "setup.empty_tag").flatMap((f) => f.nodes)), [setup]);
   const choose = (id: string) => setChosenIds((held) => new Set(held.has(id) ? [...held].filter((one) => one !== id) : [...held, id]));
   // An edit in a chosen row goes to the chosen rows of its kind; in any other row, to that row alone.
   const targetsOf = (row: BoundaryRow): string[] => (chosenIds.has(row.id) ? chosenRows.filter((one) => one.kind === row.kind).map((one) => one.id) : [row.id]);
@@ -369,6 +376,7 @@ export default function BoundariesCard({ step }: { step: GuidedStep }) {
   const loose = entry?.faces ?? setup?.counts.uncovered_faces ?? 0;
   const shared = sharedText(entry?.shared);
   const why = faces === 0 ? "Click a face of the fluid first." : undefined;
+  const stale = (setup?.findings ?? []).some((f) => f.code === "setup.stale_tag" && f.fix != null);
 
   const assign = (id: string, values: () => Record<string, unknown> | string) => {
     if (action.busy) return;
@@ -389,6 +397,17 @@ export default function BoundariesCard({ step }: { step: GuidedStep }) {
     void action.run(() => assignPickedFaces(found, given));
   };
 
+  const rematch = async () => {
+    let lost = { ran: 0, lost: 0, names: [] as string[] };
+    const done = await action.run(async () => {
+      lost = await runSetupFixes("setup.stale_tag");
+    });
+    if (done && lost.lost > 0) {
+      const which = lost.names.length > 0 ? ` (${lost.names.join(", ")})` : "";
+      action.fail(`${lost.lost} ${lost.lost === 1 ? "face was" : "faces were"} not found on the changed part${which}: pick ${lost.lost === 1 ? "it" : "them"} again.`);
+    }
+  };
+
   const inlet = () => {
     const flow = inletValue(numberOf(speed), unit);
     if (typeof flow === "string" || !energy) return flow;
@@ -401,6 +420,16 @@ export default function BoundariesCard({ step }: { step: GuidedStep }) {
 
   return (
     <GuidedCard step={step}>
+      {stale && (
+        <div className="guided-assign-row items-center justify-between">
+          <span className="muted text-[11.5px]" title="The part changed after these faces or bodies were picked. Matching finds the same faces on the part as it is now.">
+            The part changed since the pick
+          </span>
+          <button type="button" className="guided-chip no-drag shrink-0 whitespace-nowrap px-3" aria-disabled={action.busy || undefined} onClick={() => void rematch()} data-ws="guided-rematch">
+            Match again
+          </button>
+        </div>
+      )}
       <Note tip="Click a face of the fluid in the view, then press what it is: Inlet, Outlet, Wall or Symmetry. Shift-click adds a face to the pick, Ctrl-click adds or removes one, and Esc clears the pick.">
         {faces === 0 ? "Pick a face in the view" : `${faces} ${faces === 1 ? "face" : "faces"} picked · Shift-click adds more`}
       </Note>
@@ -474,6 +503,7 @@ export default function BoundariesCard({ step }: { step: GuidedStep }) {
               node={nodes.get(row.id)}
               kind={kinds.find((k) => k.id === row.kind)}
               chosen={chosenIds.has(row.id)}
+              empty={emptyIds.has(row.id)}
               targets={targetsOf(row)}
               onChoose={rows.length > 1 ? () => choose(row.id) : null}
             />

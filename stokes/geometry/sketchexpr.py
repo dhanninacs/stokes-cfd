@@ -69,6 +69,33 @@ def resolve_entities(
     return out
 
 
+def resolve_path(
+    path: Any,  # Any: JSON points
+    dimensions: Mapping[str, Quantity],
+) -> Any:  # Any: JSON points with numbers only
+    """A pipe's ``path`` with every expression text replaced by its value in metres."""
+    if not isinstance(path, list):
+        return path
+
+    def resolver(ref: str) -> Quantity:
+        if ref in dimensions:
+            return dimensions[ref]
+        raise OperationInvalid(
+            f"the pipe has no dimension {ref!r}: add it to the pipe's dimensions",
+            details={"name": ref},
+        )
+
+    return [
+        [
+            _value(v, f"point {index + 1} ({axis})", resolver)
+            for v, axis in zip(p, "xyz", strict=True)
+        ]
+        if isinstance(p, list | tuple) and len(p) == 3
+        else p
+        for index, p in enumerate(path)
+    ]
+
+
 def _entity(
     entity: dict[str, Any], what: str, resolver: Callable[[str], Quantity]
 ) -> dict[str, Any]:  # Any: JSON

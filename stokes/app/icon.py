@@ -98,9 +98,9 @@ def set_app_user_model_id(app_id: str = APP_USER_MODEL_ID) -> bool:
     try:
         import ctypes
 
-        # `windll` is a Windows-only ctypes attribute and mypy is run on Linux; `getattr` keeps
-        # this source type-checking on both hosts.
-        windll = vars(ctypes)["windll"]
+        # getattr: windll exists only on Windows. `_platform_is` checked that at run time (tests
+        # set it), and mypy checking for another platform must not read it.
+        windll = getattr(ctypes, "windll")  # noqa: B009
         result = int(windll.shell32.SetCurrentProcessExplicitAppUserModelID(app_id))
     except Exception:  # no ctypes, no shell32 or a bad call: the taskbar keeps Python's icon
         log.warning(

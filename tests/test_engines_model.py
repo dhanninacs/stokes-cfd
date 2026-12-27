@@ -30,6 +30,11 @@ def test_the_catalogue_lists_the_built_engine_and_the_unbuilt_one() -> None:
         "coupled.simple",  # ADR-0044
         "coupled.gpu",  # ADR-0049
         "gpu.simple",  # ADR-0054
+        "gpu.pimple",  # ADR-0061
+        "gpu.fluid",  # ADR-0062 M4
+        "gpu.vof",  # ADR-0062 M4
+        "gpu.species",  # ADR-0062 M4b
+        "gpu.adjoint",  # ADR-0062 M4b
     ]
     assert all(spec.why for spec in ENGINES if not spec.built), "an unbuilt engine must say why"
 

@@ -7,6 +7,7 @@
  *
  * Import rule: no React, no store, no DOM.
  */
+import { meshOptionLabel } from "./meshControls";
 import type { ConditionKind, NodeSummary, PropertySchema } from "../api/types";
 import { hiddenByPhysics, inUseParams, type PhysicsContext } from "./conditions";
 
@@ -17,7 +18,8 @@ export interface BoundaryCall {
 }
 
 /** A choice as words: `heat_flux` reads "heat flux". */
-export function optionWords(_name: string, value: string): string {
+export function optionWords(name: string, value: string): string {
+  if (name === "thin_places" || name === "sharp_edges" || name === "align_cells" || name === "auto_sizes") return meshOptionLabel(name, value);
   return value.replaceAll("_", " ");
 }
 

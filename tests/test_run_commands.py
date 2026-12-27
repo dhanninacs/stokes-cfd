@@ -443,6 +443,63 @@ def test_a_matching_finished_run_is_reused(
     assert "force: true" in again["message"]
 
 
+def test_a_finished_run_is_out_of_date_once_the_case_moves(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """**The Run step said "Converged" after the set-up changed**: nothing marked a finished run
+    stale. `solve.check` now compares each finished run's basis with the model's case, says which
+    are out of date, and `run.list` and `run.status` carry it; changing back makes it current."""
+    fake = FakeRunner()
+    install_fake(session, fake, monkeypatch)
+    a_mesh(session)
+    session.execute("solve.configure", values={"iterations": 100, "cores": 1})
+    first = session.execute("run.start")
+    RunStore.of(session).finish(
+        first["run"],
+        state="done",
+        report={"iterations": 3, "converged": True},
+        history=[],
+        monitors={},
+        status={},
+    )
+    assert session.execute("solve.check")["stale_runs"] == []
+    assert session.execute("run.list")["runs"][0]["stale"] is False
+    session.execute("solve.configure", values={"cores": 2})
+    assert session.execute("solve.check")["stale_runs"] == [first["run"]]
+    assert session.execute("run.list")["runs"][0]["stale"] is True
+    assert session.execute("run.status", run=first["run"])["stale"] is True
+    session.execute("solve.configure", values={"cores": 1})
+    assert session.execute("solve.check")["stale_runs"] == []
+    assert session.execute("run.status")["stale"] is False
+
+
+def test_the_tables_of_a_job_the_host_cleaned_away_are_none_not_an_error(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An old run whose job the host removed still opens in Results; `run.monitors` raised
+    `agent.not_found` and printed it in red on every visit."""
+    from stokes.errors import StokesError
+
+    class Gone(StokesError):
+        code = "agent.not_found"
+
+    fake = FakeRunner()
+    install_fake(session, fake, monkeypatch)
+    a_mesh(session)
+    session.execute("solve.configure", values={"iterations": 100})
+    first = session.execute("run.start")
+    real = fake.call
+
+    def call(method: str, timeout: float = 60.0, **params: Any) -> Any:
+        if method == "job.outputs":
+            raise Gone(f"no job {params.get('job')}")
+        return real(method, timeout, **params)
+
+    monkeypatch.setattr(fake, "call", call)
+    reply = session.execute("run.monitors", run=first["run"])
+    assert reply["monitors"] == [] and reply["gone"] is True
+
+
 def test_a_new_rank_count_starts_a_new_run(
     session: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:

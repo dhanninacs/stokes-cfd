@@ -22,7 +22,7 @@ their own outputs in the same tag, and those are not its input
 (:mod:`stokes.geometry.opplan`), so a run's own or a downstream run's tag additions never make it
 stale. Otherwise it is ``stale`` with its
 outputs (``stokes.model.graph.mark_stale``, through ``meta.derives_from``), and with ``auto_run``
-(default true, decisions log G12) it runs again 300 ms after the last change, cancelling a run of
+(default true, decisions log G12) it runs again 150 ms after the last change, cancelling a run of
 the same op under way. Changes arrive through :meth:`on_event` (``node.changed`` of the op, of a
 part it reads or of a tag it references; ``history.changed`` after undo and redo, which emit
 nothing else); a cancelled or failed run is not retried until something changes.
@@ -46,10 +46,12 @@ numpy, the worker and the meshes inside the methods that need them.
 from __future__ import annotations
 
 import contextlib
+import itertools
 import json
+import re
 import threading
 import time
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -73,13 +75,21 @@ from stokes.geometry.model import (
     is_implicit_operation,
     operation_type,
 )
-from stokes.geometry.opplan import Plan, build_plan, consumed, operations_in, referenced_tags
+from stokes.geometry.opplan import (
+    Plan,
+    build_plan,
+    consumed,
+    fluid_after,
+    operations_in,
+    referenced_tags,
+)
 from stokes.log import fields, get_logger
 from stokes.model.ids import stable_id
 
 if TYPE_CHECKING:
     from stokes.api.session import Session
     from stokes.geometry.store import GeometryStore
+    from stokes.geometry.tagfollow import SolidTags
     from stokes.geometry.worker import OperationRun, ShapeResult, SolidResult
     from stokes.model.nodes import Node
     from stokes.model.project import Project
@@ -89,7 +99,7 @@ T = TypeVar("T")
 
 EXTENSION = "operations"
 PARTS_PATH = f"{GEOMETRY_PATH}/parts"
-DEBOUNCE_SECONDS = 0.3
+DEBOUNCE_SECONDS = 0.15
 """How long after the last change a re-run starts (ADR-0021 decision 8.8)."""
 PROGRESS_INTERVAL = 0.1
 WAIT_SECONDS = 1800.0
@@ -122,6 +132,65 @@ class RunJob:
     shapes: list[dict[str, Any]] = field(default_factory=list)  # Any: JSON
     carried: Carried = field(default_factory=Carried)
     plan: Plan | None = None
+    tags: dict[str, SolidTags] = field(default_factory=dict)
+    """The boundary tags on its outputs as they were before the run, by part."""
+    details: dict[str, str] = field(default_factory=dict)
+    """The ``surface_detail`` of the outputs that have one of their own, by output index."""
+
+
+#: Operations whose result is where the fluid is, not a change to the body they read.
+FLUID_MAKERS = frozenset({"flow_volume", "extract_fluid", "enclosure"})
+
+
+def _fluid_is(project: Project, op: Node, made: str, read: Sequence[str]) -> list[Event]:
+    """Make the volume an operation just found the fluid, unless another body was chosen as it. The
+    body it was taken from was only the fluid for want of a better one, and leaves the simulation;
+    one that was given the role of a solid keeps it."""
+    from stokes.mesh.model import SETTINGS_PATH
+
+    changes: list[tuple[str, str, Any]] = [(made, "simulate", True)]  # Any: parameter values
+    settings = project.find(SETTINGS_PATH)
+    if settings is not None:
+        held = settings.params.get("domain_part")
+        if held and held not in read:
+            return []
+        changes.append((settings.id, "domain_part", made))
+        if held and project.find(str(held)) is not None:
+            changes.append((str(held), "simulate", False))
+            op.meta = {**op.meta, "fluid_was": str(held)}
+    return _set(project, changes)
+
+
+def _set(project: Project, changes: Sequence[tuple[str, str, Any]]) -> list[Event]:  # Any: values
+    """Parameters set by a run, not by a step of the user's: ``(node, parameter, value)``."""
+    events: list[Event] = []
+    for node_id, name, value in changes:
+        project.set_param(node_id, name, value)
+        node = project.get(node_id)
+        events.append(("node.changed", {"node_id": node.id, "path": node.path, "param": name}))
+    return events
+
+
+def _inputs_shown(project: Project, op: Node, *, shown: bool) -> list[Event]:
+    """Bring back the bodies an operation took out of view, when its first run made nothing to
+    stand in for them; a later run that does make it takes them away again. A failed fillet once
+    left an empty window. A body another operation made something of stays a step of that one."""
+    took = op.meta.get("took") or {}
+    if bool(op.meta.get("inputs_back")) == shown:
+        return []
+    group = project.find(OPERATIONS_PATH)
+    others = [o for o in (group.walk() if group is not None else ()) if o.id != op.id]
+    held = {p for o in others if o.params.get("outputs") for p in consumed(o)}
+    events: list[Event] = []
+    for part, names in took.items():
+        node = project.find(part)
+        if node is None or (shown and part in held):
+            continue
+        for name in names:
+            project.set_param(part, name, shown)
+            events.append(("node.changed", {"node_id": part, "path": node.path, "param": name}))
+    op.meta = {**op.meta, "inputs_back": shown}
+    return events
 
 
 class OperationStore:
@@ -166,6 +235,11 @@ class OperationStore:
             return self.plan(project, node).seed
         except StokesError:
             return None
+
+    def is_current(self, project: Project, node: Node) -> bool:
+        """Whether the operation's bodies were made from its parameters and inputs as they are."""
+        made = (node.meta.get("run") or {}).get("signature")
+        return bool(made) and made == self.signature(project, node)
 
     # ------------------------------------------------------------------ runs
     def start(self, op_id: str, *, reason: str = "run") -> RunJob | None:
@@ -290,6 +364,8 @@ class OperationStore:
             if plan is None:
                 raise ImportCancelled("the operation was cancelled")
             job.plan = plan
+            job.tags = self._here(job, lambda: self._tagged(job, plan)) or {}
+            job.details = self._here(job, lambda: self._detailed(job, plan)) or {}
             run = self._stream(job, plan, workdir)
             self._finish(job, plan, run)
         except ImportCancelled:
@@ -348,16 +424,27 @@ class OperationStore:
         return self.plan(project, node, check_cache=True)
 
     def _pending_inputs(self, job: RunJob, plan: Plan) -> list[str]:
-        """Imports and operations still making the parts the plan reads."""
+        """Imports and operations still making the parts the plan reads, however far up the chain.
+
+        One parameter can drive a disc, the hub on it and the hole through both. The hub then waits
+        for the disc before it is even scheduled, so it is not busy itself: the hole, looking only
+        at the hub, ran at once on the hub as it was."""
         geo = self.geometry
         pending: list[str] = []
-        for part in plan.parts:
+        parts, seen = list(plan.parts), {job.op}
+        while parts:
+            part = parts.pop()
             if geo.status(part).get("status") == "importing":
                 pending.append(part)
             node = job.project.find(part)
             upstream = str(node.params.get("derived") or "") if node is not None else ""
-            if upstream and upstream != job.op and self.busy(upstream):
+            maker = job.project.find(upstream) if upstream else None
+            if maker is None or upstream in seen:
+                continue
+            seen.add(upstream)
+            if self.busy(upstream):
                 pending.append(upstream)
+            parts.extend(consumed(maker))
         return pending
 
     def _await(self, job: RunJob, ids: Iterable[str]) -> bool:
@@ -382,9 +469,9 @@ class OperationStore:
     def _stream(self, job: RunJob, plan: Plan, workdir: Path) -> OperationRun:
         from stokes.geometry import worker
 
-        process = worker.acquire()
-        # One worker loads OCP ahead for the next run: a re-run on change is the common case,
-        # and a cold worker spends seconds importing OCP before it reads anything.
+        process = worker.acquire_for(str(plan.folder))
+        # One worker loads OCP ahead for a run beside this one: a cold worker spends seconds
+        # importing OCP before it reads anything.
         worker.prewarm(1)
         return process.operation(
             {
@@ -395,6 +482,7 @@ class OperationStore:
                 "inputs": plan.specs,
                 "cache_dir": str(plan.folder),
                 "workdir": str(workdir),
+                "details": job.details,
             },
             on_progress=lambda stage, fraction, message: self._progress(
                 job, stage, fraction, message
@@ -469,6 +557,9 @@ class OperationStore:
                     # Named for what it is, or after the body it changes (review finding B8).
                     target = str(first.name) if first is not None else None
                     base = implicit_output_name(op.type, dict(op.params), target, shape.name)
+                elif first is not None and base == str(first.name) and first.params.get("derived"):
+                    # The next step of a modelled body: `box_3`, not `box_2_2_2`.
+                    base = re.sub(r"_\d+$", "", base) or base
                 name = unique_name(node_name_for(base, "part"), taken)
                 node = project.add(parts.id, "part", name, params, node_id=shape.part)
                 node.status = "new"
@@ -513,8 +604,11 @@ class OperationStore:
         part = job.outputs.get(result.index)
         if part is None or job.cancel.is_set():
             return
+        detail = job.details.get(str(result.index), "standard")
         self.geometry.on_session_thread(
-            lambda: self.geometry.accept(part, result.mesh, result.pass_name, result.adjacency),
+            lambda: self.geometry.accept(
+                part, result.mesh, result.pass_name, result.adjacency, detail
+            ),
             job.cancel,
         )
 
@@ -524,6 +618,7 @@ class OperationStore:
             raise ImportCancelled("the operation was cancelled")
         events, outputs = done
         self._announce(events)
+        self._announce(self._here(job, lambda: self._follow(job, outputs)) or [])
         folder = self.geometry.shape_dir()
         if folder != plan.folder:  # saved to a new folder while it ran: its B-reps follow
             from stokes.geometry.shapes import copy_shapes
@@ -550,7 +645,11 @@ class OperationStore:
                 return None
             op = project.get(plan.op)
             new = [job.outputs[i] for i in sorted(job.outputs)]
+            first = not op.params.get("outputs")
             events = self._drop_outputs(project, op, keep=new)
+            events.extend(_inputs_shown(project, op, shown=False))
+            if first and new and op.type in FLUID_MAKERS:
+                events.extend(_fluid_is(project, op, new[0], plan.parts))
             if list(op.params.get("outputs") or []) != new:
                 project.set_param(op.id, "outputs", new)
                 events.append(
@@ -590,6 +689,56 @@ class OperationStore:
             events.append(("node.changed", {"node_id": op.id, "path": op.path}))
             return events, new
 
+    def _detailed(self, job: RunJob, plan: Plan) -> dict[str, str]:
+        """How finely to cut each body this operation made before. Where commands run."""
+        from stokes.geometry.operations import output_id
+        from stokes.geometry.store import STANDARD, surface_detail
+
+        out: dict[str, str] = {}
+        for index in itertools.count():
+            node = job.project.find(output_id(plan.op, index))
+            if node is None:
+                return out
+            if (detail := surface_detail(node)) != STANDARD:
+                out[str(index)] = detail
+        return out
+
+    def _tagged(self, job: RunJob, plan: Plan) -> dict[str, SolidTags]:
+        """The tags on the bodies this run is about to make again. An implicit body's are found by
+        the study or the optimisation that moves it (ADR-0038)."""
+        from stokes.geometry.tagfollow import tags_on
+
+        project = self._live(job)
+        if project is None or is_implicit_operation(plan.type):
+            return {}
+        found: dict[str, SolidTags] = {}
+        for part in project.get(plan.op).params.get("outputs") or []:
+            node = project.find(str(part))
+            tags = None if node is None else tags_on(project, self.geometry.mesh(node.id), node)
+            if node is not None and tags is not None:
+                found[node.id] = tags
+        return found
+
+    def _follow(self, job: RunJob, outputs: list[str]) -> list[Event]:
+        """Find those tags' faces on the bodies as they are now; one that is lost stays stale, and
+        the tree says so."""
+        from stokes.geometry.tagfollow import follow
+
+        events: list[Event] = []
+        with self._tree:
+            project = self._live(job)
+            for part in outputs if project is not None else ():
+                how = job.tags.get(part)
+                mesh = self.geometry.mesh(part) if how is not None else None
+                node = project.find(part) if project is not None else None
+                if project is None or how is None or mesh is None or node is None:
+                    continue
+                try:
+                    events.extend(follow(project, node, mesh, how))
+                except OperationInvalid as exc:
+                    log.info("tags not followed", extra=fields(part=part, reason=exc.message))
+        return events
+
     def _drop_outputs(self, project: Project, op: Node, *, keep: list[str]) -> list[Event]:
         """Remove the op's outputs a run no longer made (and take them out of the tags)."""
         gone: list[str] = []
@@ -601,6 +750,7 @@ class OperationStore:
             if node.params.get("derived") != op.id:
                 continue
             path = node.path
+            events.extend(_set(project, fluid_after(project, op, [part])))
             self.geometry.take(part)
             project.remove(part)
             gone.append(part)
@@ -656,6 +806,8 @@ class OperationStore:
                 if node is not None and node.type == "part":
                     node.status = "stale"
                     events.append(("node.changed", {"node_id": node.id, "path": node.path}))
+            if not known and not made:
+                events.extend(_inputs_shown(project, op, shown=True))
             return events
 
     def _live(self, job: RunJob, *, cancelled_ok: bool = False) -> Project | None:
@@ -687,6 +839,8 @@ class OperationStore:
             # A run cut short never wrote created_tags: its tags carry ids derived from the op's.
             created += [t.id for t in tags_of(project) if t.id == tag_id(op_id, t.name)]
             events = strip(project, outputs, created)
+            if op is not None:
+                events.extend(_set(project, fluid_after(project, op, outputs)))
             for part in outputs:
                 self.geometry.take(part)
                 project.remove(part)
@@ -810,7 +964,7 @@ class OperationStore:
         return found
 
     def _schedule(self, op_id: str) -> None:
-        """A re-run of ``op_id`` 300 ms after the last change (a new change restarts the wait)."""
+        """A re-run of ``op_id`` 150 ms after the last change (a new change restarts the wait)."""
         with self._lock:
             if self._closed:
                 return

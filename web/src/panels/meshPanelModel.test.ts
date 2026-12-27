@@ -199,6 +199,7 @@ describe("progress", () => {
     expect(progressOf(running, live("blockMesh", "done")).fraction).toBe(0.5);
     expect(progressOf(running, live("checkMesh", "running")).fraction).toBe(0.5);
     expect(progressOf(running, live("checkMesh", "done")).fraction).toBe(1);
+    expect(progressOf(running, live("check", "running")).fraction).toBe(0.5);
     expect(progressOf(running, NO_LIVE).fraction).toBeNull();
   });
 

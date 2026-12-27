@@ -1,0 +1,48 @@
+Mesh stats
+    points:           2197
+    faces:            5616
+    internal faces:   4752
+    cells:            1728
+    faces per cell:   6
+    boundary patches: 1
+    face zones:       0
+    cell zones:       0
+
+Overall number of cells of each type:
+    hexahedra:     1728
+    prisms:        0
+    wedges:        0
+    pyramids:      0
+    tet wedges:    0
+    tetrahedra:    0
+    polyhedra:     0
+
+Checking topology...
+    Boundary definition OK.
+    Cell to face addressing OK.
+    Point usage OK.
+    Upper triangular ordering OK.
+    Face vertices OK.
+    Number of regions: 1 (OK).
+
+Checking patch topology for multiply connected surfaces...
+    Patch               Faces    Points   Surface topology
+    walls               864      866      ok (closed singly connected)
+
+Checking geometry...
+    Overall domain bounding box (0 0 0) (1 1 1)
+    Mesh has 3 geometric (non-empty/wedge) directions (1 1 1)
+    Mesh has 3 solution (non-empty) directions (1 1 1)
+    Boundary openness (1.05963e-16 4.33681e-18 -1.15648e-16) OK.
+    Max cell openness = 2.12747e-16 OK.
+    Max aspect ratio = 16.5865 OK.
+    Minimum face area = 0.000254709. Maximum face area = 0.0509417.  Face area magnitudes OK.
+    Min volume = 8.38203e-06. Max volume = 0.00838203.  Total volume = 1.  Cell volumes OK.
+    Mesh non-orthogonality Max: 0 average: 0
+    Non-orthogonality check OK.
+    Face pyramids OK.
+    Max skewness = 3.772e-14 OK.
+    Coupled point location match (average 0) OK.
+
+Mesh OK.
+

@@ -278,3 +278,12 @@ export function parseGeometry(buffer: ArrayBuffer): ParsedGeometry {
   });
   return { version, units, bbox, faces: faces ?? groups.reduce((sum, g) => sum + g.faces, 0), source, groups };
 }
+
+/**
+ * The groups of a part, each drawn as a body. A part read from triangles (STL, OBJ, 3MF, a Fluent mesh)
+ * comes with the kind `mesh`, which in the scene means a patch of the computed mesh: it was hidden with
+ * the mesh layer, so such a part was never seen.
+ */
+export function asBodies<G extends { kind: string }>(groups: readonly G[]): G[] {
+  return groups.map((group) => (group.kind === "mesh" ? { ...group, kind: "solid" } : group));
+}

@@ -18,7 +18,7 @@ const model = (over: Partial<LocalModel> = {}): LocalModel => ({
 describe("the drop-down", () => {
   it("shows the size until the model is here, and what a model that does not fit needs", () => {
     expect(sizeText(5_680_522_464)).toBe("5.7 GB");
-    expect(optionText(model(), 20)).toBe("Qwen 3.5 9B (recommended) (5.7 GB)");
+    expect(optionText(model(), 20)).toBe("Qwen 3.5 9B (recommended) · 5.7 GB");
     expect(optionText(model({ installed: true }), 20)).toContain("downloaded");
     expect(optionText(model({ fits: false, vram: 22.5 }), 20)).toContain("needs ~22.5 GB GPU");
   });

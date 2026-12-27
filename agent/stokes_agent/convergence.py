@@ -168,9 +168,19 @@ class MonitorWatch:
         self.job_dir = job_dir
         self.all = params.get("rule") == "all"
         self.residual_target = float(params.get("residual_target", 0))
+        #: The energy's own, where a flow waits for its solids; the others' when none is given.
+        self.heat_target = float(params.get("heat_target") or self.residual_target)
         self._monitors = [_Watched(job_dir, m) for m in monitors if isinstance(m, dict)]
         if not self._monitors:
             raise BadCriterion("stop needs a list of monitors")
+
+    def _target(self, residual: str) -> float:
+        """A residual's target; ``water.e`` and ``steel.h`` are the energy of a region."""
+        return (
+            self.heat_target
+            if residual.rsplit(".", maxsplit=1)[-1] in ("e", "h")
+            else self.residual_target
+        )
 
     def check(self, residuals: dict[str, float]) -> list[str]:
         """The monitors the run has converged on after this iteration; empty while it has not."""
@@ -181,5 +191,5 @@ class MonitorWatch:
             return settled
         if len(settled) < len(self._monitors):
             return []
-        under = bool(residuals) and all(v < self.residual_target for v in residuals.values())
+        under = bool(residuals) and all(v < self._target(name) for name, v in residuals.items())
         return settled if under else []

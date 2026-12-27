@@ -89,4 +89,48 @@ against a measurement.
   other body first (`stokes/mesh/wall_cuts.py`), and a few large triangles count as a wall by their
   area (`conjugate.WALL_SHARE`). Finely tessellated bodies are read as before.
 - Left: anisotropic resistance from two curves, porous heat transfer and conductivity, time-varying
-  power, a sliding mesh.
+  power.
+
+## Addendum, 2026-12-26: a sliding mesh
+
+`motion: sliding` on a rotating zone turns the zone's cells instead of its frame, so blades pass what stands beside them. It is
+OpenFOAM 14's non-conformal coupling (`stokes/compile/of14/sliding.py`, from the tutorials `mixerVessel2D` and `propeller`).
+
+- **Before the solve, in its own copy of the mesh**: `createBaffles` on the zone's face zone, `splitBaffles`,
+  `createNonConformalCouples`, then the decomposition. The kept mesh is the frozen rotor's, so changing the motion does not
+  mesh again. The agent takes the three programs with pinned arguments, and loads `libpointMeshMovers` itself: a case file still may
+  not name a library.
+- **Taken only where it was solved**: the OpenFOAM 14 incompressible engine, one region, a transient run, one sliding zone.
+  Everything else is refused by name. The body is to be round about its axis, as for a frozen rotor.
+- **Results.** The surfaces that are drawn come from the mesh, once. The field artifact says how far the mesh had turned, and the
+  viewport and `results.*` turn a blade's surface with it. An end wall lies partly in the rotor and covers the same place at every
+  angle, so its values are taken at the drawn points from the nearest three of the run's (`stokes_agent/turned.py`). Slices and
+  iso-surfaces are cut from the mesh where it is.
+
+**Checked.** Water between a turning shaft and a casing against the exact profile, across the zone's edge, after 46 degrees: mean
+error 1.5 % of the shaft's speed at 2 mm cells, on one core and on four (the frozen rotor has 0.6 % at 1 mm). A paddle turned by
+45 degrees is where it should be, with the fastest water at its tips.
+
+**Known limit.** The solver treats part of the viscous stress explicitly, so in slow viscous flow a step much longer than a small
+cell's diffusion time (`h^2 / nu`) grows without bound: 0.5 s on 1 mm cells of water did, 0.2 s on 2 mm cells did not. The time
+step is the user's.
+
+## Addendum, 2026-12-26: heat exchangers
+
+A fourth kind, `heat_exchanger`: a core that heats or cools the flow by its conductance UA, spread evenly over the flow's volume in the
+body. It is OpenFOAM's `heatTransfer` source, partly implicit; the agent loads its library. The strength is given as UA, or as an
+effectiveness at a rated flow, from which UA = -ln(1 - e) m cp. Its pressure drop is a porous zone on the same body.
+
+- **The other side has one temperature.** That is right for a fluid that boils or condenses or whose flow is large, and says too much
+  heat for the rest. A core with both flows meshed is a case of several regions instead.
+- **`effectivenessHeatExchanger` was tried first and is not used.** It spreads the heat by each cell's temperature below the warmest in
+  the core, so a flow that starts at one temperature divides nothing by nothing and the energy is not a number from the first step.
+- The flow's volume is the body's, less the share outside the flow, counted on a grid (1 %).
+
+**Checked.** A core of effectiveness 0.6 filling a duct of water, with a porous zone on the same body: the water leaves with +1.0 % of
+the law's heat on snappyHexMesh's cells and -0.1 % on structured ones, on one core and on four.
+
+**The other side may change temperature** (the same day). With its flow, its specific heat and this side's flow, the heat is
+e Cmin (T_in - t_in), with e from the NTU and the arrangement (crossflow with neither side mixed, or counterflow). The solver still has a
+side of one temperature: it is given the conductance that passes the same heat to it. That is exact at the flows entered and needs no
+iteration; where this side's flow comes out of the run and differs, enter the one found and run again.

@@ -98,7 +98,7 @@ def stale_tags(ctx: CommandContext) -> set[str]:
     return found
 
 
-@command("setup.check", mutates=False, requires_project=True)
+@command("setup.check", mutates=False, requires_project=True, primary=True)
 def setup_check(ctx: CommandContext) -> dict[str, Any]:  # Any: JSON
     """Whether the set-up can go on: ``{state, next, counts, findings}``, errors first. States
     (decision 5.2): not_defined (no region holds a body), incomplete (an error), stale (a missing

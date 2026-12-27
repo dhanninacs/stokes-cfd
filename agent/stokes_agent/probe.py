@@ -11,6 +11,7 @@ import os
 import platform
 import shutil
 import subprocess
+import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -24,7 +25,9 @@ TOOLS: tuple[str, ...] = (
     "cartesianMesh",
     "tetMesh",
     "pMesh",
+    "generateBoundaryLayers",
     "polyDualMesh",
+    "stokesmesh",
     "gmsh",
     "coupledSimpleFoam",
     "paraview",
@@ -63,7 +66,8 @@ def memory_bytes() -> int | None:
             return int(os.sysconf("SC_PAGE_SIZE")) * int(os.sysconf("SC_PHYS_PAGES"))
     except (ValueError, OSError):
         return None
-    if platform.system() == "Windows":
+    # sys.platform, not platform.system(): mypy checks this block only where it can run.
+    if sys.platform == "win32":
         import ctypes
 
         class MemoryStatus(ctypes.Structure):

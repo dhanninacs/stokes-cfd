@@ -247,8 +247,8 @@ def test_a_pressure_outlet_is_written_as_p_over_rho() -> None:
 @pytest.mark.parametrize(
     ("kind", "patch_type"),
     (
-        ("cyclic", "cyclic"),
         ("interface", "patch"),
+        ("interface", "mappedWall"),
     ),
 )
 def test_an_unsupported_kind_is_refused(kind: str, patch_type: str) -> None:
@@ -562,7 +562,7 @@ def test_the_dialect_and_basis() -> None:
     when the snapshot is identical."""
     assert DIALECT == "of14"
     assert WRITER_VERSION == "of14/3"
-    assert ENGINES == ("of14.incompressibleFluid", "gpu.simple")
+    assert ENGINES == ("of14.incompressibleFluid", "gpu.simple", "gpu.pimple")
     assert basis(duct()) == "of14/3:of14.incompressibleFluid:laminar"
 
 

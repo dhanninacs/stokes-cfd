@@ -65,6 +65,7 @@ import { arrangeFor } from "../treeToggle";
 import ResultsSection from "../ResultsSection";
 import { colourSummary, readFolds, writeFolds, type SectionId } from "../resultsSections";
 import { COLORMAPS, gradientCssFor } from "../../state/colormap";
+import { sliderFill } from "../../util/slider";
 
 function update(change: (live: ReturnType<typeof useStore.getState>["results"]) => ReturnType<typeof useStore.getState>["results"]): void {
   useStore.setState((s) => {
@@ -109,6 +110,7 @@ function LookSlider({ control, onCommit }: { control: Extract<LookControl, { kin
     <>
       <input
         type="range"
+            style={sliderFill(shown, control.min, control.max)}
         className="slider looks-slider"
         min={control.min}
         max={control.max}
@@ -395,7 +397,7 @@ export default function ResultsCard({ step }: { step: GuidedStep }) {
             title="Colour scale"
             open={folds.colour}
             onToggle={() => toggle("colour")}
-            summary={colourSummary(RANGE_MODE_WORDS[rangeMode], COLORMAPS[legend.map].label, legend.reverse, legend.bands, linesOn === true)}
+            summary={colourSummary(RANGE_MODE_WORDS[rangeMode], legend.auto ? "Auto map" : COLORMAPS[legend.map].label, legend.reverse, legend.bands, linesOn === true)}
             trailing={<span className="results-section-swatch" style={{ background: gradientCssFor(legend.map, legend.reverse, "to right") }} aria-hidden="true" />}
             ws="guided-section-colour"
           >
@@ -434,6 +436,7 @@ export default function ResultsCard({ step }: { step: GuidedStep }) {
                 <span className="looks-label">Map</span>
                 <ColormapPicker
                   map={legend.map}
+                  auto={legend.auto}
                   reverse={legend.reverse}
                   onMap={(id) => update((live) => setView(live, setMap(live.view, id)))}
                   onReverse={(on) => update((live) => setView(live, setReverse(live.view, on)))}

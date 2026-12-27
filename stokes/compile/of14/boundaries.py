@@ -29,6 +29,7 @@ from stokes.compile.snapshot import (
     SYMMETRY_PATCH_TYPE_NONPLANAR,
 )
 
+from .sliding import moving_slip, moving_wall
 from .time_functions import function1, scaled_vector, start_value, uniform_fixed_value
 from .zones import turning_wall
 
@@ -131,6 +132,8 @@ def _shaped_inlet(condition: PatchCondition, rho: float) -> Dict:
 def _wall_velocity(condition: PatchCondition) -> Dict:
     """A wall's `0/U`: still, sliding along itself, or turning. Both moving conditions remove the
     part of the velocity normal to each face, so no fluid crosses the wall."""
+    if condition.moves:
+        return moving_wall()
     if condition.mrf_zone is not None:
         return turning_wall(condition.mrf_zone)
     if condition.wall_velocity is not None:
@@ -278,7 +281,7 @@ def velocity_field(  # noqa: PLR0911 - one return per condition kind
     if kind in ("wall", "unassigned"):
         return _wall_velocity(condition)
     if kind == "slip_wall":
-        return Dict((Entry("type", Word("slip")),))
+        return moving_slip() if condition.moves else Dict((Entry("type", Word("slip")),))
     if kind in CONSTRAINT_KINDS:
         return Dict((Entry("type", Word(condition.patch_type)),))
     raise CompileUnsupported(
@@ -344,6 +347,7 @@ ALLOWED_PATCH_TYPES: dict[str, tuple[str, ...]] = {
     "wall": ("wall", "patch"),
     "slip_wall": ("wall", "patch"),
     "symmetry": (SYMMETRY_PATCH_TYPE, SYMMETRY_PATCH_TYPE_NONPLANAR),
+    "cyclic": ("cyclic",),
     # The 2D front/back (ADR-0031): the kind IS the patch type, set by the solve snapshot.
     "empty": ("empty",),
     "wedge": ("wedge",),

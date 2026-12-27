@@ -184,6 +184,10 @@ export default function HostsSection() {
                 placeholder={placeholder}
                 spellCheck={false}
                 onChange={(e) => setDraft({ ...draft, [field]: e.target.value })}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void add();
+                  if (e.key === "Escape") setDraft(null);
+                }}
               />
             </label>
           ))}

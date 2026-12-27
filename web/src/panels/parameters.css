@@ -1,0 +1,215 @@
+/* The Parameters window: a card of the right slot. Dense rows, one line each until opened. Tokens only. */
+.params {
+  display: flex;
+  min-height: 0;
+  /* Stops short of the view buttons and the axis gizmo at the bottom right, as the Fast mode card does. */
+  max-height: calc(100vh - 290px);
+  flex-direction: column;
+  font-size: 12.5px;
+}
+.params-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px 8px;
+}
+.params-state {
+  overflow: hidden;
+  min-width: 0;
+  padding-right: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.params-search {
+  padding: 0 12px 8px;
+  border-bottom: 1px solid var(--panel-border);
+}
+.params-search .field {
+  width: 100%;
+}
+.params-body {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  padding: 6px 12px 12px;
+  overflow-y: auto;
+}
+.params-hint {
+  margin: 4px 0 8px;
+  font-size: 11.5px;
+}
+.params-error {
+  margin: 8px 12px 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 11.5px;
+}
+.params-row {
+  margin: 0 -6px;
+  padding: 2px 6px;
+  border-radius: 7px;
+}
+.params-row.open {
+  margin-block: 4px;
+  background: var(--hover);
+}
+.params-line,
+.params-case {
+  display: grid;
+  align-items: center;
+  gap: 6px;
+}
+.params-line {
+  grid-template-columns: 14px minmax(0, 1fr) minmax(0, 1.25fr);
+}
+.params-case {
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) 24px;
+  padding: 2px 0 2px 18px;
+}
+.params-open,
+.params-group-head {
+  display: flex;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.params-open svg,
+.params-group-head svg {
+  transition: transform 120ms ease;
+}
+[aria-expanded="true"].params-open svg,
+[aria-expanded="true"].params-group-head svg {
+  transform: rotate(90deg);
+}
+/* The name reads as text and edits as a field. */
+.params-name {
+  min-width: 0;
+  height: 26px;
+  padding: 0 5px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  text-overflow: ellipsis;
+}
+.params-name:hover {
+  border-color: var(--panel-border);
+}
+.params-name:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+.params-value {
+  position: relative;
+  display: block;
+  min-width: 0;
+}
+.params-value .field {
+  width: 100%;
+  height: 26px;
+  padding: 0 40px 0 8px;
+  font-size: 12px;
+}
+.params-value .field[aria-invalid] {
+  border-color: var(--danger);
+}
+.params-unit {
+  position: absolute;
+  top: 0;
+  right: 8px;
+  overflow: hidden;
+  max-width: 34px;
+  font-size: 11px;
+  line-height: 26px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.params-comes {
+  margin: 1px 8px 3px;
+  font-size: 11px;
+  text-align: right;
+}
+.params-bad {
+  color: var(--danger);
+  text-align: left;
+}
+.params-more {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 2px 4px 20px;
+}
+.params-slider {
+  display: grid;
+  grid-template-columns: 1fr 52px;
+  align-items: center;
+  gap: 8px;
+}
+.params-slider output {
+  font-size: 11.5px;
+  text-align: right;
+}
+.params-uses {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  font-size: 11.5px;
+}
+.params-use {
+  overflow: hidden;
+  max-width: 100%;
+  padding: 1px 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  cursor: pointer;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.params-use:hover {
+  text-decoration: underline;
+}
+.params-remove {
+  align-self: flex-start;
+}
+.params-new {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr) 24px;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0 10px;
+}
+.params-new .field {
+  height: 26px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+.params-group {
+  padding: 4px 0;
+  border-top: 1px solid var(--panel-border);
+}
+.params-group-head {
+  width: 100%;
+  gap: 6px;
+  padding: 5px 0;
+  color: var(--text);
+  font-size: 12px;
+}
+.params-case-label {
+  overflow: hidden;
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.params :is(button, input):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}

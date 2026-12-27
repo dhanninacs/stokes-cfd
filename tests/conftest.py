@@ -2,12 +2,25 @@
 
 from __future__ import annotations
 
+import gc
+import importlib.util
 import os
+from collections.abc import Generator
 from pathlib import Path
 
 import pytest
 
 from stokes.api import Session
+from stokes.geometry.errors import CadUnavailable
+
+
+@pytest.fixture(autouse=True)
+def _gpu_memory_is_given_back(request: pytest.FixtureRequest) -> Generator[None]:
+    """A `gpu` test's device is freed by a garbage collection, not by `destroy()` alone (see
+    `FastRunner._run`): without one, a small GPU ran out of memory part-way through the suite."""
+    yield
+    if "gpu" in request.keywords:
+        gc.collect()
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -54,6 +67,48 @@ def velocity_parameter(session: Session) -> Session:
     session.execute("parameter.define", name="U_in", dimension="velocity", value="2 [m/s]")
     session.execute("parameter.define", name="rho", dimension="density", value="1.2 [kg/m**3]")
     return session
+
+
+#: Optional extras CI does not install (it runs `pip install -e ".[dev,agent]"`), by top module.
+OPTIONAL_EXTRAS = {"OCP": "cad", "vtkmodules": "extract"}
+
+
+def _needed_extra(error: BaseException) -> str | None:
+    """The top module of an optional extra that ``error`` says is missing, if it is."""
+    if isinstance(error, CadUnavailable):
+        return "OCP"
+    if isinstance(error, ModuleNotFoundError) and error.name:
+        top = error.name.split(".")[0]
+        return top if top in OPTIONAL_EXTRAS else None
+    return None
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport(
+    item: pytest.Item, call: pytest.CallInfo[None]
+) -> Generator[None, pytest.TestReport, pytest.TestReport]:
+    """A test that fails only because an optional extra is not installed is SKIPPED, as
+    ``pytest.importorskip`` would make it, naming the extra.
+
+    **Why a hook** (2026-12-22): CI installs no `cad` or `extract` extra, and while mypy kept CI
+    red for weeks 156 tests came to need one without skipping - most through
+    ``tools.e2e_support.duct_project``, whose ``operation.create`` raises :class:`CadUnavailable`.
+    Fifty files skip by hand; this does the same for the rest at the one place the error
+    surfaces. It acts **only when the module truly cannot be imported here**, so on a computer with
+    the extras every such test runs and fails as before. A test whose extra is missing one step
+    removed (the demo built without parts, a VTK thread) cannot be recognised from its error and
+    still calls ``pytest.importorskip`` itself.
+    """
+    report = yield
+    if not report.failed or call.excinfo is None:
+        return report
+    module = _needed_extra(call.excinfo.value)
+    if module is None or importlib.util.find_spec(module) is not None:
+        return report
+    report.outcome = "skipped"
+    reason = f"Skipped: needs the {OPTIONAL_EXTRAS[module]!r} extra ({module} is not installed)"
+    report.longrepr = (str(item.path), item.location[1] or 0, reason)
+    return report
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
