@@ -1,0 +1,193 @@
+---
+layout: default
+wide: true
+title: "StokesMesh: a free, fast mesher for OpenFOAM"
+description: StokesMesh turns an STL or CAD surface into hexcore, polyhedral or tetrahedral meshes with boundary layers for OpenFOAM 14. Pictures, benchmarks and limits.
+permalink: /stokesmesh/
+image: /images/stokesmesh/social.jpg
+script: mesh-view
+---
+<section class="page-head">
+  <h1>Meshes for OpenFOAM, in&nbsp;seconds.</h1>
+  <p class="lede">StokesMesh fills the space in or around your part with cells: cubes, polyhedra or tetrahedra, with
+  boundary layers on the walls. It uses every core you have, and it tells you what is wrong with a mesh and&nbsp;where.</p>
+  <p class="cta"><a class="button" href="https://github.com/dhanninacs/foamWin/releases/latest/download/OF14-win-setup.exe" data-track="stokesmesh_download" data-track-label="FoamWin installer (StokesMesh page)">Get it for Windows</a>
+  <a class="more" href="https://github.com/dhanninacs/StokesMesh" data-track="out_stokesmesh_source_hero" data-track-label="StokesMesh source (page)">Source on GitHub, for Linux&nbsp;too</a></p>
+  <p class="small">Free and open source under the GPLv3. On Windows it comes inside
+  <a href="{{ '/foamwin/' | relative_url }}">FoamWin</a>. It began as a fork of cfMesh, and its new parts are written in&nbsp;Rust.</p>
+</section>
+
+<figure class="wide-pic">
+  <img src="{{ '/images/stokesmesh/propeller.webp' | relative_url }}" width="2000" height="1050" fetchpriority="high" alt="A cut through the mesh round a three-bladed propeller and its shaft: large cubes far away, smaller cubes closer in, and polyhedra against the blades">
+  <figcaption>The mesh round a propeller, cut open: 134,998 cells. Every cell is drawn as it is in the file. Pale cells are
+  cubes, pink ones join sizes and shapes, and red ones are the boundary&nbsp;layers.</figcaption>
+</figure>
+
+<dl class="figures">
+  <div><dt>to fill a pipe with 50&nbsp;million cells, on a 24-core desktop</dt><dd>110&nbsp;s</dd></div>
+  <div><dt>to check 23&nbsp;million cells, where OpenFOAM’s own checkMesh took 79&nbsp;minutes</dt><dd>2.9&nbsp;s</dd></div>
+  <div><dt>of a CPU cooler’s metal covered by all five layers, down to gaps of 0.9&nbsp;mm</dt><dd>99.5&nbsp;%</dd></div>
+</dl>
+
+<section class="plain" id="cells">
+  <h2>One bend, five kinds of&nbsp;mesh.</h2>
+  <p>The same pipe with the same cell size and five layers on the wall. Pick by what the flow&nbsp;needs.</p>
+  <ul class="kinds">
+    <li><img src="{{ '/images/stokesmesh/bend-poly-hexcore.webp' | relative_url }}" width="900" height="760" loading="lazy" alt="Pipe bend cut open: cubes in the middle, polyhedra round them, layers on the wall">
+      <h3>Cubes and polyhedra</h3><p>24,011 cells. Few cells in open space, and a close fit at the&nbsp;wall.</p></li>
+    <li><img src="{{ '/images/stokesmesh/bend-polyhedra.webp' | relative_url }}" width="900" height="760" loading="lazy" alt="Pipe bend filled with polyhedra, with layers on the wall">
+      <h3>Polyhedra</h3><p>23,567 cells. Matched the exact friction of a slow pipe flow to 0.1&nbsp;%.</p></li>
+    <li><img src="{{ '/images/stokesmesh/bend-hexcore.webp' | relative_url }}" width="900" height="760" loading="lazy" alt="Pipe bend with cubes in the middle and tetrahedra round them">
+      <h3>Cubes and tetrahedra</h3><p>57,781 cells. Made faster than the polyhedra, and heavier to&nbsp;solve.</p></li>
+    <li><img src="{{ '/images/stokesmesh/bend-tetrahedra.webp' | relative_url }}" width="900" height="760" loading="lazy" alt="Pipe bend filled with tetrahedra, with layers on the wall">
+      <h3>Tetrahedra</h3><p>66,702 cells. The quickest fill. Friction in the same pipe read 9 to 11&nbsp;% high.</p></li>
+    <li><img src="{{ '/images/stokesmesh/bend-cart.webp' | relative_url }}" width="900" height="760" loading="lazy" alt="Pipe bend filled with rows of cubes bent to fit the wall">
+      <h3>Cubes bent to the wall</h3><p>22,480 cells. cfMesh’s own way, faster and kept sharp at the&nbsp;edges.</p></li>
+  </ul>
+  <p>There are swept, structured-block and flat 2D meshes&nbsp;too.</p>
+</section>
+
+<section class="view" id="look">
+  <div class="view-in">
+  <h2>Look inside&nbsp;two.</h2>
+  <p>A flat cut between the fins of a CPU cooler, 10&nbsp;mm above the board. The red line is the metal. Every mesher was asked for
+  the same cells and the same five layers. Drag either side and both&nbsp;move.</p>
+  <div data-meshview="{{ '/assets/cooler-slices.json' | relative_url }}">
+    <div class="pick" role="group" aria-label="Place">
+      <button type="button" disabled data-at="14.6,-.65,1.7" aria-pressed="true">End of a gap</button>
+      <button type="button" disabled data-at="16,1,5.2" aria-pressed="false">Two gaps</button>
+      <button type="button" disabled data-at="19.5,2,5.2" aria-pressed="false">Along the fins</button>
+      <button type="button" disabled data-at="18,1.6,9.6" aria-pressed="false">All of it</button>
+      <button type="button" disabled data-zoom=".6">Zoom in</button>
+      <button type="button" disabled data-zoom="1.667">Zoom out</button>
+    </div>
+    <div class="sides">
+      <div><select disabled data-first="snap1" aria-label="Left mesh"><option>snappyHexMesh, usual settings</option></select>
+        <canvas tabindex="0" role="img" aria-label="Cut through the left mesh. Arrow keys move, plus and minus zoom."></canvas><p class="small" data-note></p></div>
+      <div><select disabled data-first="poly-hexcore" aria-label="Right mesh"><option>StokesMesh fill, cubes and polyhedra</option></select>
+        <canvas tabindex="0" role="img" aria-label="Cut through the right mesh. Arrow keys move, plus and minus zoom."></canvas><p class="small" data-note></p></div>
+    </div>
+    <p data-failed hidden>The meshes did not load. <a href="{{ '/blog/cpu-cooler-boundary-layers.html' | relative_url }}">The write-up</a> has them as pictures.</p>
+    <noscript><p>The viewer needs JavaScript. <a href="{{ '/blog/cpu-cooler-boundary-layers.html' | relative_url }}">The write-up</a> has the meshes as pictures.</p></noscript>
+  </div>
+  </div>
+</section>
+
+<section class="plain" id="benchmarks">
+  <h2>Benchmarks.</h2>
+  <h3>The cooler above, eight&nbsp;ways.</h3>
+  <p>72&nbsp;mm across, 44 curved fins. Asked for: 0.3&nbsp;mm cells on the metal and five layers from 0.04&nbsp;mm.</p>
+  <div class="sheet" tabindex="0" role="region" aria-label="CPU cooler, eight meshes"><table>
+    <thead><tr><th>Mesher</th><th>checkMesh rules</th><th class="n">Cells</th><th class="n">Time</th><th class="n">Metal with all 5 layers</th><th class="n">The same, in the gaps</th></tr></thead>
+    <tbody>
+      <tr><th>StokesMesh, cubes and polyhedra</th><td>passes</td><td class="n">3.46 M</td><td class="n">111 s</td><td class="n">99.5 %</td><td class="n">99.3 %</td></tr>
+      <tr><th>StokesMesh, polyhedra</th><td>passes</td><td class="n">3.32 M</td><td class="n">85 s</td><td class="n">99.5 %</td><td class="n">99.3 %</td></tr>
+      <tr><th>StokesMesh, cubes and tetrahedra</th><td>passes</td><td class="n">8.59 M</td><td class="n">66 s</td><td class="n">99.2 %</td><td class="n">98.0 %</td></tr>
+      <tr><th>StokesMesh, tetrahedra</th><td>passes</td><td class="n">9.82 M</td><td class="n">47 s</td><td class="n">99.2 %</td><td class="n">98.0 %</td></tr>
+      <tr><th>StokesMesh <code>cartesianMesh</code></th><td>passes</td><td class="n">3.95 M</td><td class="n">111 s</td><td class="n">95.7 %</td><td class="n">88.9 %</td></tr>
+      <tr><th><code>snappyHexMesh</code>, easier layer settings</th><td>passes</td><td class="n">2.93 M</td><td class="n">224 s</td><td class="n">73.6 %</td><td class="n">64.6 %</td></tr>
+      <tr><th><code>snappyHexMesh</code>, usual settings</th><td>passes</td><td class="n">2.88 M</td><td class="n">310 s</td><td class="n">70.8 %</td><td class="n">62.2 %</td></tr>
+      <tr><th>cfMesh <code>cartesianMesh</code></th><td class="slow">17 faces inside out</td><td class="n">3.95 M</td><td class="n">277 to 306 s</td><td class="n">98.3 %</td><td class="n">99.0 %</td></tr>
+    </tbody>
+  </table></div>
+  <p class="small">Up to 8 cores of an Intel i9-13900, 27&nbsp;December 2026. One made-up part and one set of sizes, measured by us and checked by nobody
+  else yet. cfMesh is the cfMesh-OpenFOAM13 fork, and its layers came out 0.22&nbsp;mm thick instead of 0.30. Someone who knows
+  snappyHexMesh or cfMesh well may get more from them.
+  <a href="{{ '/blog/cpu-cooler-boundary-layers.html' | relative_url }}">The whole story</a>, with two more meshes and an air&nbsp;flow.</p>
+</section>
+<section class="gpu" style="margin-top:44px">
+  <h2>Fifty million&nbsp;cells.</h2>
+  <dl class="race" style="--max:441; --room:10.5em">
+    <div style="--s:23"><dt>Structured blocks, a square duct, 49.8 million</dt><dd><i></i><b>23 s</b></dd></div>
+    <div style="--s:110"><dt>Tetrahedra, <code>tetMesh</code>, 49.8 million</dt><dd><i></i><b>110 s</b></dd></div>
+    <div style="--s:441"><dt>Cubes bent to the wall, <code>cartesianMesh</code>, 52.5 million</dt><dd><i></i><b>441 s</b></dd></div>
+  </dl>
+  <p class="small">A duct, a pipe and the air round a ball, without layers, on an i9-13900 with 128&nbsp;GB. The largest needed 46&nbsp;GB. All three pass
+  the mesh check. More than eight threads bring almost nothing. OpenFOAM’s <code>checkMesh</code> was timed with other work running, so
+  alone it is somewhat faster. <a href="https://github.com/dhanninacs/StokesMesh/blob/main/docs/SCALING.md">All sizes</a>.</p>
+</section>
+<section class="plain">
+  <h3>A body in a large box of&nbsp;air.</h3>
+  <p>About 3.9&nbsp;million cells round a ball, on a small four-core Intel&nbsp;N95.</p>
+  <div class="sheet" tabindex="0" role="region" aria-label="Open flow round a ball"><table>
+    <thead><tr><th>Mesh</th><th class="n">Cells</th><th class="n">Time</th><th class="n">Slant between cells, mean</th><th class="n">Worst</th></tr></thead>
+    <tbody>
+      <tr><th>Cubes and tetrahedra</th><td class="n">3.87 M</td><td class="n">24 s</td><td class="n">7.5°</td><td class="n">65°</td></tr>
+      <tr><th>Cubes and polyhedra</th><td class="n">3.96 M</td><td class="n">36 s</td><td class="n">3.9°</td><td class="n">58°</td></tr>
+      <tr><th><code>cartesianMesh</code></th><td class="n">3.89 M</td><td class="n">137 s</td><td class="n">2.8°</td><td class="n">22°</td></tr>
+    </tbody>
+  </table></div>
+  <p class="small">Slant is OpenFOAM’s non-orthogonality; lower is better. The slowest of the three has the squarest&nbsp;cells.</p>
+</section>
+
+<section class="plain" id="place">
+  <h2>Mesh a wing once. Turn it as often as you&nbsp;like.</h2>
+  <p>Give a body its own fine mesh, then place it in the flow’s mesh at any angle. StokesMesh cuts the hole and joins the two. The
+  result is one ordinary mesh, so any OpenFOAM solver can use&nbsp;it.</p>
+  <div class="two-pics">
+    <figure><img src="{{ '/images/stokesmesh/wing-0.webp' | relative_url }}" width="1100" height="720" loading="lazy" alt="Cut through the mesh round a wing section lying level in a tunnel"><figcaption>Level</figcaption></figure>
+    <figure><img src="{{ '/images/stokesmesh/wing-14.webp' | relative_url }}" width="1100" height="720" loading="lazy" alt="The same wing and its cells, turned by 14 degrees in the same tunnel"><figcaption>Turned by 14°, with the same cells round&nbsp;it</figcaption></figure>
+  </div>
+  <p class="small">New in FoamWin win.24. For a ball at Reynolds number 10, drag was 4.446 placed and 4.470 with the ball meshed as part of the
+  tunnel. Nothing moves while the solver&nbsp;runs.</p>
+</section>
+
+<section class="plain" id="more">
+  <h2>Water and metal, one set of&nbsp;faces.</h2>
+  <figure><img src="{{ '/images/stokesmesh/block.webp' | relative_url }}" width="1500" height="900" loading="lazy" style="border-radius:10px" alt="A metal block cut open to show a U-shaped water channel; the cells of the two meet face to face"></figure>
+  <p style="margin-top:22px">Bodies that touch can share their walls exactly, for heat that passes from one to the other. Each keeps its own name, and the
+  flow gets its own&nbsp;layers.</p>
+
+  <h3 style="margin-top:56px">It also</h3>
+  <ul class="does">
+    <li><b>cleans a bad STL</b> by size: open holes, cracks, loose pieces and sliver&nbsp;faces</li>
+    <li><b>makes the first layer as high as you ask</b>, so y+ lands where you want&nbsp;it</li>
+    <li><b>names what is wrong</b>: the worst cells, where they are, which wall they are near and what to&nbsp;try</li>
+    <li><b>mends one place</b> and leaves the rest of the mesh&nbsp;alone</li>
+    <li><b>writes</b> OpenFOAM, Fluent, CGNS and SU2&nbsp;files</li>
+    <li><b>works with AI agents</b>: every command can answer in JSON, and FoamWin brings a&nbsp;<a href="https://github.com/dhanninacs/foamWin/tree/main/skills/foamwin-meshing">meshing&nbsp;skill</a></li>
+  </ul>
+</section>
+
+<section class="plain" id="start">
+  <h2>Three&nbsp;commands.</h2>
+  <p>Install <a href="{{ '/foamwin/' | relative_url }}">FoamWin</a>, open its shell, and give StokesMesh a closed STL in&nbsp;metres:</p>
+<pre tabindex="0" style="background:var(--celadon)"><code>stokesmesh surface-remesh part.stl -o surface.stl --length 0.002
+stokesmesh fill case --surface surface.stl --with poly-hexcore --walls wall --layers 5 --first 0.0002
+stokesmesh advise case</code></pre>
+  <p>On Linux, build it from <a href="https://github.com/dhanninacs/StokesMesh">source</a> against OpenFOAM&nbsp;14. The
+  fills use <a href="https://gmsh.info">Gmsh</a> for their first tetrahedra; FoamWin includes&nbsp;it.</p>
+</section>
+
+<section class="plain" id="limits">
+  <h2>What it can’t do&nbsp;yet.</h2>
+  <ul style="padding-left:1.2em; max-width:44em">
+    <li>Blade passages can keep a bad face or two. One of 5.8&nbsp;million was left on the Rotor&nbsp;37 compressor test case.</li>
+    <li>Thin walls need about four cells across. Coarser than that, a lattice loses detail.</li>
+    <li><code>cartesianMesh</code> can hang over MPI on five processes or more. Use&nbsp;threads.</li>
+    <li>Passing the check does not make a mesh fine enough. Solve on a second, finer one before you trust a&nbsp;number.</li>
+  </ul>
+</section>
+
+<section class="plain" id="links">
+  <h2>Links.</h2>
+  <div class="links">
+    <div><h3>Get it</h3><ul>
+      <li><a href="{{ '/foamwin/' | relative_url }}">FoamWin for Windows</a></li>
+      <li><a href="https://github.com/dhanninacs/StokesMesh">Source code</a></li>
+      <li><a href="https://github.com/dhanninacs/StokesMesh/issues">Report a problem</a></li>
+    </ul></div>
+    <div><h3>Use it</h3><ul>
+      <li><a href="https://github.com/dhanninacs/StokesMesh/blob/main/docs/FILLING.md">Filling from a surface mesh</a></li>
+      <li><a href="https://github.com/dhanninacs/StokesMesh/blob/main/docs/SETTINGS.md">Every setting</a></li>
+      <li><a href="https://github.com/dhanninacs/StokesMesh/blob/main/docs/FOR-AGENTS.md">For AI agents</a></li>
+    </ul></div>
+    <div><h3>Behind it</h3><ul>
+      <li><a href="{{ '/blog/cpu-cooler-boundary-layers.html' | relative_url }}">Ten ways to mesh a CPU cooler</a></li>
+      <li><a href="https://github.com/dhanninacs/StokesMesh/blob/main/docs/COMPARISONS.md">Comparisons, with their limits</a></li>
+      <li><a href="https://github.com/dhanninacs/StokesMesh/blob/main/docs/SCALING.md">Timings by size</a></li>
+    </ul></div>
+  </div>
+  <p class="small" style="margin-top:40px; max-width:62ch">StokesMesh builds on cfMesh by Franjo Juretić and Creative Fields, and on Mitchell Stolk’s port of it to
+  OpenFOAM&nbsp;13. Neither has approved or endorsed it, and it is not their commercial&nbsp;product.</p>
+</section>
