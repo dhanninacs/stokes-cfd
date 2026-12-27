@@ -204,7 +204,7 @@ python tools/check_forbidden_imports.py
 python tools/check_ip.py
 python tools/check_no_foam_content.py
 python tools/audit_licenses.py
-pip-audit
+python tools/audit_vulnerabilities.py           # pip-audit, with the exceptions of ADR-0067
 
 # budgets
 pytest -q -m perf

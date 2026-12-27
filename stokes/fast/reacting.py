@@ -335,7 +335,7 @@ def _lookup(
     fy = y - k
     lo = table[k, i] * (1.0 - fx) + table[k, i + 1] * fx
     hi = table[k + 1, i] * (1.0 - fx) + table[k + 1, i + 1] * fx
-    return lo * (1.0 - fy) + hi * fy
+    return np.asarray(lo * (1.0 - fy) + hi * fy, dtype=np.float64)
 
 
 def subgrid_variance(
