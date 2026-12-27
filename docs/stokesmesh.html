@@ -70,6 +70,8 @@ script: mesh-view
     <p data-failed hidden>The meshes did not load. <a href="{{ '/blog/cpu-cooler-boundary-layers.html' | relative_url }}">The write-up</a> has them as pictures.</p>
     <noscript><p>The viewer needs JavaScript. <a href="{{ '/blog/cpu-cooler-boundary-layers.html' | relative_url }}">The write-up</a> has the meshes as pictures.</p></noscript>
   </div>
+  <p style="margin-top:26px">The same works for results: <a href="{{ '/view/ball-on-two-meshes.html' | relative_url }}" data-track="view_ball" data-track-label="Flow on two meshes">one flow solved on two meshes</a>, with the speed under your
+  pointer on both. Stokes wrote that page. Drag is 4.505 on the filled mesh and 4.470 on the&nbsp;other.</p>
   </div>
 </section>
 
@@ -153,7 +155,7 @@ script: mesh-view
   <h2>Three&nbsp;commands.</h2>
   <p>Install <a href="{{ '/foamwin/' | relative_url }}">FoamWin</a>, open its shell, and give StokesMesh a closed STL in&nbsp;metres:</p>
 <pre tabindex="0" style="background:var(--celadon)"><code>stokesmesh surface-remesh part.stl -o surface.stl --length 0.002
-stokesmesh fill case --surface surface.stl --with poly-hexcore --walls wall --layers 5 --first 0.0002
+stokesmesh fill case --surface surface.stl --with poly-hexcore --walls wall --layers 5 --first 0.0003
 stokesmesh advise case</code></pre>
   <p>On Linux, build it from <a href="https://github.com/dhanninacs/StokesMesh">source</a> against OpenFOAM&nbsp;14. The
   fills use <a href="https://gmsh.info">Gmsh</a> for their first tetrahedra; FoamWin includes&nbsp;it.</p>
