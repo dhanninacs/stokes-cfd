@@ -38,6 +38,7 @@ PySide6_Pdf = "LGPL-3.0; as PySide6"
 PySide6_WebEngine = "LGPL-3.0; as PySide6"
 shiboken6 = "LGPL-3.0; as PySide6"
 moocore = "LGPL-2.1-or-later; unmodified; CFFI extension (_libmoocore) loaded dynamically and replaceable, C sources ship in the wheel; required by pymoo >= 0.6.1.6 (0.6.1.5 does not need it), so only in the optional explore extra; notices and source offer as PySide6 (docs/04 section 4); verified 2026-10-02 from the package metadata (signed off 2026-10-03 under the conditions of docs/04 section 4; see the explore rows of docs/engineering/dependencies.md)"
+cadquery-ocp = "Apache-2.0 for the bindings; the Open CASCADE kernel inside is LGPL-2.1 with the Open CASCADE exception: unmodified, loaded dynamically, notice shipped (docs/04 sections 2 and 4). The same package and terms as before: 8.0.1.2.0 (2026-12-26) is the first to name the kernel's licence in its metadata"
 
 # Packages whose metadata reports UNKNOWN or an unparseable string; licence verified by hand.
 [verified]

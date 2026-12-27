@@ -108,6 +108,7 @@ Changelog; versions follow semantic versioning.
 - **Fast mode in WSL.** `STOKES_FAST_ALLOW_NONCONFORMANT=1` lets Fast mode use the GPU through Mesa's Dozen (Vulkan on Direct3D 12), the only Vulkan route to the GPU in WSL, which wgpu hides as non-conformant. Off by default; how to build Dozen is in `docs/INSTALL-LINUX.md`.
 
 ### Fixed
+- **y+, wall shear stress and wall heat flux in Results are read from the cells on the wall.** They came from gradients smoothed over several cells. On curved walls with thin layers y+ could read about 20 where it was near 1, shear stress up to a third low on coarse wall cells, and heat flux 12 to 101 % low on four heated pipes; the heat flux is now within 1 % of OpenFOAM's own there. **Read these three again for earlier runs.** Pressure drops, stream heat and the heat balance are not affected.
 - **The Residuals page opened from the tree shows the last run's curves**; after reopening a project it said "No run yet".
 - **Heat in Boussinesq flows:** the air carried 1.29 times its heat. Earlier Boussinesq runs read as out of date; run them again.
 - **A solid's heated or cooled outer wall** in a case of several regions was solved as insulated. Run such cases again.

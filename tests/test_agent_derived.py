@@ -5,6 +5,8 @@ VTK (skipped without VTK)."""
 
 from __future__ import annotations
 
+import dataclasses
+import time
 from pathlib import Path
 
 import numpy as np
@@ -45,14 +47,17 @@ def test_the_wall_shear_of_a_linear_profile_and_its_y_plus() -> None:
     nu, a, h = 1.5e-5, 40.0, 0.002
     wall = plate(4, flip=True)
     n = wall.positions.shape[0]
-    centres = wall.positions + np.array([0.0, 0.0, h / 2])
+    # One cell on every triangle
+    corners = wall.triangles.astype(np.int64)
+    middles = wall.positions[corners].mean(axis=1) + np.array([0.0, 0.0, h / 2])
+    cells = derived.WallCells(corners.ravel(), np.repeat(np.arange(len(corners)), 3), middles)
     out = derived.wall_fields(
         wall.positions,
         wall.triangles,
         gradient([[0, 0, a], [0, 0, 0], [0, 0, 0]], n),
         nu,
         None,
-        centres,
+        cells,
     )
     assert out["wallShearStress_mag"] == pytest.approx(np.full(n, nu * a), rel=1e-5)
     assert out["wallShearStress"][:, 0] == pytest.approx(np.full(n, nu * a), rel=1e-5)
@@ -64,7 +69,7 @@ def test_the_wall_shear_of_a_linear_profile_and_its_y_plus() -> None:
         gradient([[0, 0, a], [0, 0, 0], [0, 0, 0]], n),
         nu,
         np.full(n, nu),
-        centres,
+        cells,
         density=2.0,
     )
     assert turbulent["wallShearStress_mag"] == pytest.approx(np.full(n, 2 * 2 * nu * a), rel=1e-5)
@@ -142,3 +147,118 @@ def test_the_conductivity_is_c_mu_over_pr(tmp_path: Path) -> None:
     assert derived.read_conductivity(tmp_path) == (None, pytest.approx(1005))
     props.write_text("nu 1e-5;")
     assert derived.read_conductivity(tmp_path) == (None, None)
+
+
+def nearest_by_hand(cloud: np.ndarray, queries: np.ndarray) -> np.ndarray:
+    """The smallest distance from each query to the cloud, every pair compared."""
+    return np.array([np.sqrt(((cloud - q) ** 2).sum(axis=1).min()) for q in queries])
+
+
+def test_nearest_points_is_exact_with_strays_far_outside() -> None:
+    """A degenerate cell's centre can lie a kilometre from its mesh: still the exact answer, for a
+    query in the mesh and for one whose nearest point is a stray."""
+    pytest.importorskip("vtkmodules")
+    rng = np.random.default_rng(3)
+    cloud = rng.uniform(-1.0, 1.0, (5000, 3))
+    strays = np.array([[-435.0, -1014.0, -1555.0], [71.0, 32.0, 56.0], [6.0, 0.0, 0.0]])
+    cloud[[7, 1900, 4999]] = strays
+    queries = np.concatenate([rng.uniform(-1.2, 1.2, (100, 3)), strays * 0.9, strays])
+    found = derived.nearest_points(cloud, queries)
+    distance = np.linalg.norm(cloud[found] - queries, axis=1)
+    assert distance == pytest.approx(nearest_by_hand(cloud, queries), abs=1e-12)
+    assert found[-3:].tolist() == [7, 1900, 4999]
+
+
+@pytest.mark.parametrize("count", [1, 2, 3, 60])
+def test_nearest_points_on_small_flat_and_repeated_clouds(count: int) -> None:
+    pytest.importorskip("vtkmodules")
+    rng = np.random.default_rng(count)
+    flat = rng.uniform(0.0, 1.0, (count, 3))
+    flat[:, 2] = 0.0
+    queries = rng.uniform(-1.0, 2.0, (20, 3))
+    for cloud in (flat, np.repeat(flat[:1], count, axis=0)):
+        found = derived.nearest_points(cloud, queries)
+        distance = np.linalg.norm(cloud[found] - queries, axis=1)
+        assert distance == pytest.approx(nearest_by_hand(cloud, queries), abs=1e-12)
+
+
+def test_nearest_points_never_answers_a_point_that_is_not_finite() -> None:
+    pytest.importorskip("vtkmodules")
+    cloud = np.array([[np.nan, 0.0, 0.0], [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]])
+    queries = np.array([[0.1, 0.0, 0.0], [0.8, 0.0, 0.0]])
+    assert derived.nearest_points(cloud, queries).tolist() == [1, 2]
+
+
+def test_a_few_stray_centres_do_not_slow_the_search() -> None:
+    """The strays stretched the locator's equal bins until the whole mesh shared one, and a run's
+    read-back passed its time limit. A generous limit: about 0.2 s when right, half a minute when
+    every query walks the whole cloud."""
+    pytest.importorskip("vtkmodules")
+    rng = np.random.default_rng(5)
+    cloud = rng.uniform(-1.0, 1.0, (200_000, 3))
+    cloud[:5] = rng.uniform(-2000.0, 2000.0, (5, 3))
+    queries = rng.uniform(-1.0, 1.0, (20_000, 3))
+    started = time.perf_counter()
+    derived.nearest_points(cloud, queries)
+    assert time.perf_counter() - started < 8.0
+
+
+def test_y_plus_is_that_of_the_cells_on_the_wall() -> None:
+    """Six thin layers in a pipe, under cells 2 mm wide: the centre nearest to a wall point is
+    several layers up, and the wall itself bulges by more than the first layer's height."""
+    pytest.importorskip("vtkmodules")
+    from vtkmodules.util.numpy_support import numpy_to_vtk
+    from vtkmodules.vtkCommonCore import vtkPoints
+    from vtkmodules.vtkCommonDataModel import VTK_HEXAHEDRON, vtkUnstructuredGrid
+
+    first, radius = 1e-5, 0.01
+    heights = np.concatenate([[0.0], np.cumsum(first * 1.3 ** np.arange(6))])
+    n, m = 5, heights.size
+    grid = [
+        ((radius - z) * np.cos(0.2 * i), (radius - z) * np.sin(0.2 * i), 0.002 * j)
+        for z in heights
+        for j in range(n)
+        for i in range(n)
+    ]
+    points = vtkPoints()
+    points.SetData(numpy_to_vtk(np.array(grid, dtype=np.float64), deep=True))
+    mesh = vtkUnstructuredGrid()
+    mesh.SetPoints(points)
+    for k in range(m - 1):
+        for j in range(n - 1):
+            for i in range(n - 1):
+                low = [k * n * n + (j + b) * n + i + a for a, b in ((0, 0), (1, 0), (1, 1), (0, 1))]
+                mesh.InsertNextCell(VTK_HEXAHEDRON, 8, [*low, *(p + n * n for p in low)])
+    wall = np.array(grid[: n * n])
+    inward = -wall * [1, 1, 0] / radius
+    speed = numpy_to_vtk(np.tile([0.0, 0.0, 2.0], (mesh.GetNumberOfCells(), 1)), deep=True)
+    speed.SetName("U")
+    mesh.GetCellData().AddArray(speed)
+    standing = derived.cells_on_wall(mesh, np.arange(n * n))
+    assert standing.middles.shape[0] == (n - 1) ** 2, "the cells of the first layer and no others"
+    assert np.bincount(standing.rows).max() == 4, "four of them at an inner point"
+    height, slope = derived.wall_distance(wall, inward, standing)
+    assert height == pytest.approx(np.full(n * n, first / 2), rel=0.01)
+    assert slope is not None
+    assert slope[:, 2] == pytest.approx(np.full(n * n, 2.0 / (first / 2)), rel=0.01)
+    # The same for heat: 2 K over half a layer, whatever the gradient smoothed over the points says.
+    assert standing.temperature is None
+    warm = dataclasses.replace(standing, temperature=np.full((n - 1) ** 2, 302.0))
+    faces = [
+        (a, b, c)
+        for j in range(n - 1)
+        for i in range(n - 1)
+        for p in (j * n + i,)
+        for a, b, c in ((p, p + 1, p + n + 1), (p, p + n + 1, p + n))
+    ]
+    wrong = np.zeros((n * n, 3))
+    flux = derived.wall_heat_flux(
+        wall, np.array(faces), wrong, 0.6, 4180.0, None, warm, np.full(n * n, 300.0)
+    )
+    assert np.abs(flux) == pytest.approx(np.full(n * n, 0.6 * 2.0 / (first / 2)), rel=0.02)
+    smooth = derived.wall_heat_flux(wall, np.array(faces), wrong, 0.6, 4180.0, None)
+    assert smooth == pytest.approx(np.zeros(n * n), abs=1e-6)
+    # A wall that moves with the fluid feels nothing of it.
+    same = np.tile([0.0, 0.0, 2.0], (n * n, 1))
+    _height, still = derived.wall_distance(wall, inward, standing, same)
+    assert still == pytest.approx(np.zeros((n * n, 3)), abs=1e-6)
