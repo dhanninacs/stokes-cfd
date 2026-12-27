@@ -1367,7 +1367,6 @@ def _add_wall_fields(
         kinds = _patch_types(case_dir)
         grad_t = derived.scalar_gradient(mesh, "T") if engine == ENERGY_ENGINE else None
         conductivity = derived.read_conductivity(case_dir) if grad_t is not None else (None, None)
-        centres: np.ndarray | None = None
         for patch in patches:
             index = derived.match_points(volume_points, patch["points"], max(span, 1e-12) * 1e-6)
             if index is None:
@@ -1381,8 +1380,7 @@ def _add_wall_fields(
                 continue
             if engine == ENERGY_ENGINE and rho is None:
                 continue
-            if centres is None:
-                centres = derived.cell_centres(mesh)
+            standing = derived.cells_on_wall(mesh, index)
             if engine == ENERGY_ENGINE and grad_t is not None and conductivity[0] is not None:
                 alphat = found.get("alphat")
                 found["wallHeatFlux"] = derived.wall_heat_flux(
@@ -1392,6 +1390,8 @@ def _add_wall_fields(
                     conductivity[0],
                     conductivity[1] or 0.0,
                     None if alphat is None else np.asarray(alphat).reshape(-1),
+                    standing,
+                    None if found.get("T") is None else np.asarray(found["T"]).reshape(-1),
                 )
             nut = found.get("nut")
             wall = derived.wall_fields(
@@ -1400,8 +1400,9 @@ def _add_wall_fields(
                 grad[index],
                 nu,
                 None if nut is None else np.asarray(nut).reshape(-1),
-                centres,
+                standing,
                 rho if engine == ENERGY_ENGINE else None,
+                None if found.get("U") is None else np.asarray(found["U"]).reshape(-1, 3),
             )
             found.update(wall)
     except Exception:

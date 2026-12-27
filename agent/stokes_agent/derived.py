@@ -29,8 +29,9 @@ rather than given a guessed density.
 
 **Nothing is invented**: a field these need and the case lacks (no `U`, no viscosity) means the
 derived field is absent, not zero. numpy and VTK only, imported where used (the agent may not
-import scipy): VTK's static point locator finds nearest points, and a boundary point is matched to
-its mesh point exactly, by its coordinates.
+import scipy): VTK's static point locator finds nearest points, those far outside the rest searched
+apart (`nearest_points`), and a boundary point is matched to its mesh point exactly, by its
+coordinates.
 """
 
 # ruff: noqa: RUF002 - the docstring writes the physics in its own symbols.
@@ -40,6 +41,7 @@ from __future__ import annotations
 import math
 import re
 from collections import OrderedDict
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -223,14 +225,28 @@ def wall_heat_flux(
     conductivity: float,
     specific_heat: float,
     alphat: np.ndarray | None,
+    standing: WallCells | None = None,
+    wall_temperature: np.ndarray | None = None,
 ) -> np.ndarray:
-    """The heat flux into the fluid at a wall's points, W/m²: `−(k + c·α_t) ∂T/∂n_in`."""
+    """The heat flux into the fluid at a wall's points, W/m²: `−(k + c·α_t) ∂T/∂n_in`.
+
+    Like the shear stress (`wall_fields`) it is what the solver used where the cells' temperature is
+    known: the wall cell's less the wall's, over the height of the cell's middle. `grad_t`, smoothed
+    over the cells round each point, stands in at a point no such cell has.
+    """
     n_in = -vertex_normals(points, triangles)
     k_eff = np.full(points.shape[0], float(conductivity))
     if alphat is not None and alphat.shape[0] == points.shape[0]:
         turbulent = np.clip(np.asarray(alphat, dtype=np.float64).reshape(-1), 0.0, None)
         k_eff = k_eff + float(specific_heat) * turbulent
-    flux: np.ndarray = (-k_eff * np.einsum("pi,pi->p", grad_t, n_in)).astype(np.float32)
+    slope = np.einsum("pi,pi->p", grad_t, n_in)
+    if standing is not None and wall_temperature is not None:
+        distance, own = wall_temperature_slope(
+            points.astype(np.float64), n_in, standing, wall_temperature
+        )
+        if own is not None:
+            slope = np.where(distance > 0.0, own, slope)
+    flux: np.ndarray = (-k_eff * slope).astype(np.float32)
     return flux
 
 
@@ -351,19 +367,42 @@ def vertex_normals(points: np.ndarray, triangles: np.ndarray) -> np.ndarray:
     return out
 
 
+@dataclass(frozen=True)
+class WallCells:
+    """The cells that stand on a wall patch. Each pair of `rows` and `cells` is one of the patch's
+    points and one of these cells that has it."""
+
+    rows: np.ndarray
+    cells: np.ndarray
+    #: The mean of each cell's corners `(M, 3)`, and its velocity when the run has one there.
+    middles: np.ndarray
+    velocity: np.ndarray | None = None
+    temperature: np.ndarray | None = None
+
+
 def wall_fields(
     points: np.ndarray,
     triangles: np.ndarray,
     grad: np.ndarray,
     nu: float,
     nut: np.ndarray | None,
-    centres: np.ndarray,
+    standing: WallCells,
     density: float | None = None,
+    wall_velocity: np.ndarray | None = None,
 ) -> dict[str, np.ndarray]:
     """The wall shear stress and y+ at a wall patch's points.
 
-    `grad` is `∇U` at these points `(N, 3, 3)`; `centres` the internal mesh's cell centres; `nut`
-    the turbulent viscosity at the points when the run has it. With `density`, the stress is in Pa
+    `grad` is `∇U` at these points `(N, 3, 3)`; `standing` the cells on the wall
+    (`cells_on_wall`); `nut` the turbulent viscosity at the points when the run has it.
+
+    **y+ is that of the cells on the wall**: how far a cell's middle is from the middle of its own
+    face there. The centre nearest to a wall point is another thing. On a curved wall with thin
+    layers under wide cells it is one several layers up, and y+ 1 read as 20 (2026-12-27).
+
+    **The stress is what the solver used, where the cells' velocity is known**: a wall cell's speed
+    along the wall over its height, times the viscosity there with `nut`. The gradient at the points
+    is smoothed over the cells round them and reads low on coarse wall cells (a third, at y+ 30).
+    With `density`, the stress is in Pa
     (τ = ρ ν_eff ...) and y+ still uses the kinematic `u_τ`.
     """
     n_in = -vertex_normals(points, triangles)
@@ -371,12 +410,13 @@ def wall_fields(
     if nut is not None and nut.shape[0] == points.shape[0]:
         nu_eff = nu_eff + np.clip(np.asarray(nut, dtype=np.float64).reshape(-1), 0.0, None)
     sym = grad + np.transpose(grad, (0, 2, 1))
-    traction = np.einsum("pij,pj->pi", sym, n_in) * nu_eff[:, None]
+    slope = np.einsum("pij,pj->pi", sym, n_in)
+    distance, own = wall_distance(points.astype(np.float64), n_in, standing, wall_velocity)
+    if own is not None:
+        slope = np.where((distance > 0.0)[:, None], own, slope)
+    traction = slope * nu_eff[:, None]
     tangential = traction - np.einsum("pi,pi->p", traction, n_in)[:, None] * n_in
     magnitude = np.linalg.norm(tangential, axis=1)
-    nearest = nearest_points(centres, points.astype(np.float64))
-    offset = centres[nearest] - points
-    distance = np.abs(np.einsum("pi,pi->p", offset, n_in))
     y_plus = np.sqrt(magnitude) * distance / float(nu)
     scale = float(density) if density is not None else 1.0
     return {
@@ -386,24 +426,128 @@ def wall_fields(
     }
 
 
-def cell_centres(mesh: Any) -> np.ndarray:
-    """The internal mesh's cell centres `(C, 3)`."""
+def cells_on_wall(mesh: Any, index: np.ndarray) -> WallCells:
+    """The cells with a face among these mesh points, `index` being the patch's own. Three corners
+    make a face; a cell that only touches the wall has fewer."""
     from vtkmodules.util.numpy_support import vtk_to_numpy
-    from vtkmodules.vtkFiltersCore import vtkCellCenters
 
-    centres = vtkCellCenters()
-    centres.SetInputData(mesh)
-    centres.VertexCellsOff()
-    centres.Update()
-    points = centres.GetOutput().GetPoints()
-    if points is None:
-        return np.zeros((0, 3), dtype=np.float64)
-    raw = vtk_to_numpy(points.GetData())  # type: ignore[no-untyped-call]
-    return np.asarray(raw, dtype=np.float64).reshape(-1, 3)
+    held = mesh.GetCells()
+    corners = np.asarray(vtk_to_numpy(held.GetConnectivityArray()), dtype=np.int64)  # type: ignore[no-untyped-call]
+    offsets = np.asarray(vtk_to_numpy(held.GetOffsetsArray()), dtype=np.int64)  # type: ignore[no-untyped-call]
+    points = np.asarray(vtk_to_numpy(mesh.GetPoints().GetData()), dtype=np.float64).reshape(-1, 3)  # type: ignore[no-untyped-call]
+    row = np.full(points.shape[0], -1, dtype=np.int64)
+    row[index] = np.arange(index.shape[0])
+    on = np.flatnonzero(row[corners] >= 0)
+    owner = np.searchsorted(offsets, on, side="right") - 1
+    whole = np.bincount(owner, minlength=offsets.shape[0] - 1)[owner] >= 3
+    on, owner = on[whole], owner[whole]
+    found, cells = np.unique(owner, return_inverse=True)
+    middles = np.zeros((found.shape[0], 3), dtype=np.float64)
+    size = offsets[found + 1] - offsets[found]
+    every = np.repeat(np.arange(found.shape[0]), size)
+    start = np.repeat(offsets[found] - np.concatenate([[0], np.cumsum(size)[:-1]]), size)
+    np.add.at(middles, every, points[corners[start + np.arange(every.shape[0])]])
+    heat = mesh.GetCellData().GetArray("T")
+    temperature = None
+    if heat is not None and heat.GetNumberOfComponents() == 1:
+        temperature = np.asarray(vtk_to_numpy(heat), dtype=np.float64).reshape(-1)[found]  # type: ignore[no-untyped-call]
+    speed = mesh.GetCellData().GetArray("U")
+    velocity = None
+    if speed is not None and speed.GetNumberOfComponents() == 3:
+        velocity = np.asarray(vtk_to_numpy(speed), dtype=np.float64).reshape(-1, 3)[found]  # type: ignore[no-untyped-call]
+    middles /= np.maximum(size, 1)[:, None]
+    return WallCells(row[corners[on]], cells, middles, velocity, temperature)
+
+
+def wall_distance(
+    points: np.ndarray,
+    n_in: np.ndarray,
+    standing: WallCells,
+    wall_velocity: np.ndarray | None = None,
+) -> tuple[np.ndarray, np.ndarray | None]:
+    """At each wall point the mean height of the middles of the cells that stand on it (0 where none
+    does), and the mean of their velocity along the wall over that height, or None."""
+    rows, cells = standing.rows, standing.cells
+    many = standing.middles.shape[0]
+    count, up, height, here = _heights(points, n_in, standing)
+    distance = np.bincount(rows, weights=height[cells], minlength=points.shape[0]) / here
+    if standing.velocity is None:
+        return distance, None
+    moving = standing.velocity.copy()
+    if wall_velocity is not None and wall_velocity.shape == points.shape:
+        wall = np.zeros((many, 3))
+        np.add.at(wall, cells, wall_velocity[rows].astype(np.float64))
+        moving -= wall / count
+    along = moving - np.einsum("ci,ci->c", moving, up)[:, None] * up
+    slope = np.zeros(points.shape, dtype=np.float64)
+    np.add.at(slope, rows, (along / np.maximum(height, 1e-300)[:, None])[cells])
+    return distance, slope / here[:, None]
+
+
+def wall_temperature_slope(
+    points: np.ndarray, n_in: np.ndarray, standing: WallCells, wall_temperature: np.ndarray
+) -> tuple[np.ndarray, np.ndarray | None]:
+    """The same height, and the mean rise of the temperature from the wall to these middles over it,
+    or None when the cells' temperature is not known."""
+    rows, cells = standing.rows, standing.cells
+    many = standing.middles.shape[0]
+    count, _up, height, here = _heights(points, n_in, standing)
+    distance = np.bincount(rows, weights=height[cells], minlength=points.shape[0]) / here
+    if standing.temperature is None or wall_temperature.shape[0] != points.shape[0]:
+        return distance, None
+    wall = np.bincount(cells, weights=wall_temperature[rows], minlength=many) / count[:, 0]
+    rise = (standing.temperature - wall) / np.maximum(height, 1e-300)
+    return distance, np.bincount(rows, weights=rise[cells], minlength=points.shape[0]) / here
+
+
+def _heights(
+    points: np.ndarray, n_in: np.ndarray, standing: WallCells
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Of each cell on the wall: how many of the wall's points it has `(M, 1)`, which way is up from
+    its face, and how high its middle is over it. Of each point: how many of these cells it has."""
+    rows, cells = standing.rows, standing.cells
+    many = standing.middles.shape[0]
+    count = np.maximum(np.bincount(cells, minlength=many), 1)[:, None]
+    foot, up = np.zeros((many, 3)), np.zeros((many, 3))
+    np.add.at(foot, cells, points[rows])
+    np.add.at(up, cells, n_in[rows])
+    up /= np.maximum(np.linalg.norm(up, axis=1), 1e-300)[:, None]
+    height = np.abs(np.einsum("ci,ci->c", standing.middles - foot / count, up))
+    here = np.maximum(np.bincount(rows, minlength=points.shape[0]), 1)
+    return count, up, height, here
 
 
 def nearest_points(cloud: np.ndarray, queries: np.ndarray) -> np.ndarray:
-    """For each query point, the index of the nearest point of `cloud` (VTK's static locator)."""
+    """For each query point, the index of the nearest point of `cloud`; -1 when it has none.
+
+    **Points far outside the rest are searched apart.** VTK's static locator sorts its points into
+    equal bins over their bounds, and the centre of a degenerate cell can lie a kilometre outside
+    its mesh: the bins then hold the whole mesh in one, and every query walks all of it (measured on
+    a 639 k-cell car mesh with 55 such cells: six minutes for the walls, 0.5 s apart). Both groups
+    are asked and the nearer answer kept, so it is exact. A point that is not finite is nobody's
+    nearest.
+    """
+    cloud = np.asarray(cloud, dtype=np.float64).reshape(-1, 3)
+    queries = np.asarray(queries, dtype=np.float64).reshape(-1, 3)
+    usable = np.flatnonzero(np.isfinite(cloud).all(axis=1))
+    if usable.size == 0:
+        return np.full(queries.shape[0], -1, dtype=np.int64)
+    low, high = np.quantile(cloud[usable], [0.01, 0.99], axis=0)
+    span = high - low
+    inside = ((cloud[usable] >= low - span) & (cloud[usable] <= high + span)).all(axis=1)
+    groups = [group for group in (usable[inside], usable[~inside]) if group.size]
+    best = groups[0][_locate(cloud[groups[0]], queries)]
+    for group in groups[1:]:
+        other = group[_locate(cloud[group], queries)]
+        nearer = np.linalg.norm(cloud[other] - queries, axis=1) < np.linalg.norm(
+            cloud[best] - queries, axis=1
+        )
+        best = np.where(nearer, other, best)
+    return np.asarray(best, dtype=np.int64)
+
+
+def _locate(cloud: np.ndarray, queries: np.ndarray) -> np.ndarray:
+    """`nearest_points` through one VTK static locator over the whole of `cloud`."""
     from vtkmodules.util.numpy_support import numpy_to_vtk
     from vtkmodules.vtkCommonCore import vtkPoints
     from vtkmodules.vtkCommonDataModel import vtkPolyData, vtkStaticPointLocator
@@ -416,7 +560,7 @@ def nearest_points(cloud: np.ndarray, queries: np.ndarray) -> np.ndarray:
     locator.SetDataSet(data)
     locator.BuildLocator()
     out = np.empty(queries.shape[0], dtype=np.int64)
-    for i, q in enumerate(np.asarray(queries, dtype=np.float64)):
+    for i, q in enumerate(queries):
         out[i] = locator.FindClosestPoint(float(q[0]), float(q[1]), float(q[2]))
     return out
 
