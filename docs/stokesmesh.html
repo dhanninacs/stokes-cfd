@@ -136,8 +136,22 @@ script: mesh-view
     </tbody>
   </table></div>
   <p class="small">A pipe bend with layers, on the same small Intel&nbsp;N95. The pieces were checked and not kept, and no solver was run on
-  them: that takes a cluster, and an OpenFOAM built to count that far. Walls keep the facets of the first mesh. New in FoamWin win.25.
+  them: that takes a cluster, and an OpenFOAM built to count that far. Walls keep the facets of the first mesh. In FoamWin since win.25.
   <a href="https://github.com/dhanninacs/StokesMesh/blob/main/docs/SCALING.md#past-what-fits-in-memory">How, and its limits</a>.</p>
+</section>
+
+<section class="plain" id="passages">
+  <h2>Mesh one blade passage, not the whole&nbsp;rotor.</h2>
+  <p>Name the two sides that repeat, and StokesMesh gives them the same faces. The flow leaves through one and comes back through
+  the other, so one passage stands for all of them. Pipes that meet can be filled with hexahedra only, with layers that follow
+  every&nbsp;wall.</p>
+  <div class="two-pics">
+    <figure><img src="{{ '/images/stokesmesh/passage.webp' | relative_url }}" width="1200" height="800" loading="lazy" alt="Cut through the mesh between the blades of a compressor rotor; a red line marks where one passage meets the next, and the cells on both sides of it match"><figcaption>NASA’s Rotor&nbsp;37, 1.82&nbsp;million cells. One passage was meshed and is drawn again beside itself. They meet at the red&nbsp;line.</figcaption></figure>
+    <figure><img src="{{ '/images/stokesmesh/tee.webp' | relative_url }}" width="1200" height="800" loading="lazy" alt="A pipe tee cut open: rows of hexahedra run through the pipe and turn into the branch, with red boundary layers along the walls"><figcaption>A pipe tee, 57,680 cells, all of them&nbsp;hexahedra.</figcaption></figure>
+  </div>
+  <p class="small">New in FoamWin win.26. Both pass OpenFOAM’s <code>checkMesh</code>. On a small four-core Intel&nbsp;N95 the rotor took 26&nbsp;s for the
+  surface mesh and 12&nbsp;s for the fill. No flow has been solved on it yet. Pipe junctions need centre lines that cross, a lean of 45° at
+  most and sharp corners between the pipes. <a href="https://github.com/dhanninacs/StokesMesh/blob/main/docs/FILLING.md#one-passage-of-many">How to mesh a&nbsp;passage</a>.</p>
 </section>
 
 <section class="plain" id="place">
@@ -182,9 +196,9 @@ stokesmesh advise case</code></pre>
 <section class="plain" id="limits">
   <h2>What it can’t do&nbsp;yet.</h2>
   <ul style="padding-left:1.2em; max-width:44em">
-    <li>Blade passages can keep a bad face or two. One of 5.8&nbsp;million was left on the Rotor&nbsp;37 compressor test case.</li>
+    <li>Blades need surface triangles smaller than their edges are thick. With coarser ones, polyhedra keep a few bad&nbsp;faces.</li>
     <li>Thin walls need about four cells across. Coarser than that, a lattice loses detail.</li>
-    <li><code>cartesianMesh</code> can hang over MPI on five processes or more. Use&nbsp;threads.</li>
+    <li>A very thin film, as in a bearing, gets one flat cell across it from <code>fill</code>. Use <code>blocks</code>&nbsp;there.</li>
     <li>Passing the check does not make a mesh fine enough. Solve on a second, finer one before you trust a&nbsp;number.</li>
   </ul>
 </section>
