@@ -532,3 +532,20 @@ dialog.contact form[data-message] { position: relative; display: grid; grid-temp
 .does { padding-left: 1.2em; max-width: 44em; }
 .does li { margin: 9px 0; }
 @media (max-width: 560px) { .sides { grid-template-columns: 1fr; } .sides canvas { height: 220px; } .sides .small { min-height: 0; } }
+
+/* The wiki */
+.prose tr:has(> :nth-child(9)) > * { padding: 7px 12px 7px 0; font-size: 14px; }
+.seek { max-width: 760px; margin-top: 34px; }
+.seek label { display: block; margin-bottom: 8px; font-weight: 500; }
+.seek input { display: block; width: 100%; min-height: 56px; padding: 0 18px; border: 1px solid #a9bdb4; border-radius: 10px; background: #fff; color: var(--ink); font: 400 20px var(--text); }
+.seek input::placeholder { color: var(--soft); opacity: 1; }
+.seek .small { min-height: 1.5em; margin: 10px 0 0; }
+.seek ul { list-style: none; }
+.seek li { border-top: 1px solid var(--hair); }
+.seek li a { display: block; padding: 12px 0 13px; color: var(--ink); text-decoration: none; }
+.seek li b { display: block; font: 500 17px/1.35 var(--mono); overflow-wrap: anywhere; }
+.seek li span { color: var(--soft); font-size: 16px; }
+.seek li a:hover b { color: var(--madder-deep); }
+.prose td:first-child:nth-last-child(4) code { white-space: nowrap; }
+@media (max-width: 1440px) { .nav { gap: clamp(14px, 1.7vw, 32px); } }
+.newer { padding: 14px 18px; background: var(--celadon); border-radius: 10px; font-size: 16px; }

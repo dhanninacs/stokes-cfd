@@ -30,6 +30,7 @@
       <a class="wide" href="{{ '/stokesmesh/' | relative_url }}">StokesMesh</a>
       <a href="{{ '/blog/' | relative_url }}">Blog</a>
       <a href="{{ '/guides/' | relative_url }}">Guides</a>
+      <a class="mid" href="{{ '/wiki/' | relative_url }}">Wiki</a>
       <a class="mid" href="{{ '/#install' | relative_url }}">Install</a>
       <a class="wide" href="https://github.com/dhanninacs/stokes-cfd" data-track="out_github_nav" data-track-label="GitHub (header)">GitHub</a>
       <button class="link-btn wide" type="button" data-contact data-track="contact_open_nav" data-track-label="Contact (header)">Contact</button>
@@ -42,15 +43,17 @@
 {% if page.url == '/' or page.wide %}
 {{ content }}
 {% else %}
-{% assign guide = false %}{% assign before = nil %}{% assign after = nil %}
-{% for g in site.data.guides %}{% for i in g.items %}{% if guide and after == nil %}{% assign after = i %}{% endif %}{% if i.url == page.url %}{% assign guide = true %}{% endif %}{% unless guide %}{% assign before = i %}{% endunless %}{% endfor %}{% endfor %}
+{% assign guide = false %}{% assign before = nil %}{% assign after = nil %}{% assign shelf = site.data.guides %}{% assign hub = 'Guides' %}{% assign hub_url = '/guides/' %}
+{% if page.url contains '/wiki/' %}{% assign shelf = site.data.wiki %}{% assign hub = 'Wiki' %}{% assign hub_url = '/wiki/' %}{% endif %}
+{% for g in shelf %}{% for i in g.items %}{% if guide and after == nil %}{% assign after = i %}{% endif %}{% if i.url == page.url %}{% assign guide = true %}{% endif %}{% unless guide %}{% assign before = i %}{% endunless %}{% endfor %}{% endfor %}
 <div class="doc-in">
 <nav class="toc" aria-label="On this page" data-toc hidden><p>On this page</p><ol></ol></nav>
 <article class="prose">
-  <p class="crumbs"><a href="{{ '/' | relative_url }}">Stokes</a>{% if guide %}<span aria-hidden="true">›</span><a href="{{ '/guides/' | relative_url }}">Guides</a>{% elsif page.url contains '/blog/' %}<span aria-hidden="true">›</span><a href="{{ '/blog/' | relative_url }}">Blog</a>{% endif %}</p>
-  {% if page.url contains '/guides/' %}<h1>{{ page.title }}</h1>{% endif %}
+  <p class="crumbs"><a href="{{ '/' | relative_url }}">Stokes</a>{% if guide %}<span aria-hidden="true">›</span><a href="{{ hub_url | relative_url }}">{{ hub }}</a>{% elsif page.url contains '/blog/' %}<span aria-hidden="true">›</span><a href="{{ '/blog/' | relative_url }}">Blog</a>{% endif %}</p>
+  {% if page.url contains '/guides/' or page.url contains '/wiki/' %}<h1>{{ page.title }}</h1>{% endif %}
   {{ content }}
-  {% if guide %}<nav class="next-runs" aria-label="More guides">
+  {% if page.source %}<p class="small">This page is made from <a href="{{ page.source }}">the guide in StokesMesh’s repository</a>. Corrections are welcome there.</p>{% endif %}
+  {% if guide %}<nav class="next-runs" aria-label="More pages">
     {% if before %}<a href="{{ before.url | relative_url }}">Before: {{ before.title }}</a>{% endif %}
     {% if after %}<a href="{{ after.url | relative_url }}">Next: {{ after.title }}</a>{% endif %}
   </nav>{% endif %}
@@ -74,6 +77,7 @@
       <li><a href="https://www.linkedin.com/company/stokes-cfd/" data-track="out_linkedin_footer" data-track-label="LinkedIn (footer)">LinkedIn</a></li>
       <li><a href="{{ '/foamwin/' | relative_url }}">FoamWin engine</a></li>
       <li><a href="{{ '/stokesmesh/' | relative_url }}">StokesMesh mesher</a></li>
+      <li><a href="{{ '/wiki/' | relative_url }}">Wiki</a></li>
       <li><a href="https://github.com/dhanninacs/foamWin" data-track="out_foamwin_source" data-track-label="FoamWin source (footer)">FoamWin source</a></li>
       <li><a href="https://github.com/dhanninacs/stokes-cfd/blob/main/AI-USE.md" data-track="out_ai_use" data-track-label="AI use terms">AI use</a></li>
       <li><a href="{{ '/cloud/' | relative_url }}">Cloud</a></li>
