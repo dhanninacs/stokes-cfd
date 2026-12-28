@@ -34,6 +34,22 @@
   {"@type":"ListItem","position":2,"name":"Guides","item":"{{ root }}/guides/"},
   {"@type":"ListItem","position":3,"name":{{ page.title | jsonify }}}]}]}
 </script>
+{%- elsif page.url == '/wiki/' -%}
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"CollectionPage","name":{{ page.title | jsonify }},"description":{{ page.description | jsonify }},"url":"{{ root }}/wiki/",
+ "publisher":{"@id":"{{ root }}/#org"},"hasPart":[{% for g in site.data.wiki %}{% assign last = forloop.last %}{% for i in g.items %}
+ {"@type":"TechArticle","headline":{{ i.title | jsonify }},"url":"{{ root }}{{ i.url }}"}{% unless last and forloop.last %},{% endunless %}{% endfor %}{% endfor %}]}
+</script>
+{%- elsif page.url contains '/wiki/' -%}
+<script type="application/ld+json">
+{"@context":"https://schema.org","@graph":[
+ {"@type":"TechArticle","headline":{{ page.title | jsonify }},"description":{{ page.description | jsonify }},"url":"{{ root }}{{ page.url }}","inLanguage":"en-AU",
+  "image":"{{ root }}{{ page.image }}","author":{"@type":"Organization","@id":"{{ root }}/#org","name":"Stokes CFD","url":"{{ root }}/"},"publisher":{"@type":"Organization","@id":"{{ root }}/#org","name":"Stokes CFD"}},
+ {"@type":"BreadcrumbList","itemListElement":[
+  {"@type":"ListItem","position":1,"name":"Stokes CFD","item":"{{ root }}/"},
+  {"@type":"ListItem","position":2,"name":"Wiki","item":"{{ root }}/wiki/"},
+  {"@type":"ListItem","position":3,"name":{{ page.title | jsonify }}}]}]}
+</script>
 {%- elsif page.url == '/play/' -%}
 <script type="application/ld+json">
 {"@context":"https://schema.org","@type":["VideoGame","WebApplication"],"name":"Slipstream","url":"{{ root }}/play/","description":{{ page.description | jsonify }},"image":"{{ root }}{{ page.image }}",

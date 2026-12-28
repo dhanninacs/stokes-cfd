@@ -1,0 +1,238 @@
+---
+title: "Filling from a surface mesh"
+description: "How stokesmesh fill makes tetrahedra, hexcore, polyhedra, poly-hexcore and hexahedra from a surface mesh, with boundary layers, refinement, periodic sides and several bodies."
+source: "https://github.com/dhanninacs/StokesMesh/blob/main/docs/FILLING.md"
+---
+
+`cartesianMesh`, `tetMesh` and `pMesh` start from a grid and fit it to the part. `stokesmesh fill` goes the other way: you
+make a surface mesh, look at it, and the volume is filled from exactly that.
+
+```bash
+stokesmesh surface-remesh part.stl -o surface.stl --length 0.01 --on blade 0.004   # even triangles, finer on one solid
+stokesmesh surface-check surface.stl                                              # closed? crossings, folds, worst triangle
+stokesmesh fill . --surface surface.stl --with poly-hexcore --walls wall,blade --layers 8 --first 1e-4 --ratio 1.2
+checkMesh
+```
+
+It needs [Gmsh](https://gmsh.info) 4.12 or later on the PATH (`apt install gmsh`), or in a folder `gmsh` further up from
+`stokesmesh` itself, where FoamWin has it. It runs as a program of its own. Solids of the STL become patches. Those in `--walls` are of type `wall`, those
+in `--symmetry` of type `symmetry`. `--only-surface` writes the surface mesh as a mesh of one cell, to look at in ParaView.
+
+| `--with` | Cells |
+|---|---|
+| `tetrahedra` | tetrahedra, prisms in the layers |
+| `hexcore` | cubes inside, tetrahedra between them and the surface |
+| `polyhedra` | polyhedra, polygons on the surface: about a quarter as many cells as tetrahedra |
+| `poly-hexcore` | cubes inside, polyhedra between them and the surface |
+| `hexahedra` | hexahedra on the walls, cubes inside, tetrahedra between the two |
+
+- **Layers.** `--layers n --first h1` with `--ratio r` or `--thickness t`. They slide along the solids that are not walls,
+  so an inlet does not have to be flat. Where there is no room they get thinner, and in the tip of a wedge they run out.
+- **Cubes.** `--largest` is their size far from the walls, `--growth` how fast they get there, `--rows` how many other cells
+  lie between them and the walls.
+- **The surface.** Tetrahedra and `hexcore` have your triangles on the outside, one for one. Polygons have their corners on
+  the curve through them.
+- **Repairs.** Points are moved where cells are over the limits of `checkMesh`. `--as-made` leaves that out.
+
+## Hexahedra from the walls
+
+```bash
+stokesmesh surface-remesh part.stl -o surface.stl --length 0.01 --quads
+stokesmesh fill . --surface surface.stl --with hexahedra --walls wall --layers 6 --first 0.002 --ratio 1.3
+```
+
+`--quads` lines the triangles up with the part's edges, so that nearly all go together in pairs as squares, and has one
+length everywhere. `fill` grows a hexahedron from each square, and two prisms where a corner would bend it. Without
+`--layers` there are three rows as high as the squares are wide.
+
+It is not a replacement for `cartesianMesh`, which cuts its hexahedra from a grid. Six layers, the same cell size, on Linux:
+
+| | Hexahedra of all cells | Volume off by | `checkMesh` |
+|---|---|---|---|
+| Pipe, `fill --with hexahedra` | 34 % | -0.4 % | passes |
+| Pipe, `cartesianMesh` | 99 % | -0.3 % | passes |
+| Elbow, `fill --with hexahedra` | 39 % | -0.01 % | passes |
+| Elbow, `cartesianMesh`, then `improve` | 91 % | -1.2 % | 3 faces the wrong way round |
+
+Take it where cells should stand square on curved walls and the part's shape has to be kept. Not for several bodies: the
+body behind a wall cannot have the same squares.
+
+## Other layers on each wall
+
+`--layers`, `--first` and `--ratio` are for all the `--walls`. `--layers-on walls count first ratio`, as often as you like,
+gives some walls their own; those named there need not be among the `--walls`:
+
+```bash
+stokesmesh fill . --surface surface.stl --with polyhedra --layers-on wing,tail 20 1e-5 1.2 --layers-on ground 4 2e-3 1.2
+```
+
+Where two such walls meet, both have the fewest of the two there. From point to point the number grows by one, and the heights
+go over from one wall's to the other's, until each wall has its own. A wall with 16 layers more than its neighbour has all of
+them from the seventeenth point on. A layer that ends is a wedge beside a whole cell: with very thin layers the faces between
+those two can be slanted, so let the numbers differ by no more than you need.
+
+## Walls close together
+
+A flat triangle cuts off a little of a curved wall. Where another wall is closer than that, as a shaft in its bearing, the
+two would pass through each other. `surface-remesh` makes the triangles of both shorter there by itself, where they run side by side, until they cut off no
+more than a quarter of the gap. `--clearance 0.1` keeps closer to the curve, `--clearance 0` leaves the length alone, and `--shortest`
+still holds.
+
+That gives a valid mesh with one cell across the gap, much wider than it is thick. For the flow in a thin film, structured
+cells are better and quicker. A gap between two round walls, in the middle or off it, is one command:
+
+```bash
+stokesmesh blocks . --surface gap.stl --size 0.008 --along 0.05 --first 2e-4 --walls shaft,bearing
+```
+
+## Smaller cells where you want them
+
+`--finer place size`, as often as you like, for the wake behind a body or a gap to look into:
+
+```bash
+P="--finer cone:0.6,0,0,4.4,0,0,0.5,0.9 0.16 --finer near:body,0.4 0.16"
+stokesmesh surface-remesh a.stl -o surface.stl --length 0.8 --on body 0.12 $P
+stokesmesh fill . --surface surface.stl --with poly-hexcore --largest 0.8 $P
+```
+
+| Place | |
+|---|---|
+| `box:x0,y0,z0,x1,y1,z1` | between two corners |
+| `ball:x,y,z,r` | round a point |
+| `cylinder:x0,y0,z0,x1,y1,z1,r` | round the line between two points |
+| `cone:x0,y0,z0,x1,y1,z1,r0,r1` | the same with a radius at each end |
+| `near:solid,distance` | up to this far from a solid |
+
+Cells there are no larger than `size`, and grow with the distance from it at `--growth`. The largest cube is made a doubling
+of the smallest size, so cubes come out at that size and not at half of it. Give `surface-remesh` the same places: where they
+reach the surface, its triangles set how small the cells next to it can be. With layers, the layers keep their own heights.
+`fill-bodies` takes the option too, for the surface and all the bodies at once.
+
+## One passage of many
+
+A blade passage, or any other part that repeats, is meshed once, and its two sides become a periodic pair. For that they need
+the same faces, and `--same-sides` gives them those, whether one side is the other turned about an axis or moved along a line:
+
+```bash
+S="--same-sides periodic_1,periodic_2"
+stokesmesh surface-remesh passage.stl -o surface.stl --length 0.003 --on blade 0.001 $S
+stokesmesh fill . --surface surface.stl --with poly-hexcore --walls hub,shroud,blade --layers 5 --first 3e-5 $S
+stokesmesh pair-sides . --patches periodic_1,periodic_2
+```
+
+The second side becomes a copy of the first, and whatever happens to one happens to the other in the same step: every edge
+that is split, every point that moves, and the layers that end on them. Sides may be curved and lean, and need not have the
+same triangles to begin with, but their outlines have to agree. How one lies to the other is found from those. They may not
+touch, so not for a wedge that reaches its axis, and not with `--with hexahedra`. `improve` and `multiply` keep a pair a pair.
+
+`tutorials/rotor37` has such a passage. Its surface has gaps of up to 0.1 mm, which `surface-clean` closes first:
+
+```bash
+stokesmesh surface-clean constant/triSurface/Rotor37_cfmesh.stl -o clean.stl --merge 1.2e-4 --holes 3e-4
+stokesmesh surface-remesh clean.stl -o surface.stl --length 0.0015 --bend 12 --shortest 0.0002 \
+    --on blade_1 0.0005 --on blade_2 0.0005 --on blade_3 0.0005 --on blade_4 0.0005 $S
+stokesmesh fill . --surface surface.stl --with hexcore --walls hub,shroud,blade_1,blade_2,blade_3,blade_4 \
+    --layers 5 --first 3e-5 $S
+```
+
+Both of these pass `checkMesh` as a periodic pair, on four cores of an Intel N95. The surface mesh takes another 26 s:
+
+| Rotor 37 | Cells | Time | Largest angle | Largest skewness |
+|---|---|---|---|---|
+| `--with hexcore` | 1.82 million | 12 s | 65.6 | 3.50 |
+| `--with poly-hexcore` | 0.77 million | 27 s | 81.9 | 3.50 |
+
+Make the triangles smaller than the blade is thick at its edges. With 1.5 mm on the blades, polyhedra kept one or two bad faces
+at the trailing edge.
+
+## A large box of air or water
+
+For the flow round a body far from any wall, name the box's sides:
+
+```bash
+stokesmesh fill . --surface surface.stl --with poly-hexcore --walls body --layers 8 --first 1e-4 --square inlet,outlet,sides
+```
+
+The cubes then go right up to the box, instead of ending a few rows before it, and only the space round the body is filled
+with anything else. The box has to be square to the axes, whole (a body may stand on one of its sides, but not touch an edge of it)
+and have one name at most on each of its six sides. Its own triangles are not used, so they may be as large as you like. The
+cubes are stretched by a few per cent where that makes a whole number of them fit. When the body is too near a side, the box
+is filled the usual way and the output says so.
+
+A ball in a box of 16 x 8 x 8 times its width, cells on the ball an eighth of those far out, on four cores of an Intel N95,
+the surface mesh included ([`tests/scale.py`](https://github.com/dhanninacs/StokesMesh/blob/main/tests/scale.py)). All pass `checkMesh`:
+
+| | Cells | Time | Memory | Largest angle | Average |
+|---|---|---|---|---|---|
+| `fill --with hexcore --square` | 3.87 million | 24 s | 2.5 GB | 65 | 7.5 |
+| `fill --with poly-hexcore --square` | 3.96 million | 36 s | 2.7 GB | 58 | 3.9 |
+| `cartesianMesh` | 3.89 million | 137 s | 3.6 GB | 22 | 2.8 |
+
+Gmsh's own memory is not in it. `cartesianMesh` keeps the squarer cells beside the body.
+
+## A mesh put into another
+
+Mesh a body once, in a small volume of its own, and put it into a mesh of everything round it:
+
+```bash
+stokesmesh insert tunnel --mesh wing --outer outside --turn 0,1,0 5 --by 1.2,0,0.1 -o tunnel_5deg
+stokesmesh insert tunnel_5deg --mesh wing --outer outside --by 3,0,0           # and a second one behind it
+```
+
+The tunnel's cells there are taken out with some room round them (`--room`, in cells), and the gap up to `outside` is filled
+with tetrahedra. All other cells of both meshes stay as they are, the body's layers among them. This is what overset meshes are
+used for, for solvers that have no interpolation between meshes: the result is one mesh whose faces all match. `outside` has to
+be the whole outside of the body's volume, and it needs a cell or two of the tunnel's mesh between it and every wall. Make the two
+about equally fine where they meet. `--zone` names the body's cells. Nothing moves while a solver runs: for another place, put the
+body in again.
+
+## Several bodies
+
+Bodies that touch are filled together, each into its own region, and the walls between them have the same faces on both
+sides:
+
+```bash
+stokesmesh fill-bodies . --regions water,pipe --length 0.01 --with polyhedra --walls water_to_pipe --layers 5 --first 2e-4
+```
+
+- **Input.** Each body's closed surface is `constant/geometry/body_<name>.stl`. Where it touches another one its solid is
+  named `<name>_to_<other>`. The two bodies' own triangles need not agree there; the outlines have to, to a tenth of
+  `--length`. In the options a solid is meant on every body that has it; `body/solid` means one.
+- **How.** The surfaces are joined first, with one sheet where two bodies touch, and made even as one. Every body is filled
+  from that.
+- **Layers** grow inside the bodies that have one of the `--walls`, from either side of a shared wall or from both. Beside a
+  shared wall that has none they run out, because its triangles belong to the neighbour too.
+- **Output.** `constant/<name>/polyMesh` for each, with `mappedWall` between them, and the whole mesh in
+  `constant/polyMesh` to look at. `stokesmesh check . --regions-apart` checks that one with the shared walls as walls:
+  the angle between a thin layer and the large solid cell behind it means nothing to a solver that couples the two.
+
+## Which one
+
+Polyhedra, unless something speaks against them. In a slow flow through a pipe they gave the friction to 0.1 % at 7,500 and at
+41,000 cells. Tetrahedra gave 9 to 11 % too much at every size, and those of Gmsh's usual method 4.5 %: OpenFOAM's gradients
+are not exact on cells whose neighbours lie off to one side, and finer cells do not help.
+
+## How fast
+
+A pipe with eight layers on four cores of an Intel N95, the surface mesh included. All of these pass `checkMesh`:
+
+| | Cells | Time |
+|---|---|---|
+| `fill --with tetrahedra` | 2.32 million | 20 s |
+| `fill --with hexcore` | 0.99 million | 16 s |
+| `fill --with polyhedra` | 0.59 million | 21 s |
+| `fill --with poly-hexcore` | 0.44 million | 17 s |
+| `tetMesh` | 3.76 million | 91 s |
+| `pMesh` | 0.68 million | 34 s |
+| `cartesianMesh` | 0.41 million | 16 s |
+
+## What it cannot do yet
+
+- No thin walls inside a body: `stokesmesh baffles` can add them afterwards.
+- A surface that touches itself along an edge can be filled, but not with layers.
+- Lattices with walls a few cells thick can keep a few badly shaped cells.
+
+## Where the methods come from
+
+HXT, Gmsh's parallel mesher: Marot, Pellerin and Remacle, 2019. Layers: Garimella and Shephard, 2000. Curved polygons:
+Boubekeur and Alexa, 2008.

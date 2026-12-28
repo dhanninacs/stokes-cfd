@@ -1,0 +1,38 @@
+# The wiki, in reading order. Its hub, the previous/next links and the structured data all read this list.
+# The StokesMesh pages are made from that repository's guides: docs/_wiki/make.py.
+- group: Start
+  says: From an STL file to a mesh that passes.
+  items:
+    - url: /wiki/first-mesh.html
+      title: Your first mesh
+      says: Look at the surface, make even triangles, fill them, check the result. Ten minutes.
+    - url: /wiki/troubleshooting.html
+      title: When something goes wrong
+      says: What the messages mean, and what to do about each.
+- group: Mesh
+  says: The two ways to a mesh, and what each can do.
+  items:
+    - url: /wiki/filling.html
+      title: Filling from a surface mesh
+      says: Tetrahedra, hexcore, polyhedra and poly-hexcore, layers for each wall, periodic sides, several bodies.
+    - url: /wiki/new-settings.html
+      title: What StokesMesh adds to meshDict
+      says: An exact first layer, sizes by curvature and across gaps, swept meshes, structured blocks.
+    - url: /wiki/large-meshes.html
+      title: Large meshes
+      says: Time and memory up to 50 million cells, and how to get past a billion.
+- group: Look up
+  says: Everything there is to type.
+  items:
+    - url: /wiki/commands.html
+      title: Every stokesmesh command
+      says: Each command with an example, and every option with its default.
+    - url: /wiki/meshdict.html
+      title: Every meshDict setting
+      says: For cartesianMesh, tetMesh and pMesh, with a dictionary to start from.
+    - url: /wiki/for-agents.html
+      title: For agents and scripts
+      says: JSON that says what can be changed, what is wrong, where, and what to try.
+    - url: /wiki/benchmarks.html
+      title: The usual test shapes
+      says: A motorbike, cars, ships, a propeller, pipes. Cells, time, memory and quality of each.
