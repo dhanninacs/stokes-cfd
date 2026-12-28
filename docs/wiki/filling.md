@@ -4,6 +4,9 @@ description: "How stokesmesh fill makes tetrahedra, hexcore, polyhedra, poly-hex
 source: "https://github.com/dhanninacs/StokesMesh/blob/main/docs/FILLING.md"
 ---
 
+This page describes the newest source. Keeping tetrahedra where polyhedra do not fit is not in FoamWin win.26 yet.
+{: .newer}
+
 `cartesianMesh`, `tetMesh` and `pMesh` start from a grid and fit it to the part. `stokesmesh fill` goes the other way: you
 make a surface mesh, look at it, and the volume is filled from exactly that.
 
@@ -144,6 +147,18 @@ Both of these pass `checkMesh` as a periodic pair, on four cores of an Intel N95
 
 Make the triangles smaller than the blade is thick at its edges. With 1.5 mm on the blades, polyhedra kept one or two bad faces
 at the trailing edge.
+
+## Where polyhedra do not fit
+
+A polyhedron takes in all that is round one point of the surface. At a spike, a thin edge or a crease of a detailed shape it can
+come out turned over. `fill` looks for that. Such points get no polyhedron: the tetrahedra there stay, and the prisms in the layers
+below them, joined face to face with the polyhedra beside them. The log says how many points that is:
+
+```
+3952 points without a polyhedron: tetrahedra and prisms round them
+```
+
+On a smooth part there are none. On OpenFOAM's motorbike it is one in seven points of its surface, and the mesh passes `checkMesh`.
 
 ## A large box of air or water
 

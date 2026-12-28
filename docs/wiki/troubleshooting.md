@@ -32,7 +32,7 @@ those three do not know.
 | `Gmsh did not fill the volume` | Almost always a crossing or a sliver | `surface-check` the surface mesh; `surface-pinch` it; smaller `--length` there |
 | Gmsh is not found | | FoamWin has it. On Linux `apt install gmsh`, version 4.12 or later |
 | Far more cells than you thought | The size at the walls goes too far inside | A larger `--growth`, or `--largest`; `poly-hexcore` instead of `tetrahedra` |
-| It takes very long, or no memory is left | | About 1 GB for a million cells is normal. Beyond that use longer edges, then [split the cells piece by piece](large-meshes.html) |
+| It takes very long, or no memory is left | | It takes about 1 GB for a million cells. With less, use longer edges, then [split the cells piece by piece](large-meshes.html) |
 
 ## `cartesianMesh`, `tetMesh`, `pMesh`
 
@@ -44,6 +44,7 @@ They say at the end what the mesh is missing, and what helps.
 | A part of the volume is missing | A passage is narrower than a cell | A smaller size there, in `localRefinement` or `objectRefinements`, or `keepCellsIntersectingBoundary yes;` |
 | A patch without a face | It is smaller than the cells on it | A smaller `cellSize` for that patch |
 | Fewer layers than asked for | No room, or a sharp corner | See [Layers](new-settings.html#layers): `keepFirstLayerThickness`, `layerExitAngle` |
+| `One whole cell instead of layers at` some faces | The layers would have folded there | Nothing, or smaller cells there. See [Where layers do not fit](new-settings.html#where-layers-do-not-fit) |
 | Refused when meshing over MPI | The newer layer and size settings need one process with threads | Run without `-parallel`, then `decomposePar` |
 | `does not contain a newName keyword` | | Each entry of `newPatchNames` needs a `newName` |
 

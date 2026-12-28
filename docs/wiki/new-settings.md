@@ -4,6 +4,9 @@ description: "The meshDict settings StokesMesh adds to cfMesh: exact first layer
 source: "https://github.com/dhanninacs/StokesMesh/blob/main/docs/SETTINGS.md"
 ---
 
+This page describes the newest source. Leaving out layers that would fold is not in FoamWin win.26 yet.
+{: .newer}
+
 Everything cfMesh's own user guide describes still works, and [Every meshDict setting](meshdict.html) lists all of it. This page has what is new. Each setting has a test in
 [tests/run_features.py](https://github.com/dhanninacs/StokesMesh/blob/main/tests/run_features.py) that measures it in a finished mesh.
 
@@ -42,6 +45,21 @@ The layers are cut from one row of cells, about half a cell high. `maxFirstLayer
 The log says at how many wall points the row was too low before and after. Layers together higher than about one cell seldom fit
 everywhere: ask for fewer, or for larger cells at the wall. Where walls meet at a sharp edge the height next to the edge
 is less exact.
+
+### Where layers do not fit
+
+The layers are cut from one row of cells on the wall. In a crack, behind a thin edge or on a rough scanned surface that row can be
+squeezed so much that slices of it would fold or fail `checkMesh`. The meshers look for that after cutting, put the row back whole
+at those places and cut again:
+
+```
+Layers folded or badly skewed at 913 faces: again, with whole cells there
+One whole cell instead of layers at 1115 of 77346 faces of the boundary
+```
+
+Nothing has to be set for it. On most parts there are none. On a car wrapped from its CAD model it was 2 % of the walls.
+`stokesmesh layers-seen .` shows how much of each wall has layers. Smaller cells there bring them back. When meshing over MPI the
+layers stay as they were cut.
 
 ### Smoothing the layers
 

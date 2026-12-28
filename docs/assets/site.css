@@ -534,6 +534,7 @@ dialog.contact form[data-message] { position: relative; display: grid; grid-temp
 @media (max-width: 560px) { .sides { grid-template-columns: 1fr; } .sides canvas { height: 220px; } .sides .small { min-height: 0; } }
 
 /* The wiki */
+.prose tr:has(> :nth-child(9)) > * { padding: 7px 12px 7px 0; font-size: 14px; }
 .seek { max-width: 760px; margin-top: 34px; }
 .seek label { display: block; margin-bottom: 8px; font-weight: 500; }
 .seek input { display: block; width: 100%; min-height: 56px; padding: 0 18px; border: 1px solid #a9bdb4; border-radius: 10px; background: #fff; color: var(--ink); font: 400 20px var(--text); }

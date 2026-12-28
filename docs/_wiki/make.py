@@ -15,7 +15,12 @@ from pathlib import Path
 REPO = "https://github.com/dhanninacs/StokesMesh"
 #: What the guides have that the current FoamWin does not, said on these pages. Empty when there is nothing.
 NEWER = {"COMMANDS.md": "This page describes the newest source. FoamWin win.26 does not have `surface-wrap --sheet` yet, "
-                        "and its own `stokesmesh commands` says less than this page."}
+                        "and its own `stokesmesh commands` says less than this page.",
+         "BENCHMARKS.md": "Measured on 29 December 2026 with the newest source. FoamWin win.26 and older lack the last fixes to layers, "
+                          "polyhedra and wrapping, so the harder shapes can come out worse there.",
+         "SETTINGS.md": "This page describes the newest source. Leaving out layers that would fold is not in FoamWin win.26 yet.",
+         "FILLING.md": "This page describes the newest source. Keeping tetrahedra where polyhedra do not fit is not in FoamWin win.26 yet.",
+}
 HERE = Path(__file__).resolve().parents[1]
 
 #: guide: (page, title, description)

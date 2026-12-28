@@ -361,6 +361,7 @@
 ["Walls close together","Filling from a surface mesh","filling.html#walls-close-together"],
 ["Smaller cells where you want them","Filling from a surface mesh","filling.html#smaller-cells-where-you-want-them"],
 ["One passage of many","Filling from a surface mesh","filling.html#one-passage-of-many"],
+["Where polyhedra do not fit","Filling from a surface mesh","filling.html#where-polyhedra-do-not-fit"],
 ["A large box of air or water","Filling from a surface mesh","filling.html#a-large-box-of-air-or-water"],
 ["A mesh put into another","Filling from a surface mesh","filling.html#a-mesh-put-into-another"],
 ["Several bodies","Filling from a surface mesh","filling.html#several-bodies"],
@@ -411,4 +412,6 @@
 ["By number of threads","Large meshes: time and memory","large-meshes.html#by-number-of-threads"],
 ["Where the time goes in cartesianMesh","Large meshes: time and memory","large-meshes.html#where-the-time-goes-in-cartesianmesh"],
 ["Past what fits in memory","Large meshes: time and memory","large-meshes.html#past-what-fits-in-memory"],
-["Checking them","Large meshes: time and memory","large-meshes.html#checking-them"]]
+["Checking them","Large meshes: time and memory","large-meshes.html#checking-them"],
+["StokesMesh on the usual test shapes","StokesMesh on the shapes cfMesh and snappyHexMesh are usually shown with: a motorbike, cars, ships, a propeller, pipes and buildings. Cells, time, memory and mesh quality.","benchmarks.html"],
+["The surfaces first","StokesMesh on the usual test shapes","benchmarks.html#the-surfaces-first"]]
