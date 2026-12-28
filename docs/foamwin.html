@@ -18,7 +18,7 @@ permalink: /foamwin/
 </section>
 
 <dl class="figures">
-  <div><dt>current release, 28&nbsp;December&nbsp;2026</dt><dd>win.25</dd></div>
+  <div><dt>current release, 28&nbsp;December&nbsp;2026</dt><dd>win.26</dd></div>
   <div><dt>installer; the portable ZIP is 204&nbsp;MB</dt><dd>120&nbsp;MB</dd></div>
   <div><dt>GPU checks against CPU OpenFOAM pass, on win.22, whose GPU programs this release keeps</dt><dd>12 of 12</dd></div>
   <div><dt>downloads of the installer and ZIP since 20&nbsp;October, by GitHub’s count on 26&nbsp;December&nbsp;2026</dt><dd>1,700</dd></div>
@@ -31,8 +31,8 @@ permalink: /foamwin/
   <div class="sheet" tabindex="0" role="region" aria-label="Solvers in FoamWin"><table>
     <thead><tr><th>Program</th><th>What it does</th><th>Runs on</th></tr></thead>
     <tbody>
-      <tr><th><code>cartesianMesh</code>, <code>tetMesh</code>, <code>pMesh</code></th><td>Meshes of hexahedra, tetrahedra or polyhedra with boundary layers, as high as you ask since win.23</td><td>CPU, all cores</td></tr>
-      <tr><th><code>stokesmesh</code></th><td>Cleans a dirty STL, fills a volume from its surface mesh, says what is wrong with a mesh and where, and repairs one place. Puts a body’s own mesh into another. New in win.25: splits every cell into eight, piece by piece for a very large mesh</td><td>CPU, all cores</td></tr>
+      <tr><th><code>cartesianMesh</code>, <code>tetMesh</code>, <code>pMesh</code></th><td>Meshes of hexahedra, tetrahedra or polyhedra with boundary layers, as high as you ask since win.23</td><td>CPU, all cores; <code>cartesianMesh</code> over Microsoft MPI too</td></tr>
+      <tr><th><code>stokesmesh</code></th><td>Cleans a dirty STL, fills a volume from its surface mesh, says what is wrong with a mesh and where, and repairs one place. Puts a body’s own mesh into another, and splits every cell into eight for a very large mesh. New in win.26: blade passages whose repeating sides match, and pipe junctions in hexahedra</td><td>CPU, all cores</td></tr>
       <tr><th><code>foamRun</code>, <code>foamMultiRun</code></th><td>OpenFOAM’s own solvers: steady or transient, compressible, buoyant, conjugate heat transfer</td><td>CPU, one core or several over Microsoft MPI</td></tr>
       <tr><th><code>coupledSimpleFoam</code></th><td>Incompressible flow with velocity and pressure as one system, with heat transfer and several fluid and solid regions</td><td>CPU, one core or several</td></tr>
       <tr><th><code>gpuSimpleFoam</code></th><td>OpenFOAM’s steady incompressible solver with the whole iteration on the GPU; coupledSimpleFoam cases too. win.22 adds total-pressure inlets and is faster</td><td>One NVIDIA GPU</td></tr>
