@@ -66,7 +66,7 @@ All: https://stokescfd.com/guides/
 
 Each post gives the set-up, the mesh, the solver, the timings, the results and what the run does not prove. All: https://stokescfd.com/blog/ (feed: https://stokescfd.com/feed.xml)
 
-- [Do ten boundary layers collapse?](https://stokescfd.com/blog/ten-boundary-layers.html): Ten inflation layers on a motorbike and in the 0.9 mm gaps of a CPU cooler: StokesMesh’s methods beside snappyHexMesh, in pictures, with the places where each gives way.
+- [Ten boundary layers on a motorbike and a CPU cooler](https://stokescfd.com/blog/ten-boundary-layers.html): Ten thin layers on every wall, made with each of StokesMesh’s methods and with snappyHexMesh. Pictures of what each one kept, and where each gives way.
 - [Ten ways to mesh a CPU cooler](https://stokescfd.com/blog/cpu-cooler-boundary-layers.html): Boundary layers in fin gaps of 0.9 mm, made with StokesMesh, snappyHexMesh and cfMesh at the same cell sizes. Times, cells, pictures and what went wrong.
 - [The wake of a ring](https://stokescfd.com/blog/ring-vortices.html): Air at 0.95 m/s through and round a 24 mm ring, on 1.75 million cells. The picture on the home page, with its other fields.
 - [One fan wall fails in a 1 MW data hall](https://stokescfd.com/blog/data-hall-fan-failure.html): Ten rack rows, five fan walls, one of them dead. An AI agent finds four rows breathing air above the 27 °C limit.
