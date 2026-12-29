@@ -1,7 +1,7 @@
 ---
 layout: post
-title: "Do ten boundary layers collapse?"
-description: "Ten inflation layers on a motorbike and in the 0.9 mm gaps of a CPU cooler: StokesMesh’s methods beside snappyHexMesh, in pictures, with the places where each gives way."
+title: "Ten boundary layers on a motorbike and a CPU cooler"
+description: "Ten thin layers on every wall, made with each of StokesMesh’s methods and with snappyHexMesh. Pictures of what each one kept, and where each gives way."
 date: 2026-12-30 03:30:00 +1100
 shown: 2026-12-30
 image: /images/stokesmesh/motorbike-layers.jpg
@@ -12,28 +12,29 @@ facts:
   - { k: "snappyHexMesh there", v: "under 1 %" }
 ---
 
-We were asked: *how does StokesMesh fare with inflation layers, say ten of them? Do they collapse and do the strange stuff of
-snappy, or are they stable?*
+Slow air on a wall needs thin cells, and often ten of them on top of each other. They are easy on a flat plate and hard in a
+corner. So we put ten layers on a motorbike and on a CPU cooler with every method in StokesMesh, and with `snappyHexMesh`, and
+counted how many were left.
 
-**With most of its methods they hold. With one, on a hard shape, they do collapse.**
+**Six of StokesMesh’s seven methods kept most of the ten on both parts. One, `pMesh`, flattened them on the motorbike.**
 
 - **The fills and `cartesianMesh`** kept all ten layers on 95 to 99.99 % of a cooler with 0.9 mm gaps, and on 91 to 98 % of a
   motorbike.
 - **`tetMesh`** keeps them but squeezes them on the bike.
-- **`pMesh`** holds on the cooler with the right setting, and collapses on the bike.
-- **`snappyHexMesh`**, with the settings we used, kept all ten on 17 to 29 % of the cooler and on under 1 % of the bike. Its
-  layers do not collapse. They are taken away.
+- **`pMesh`** keeps them on the cooler with the right setting, and flattens them on the bike.
+- **`snappyHexMesh`**, with the settings we used, kept all ten on 17 to 29 % of the cooler and on under 1 % of the bike. Where
+  layers do not fit, it takes them away.
 
 <figure class="pic"><img src="{{ '/images/stokesmesh/motorbike-layers.webp' | relative_url }}" alt="Two motorbikes coloured by layers. With snappyHexMesh most is grey, with none, and the rest red, with one or a few. With StokesMesh nearly all is amber, with all ten, and small grey patches sit at the footpeg, fork and exhausts." width="1800" height="860">
 <figcaption>Ten layers asked for on OpenFOAM’s own motorbike. Grey has none, red has one, amber has all ten.</figcaption></figure>
 
 ## Three things layers can do
 
-<figure class="pic"><img src="{{ '/images/stokesmesh/layers-sketch.webp' | relative_url }}" alt="Three drawings of layers in a corner: they stop before it, they collapse into it, or they go round it." width="1800" height="640" loading="lazy">
+<figure class="pic"><img src="{{ '/images/stokesmesh/layers-corner.webp' | relative_url }}" alt="Three drawings of layers in a corner: they stop before it, they flatten into it, or they go round it." width="1800" height="640" loading="lazy">
 <figcaption>A drawing, not a mesh.</figcaption></figure>
 
-snappyHexMesh’s “strange stuff” is mostly the first one. When a stack would make bad cells, it is taken away, so the layers
-stop, step down and start again.
+snappyHexMesh does the first. When a stack would make bad cells, it is taken away, so the layers stop, step down and start again.
+Most of StokesMesh’s methods do the third.
 
 ## Round a helmet
 
@@ -65,12 +66,12 @@ The fills still had all ten on 99.6 % of the metal, with 12 % of it squeezed bel
 
 A squeezed layer is still a layer, but its first cell is thinner than you asked for, so look at y⁺ after a run.
 
-## Where StokesMesh’s layers collapse
+## Where StokesMesh’s layers go flat
 
-<figure class="pic"><img src="{{ '/images/stokesmesh/motorbike-collapse.webp' | relative_url }}" alt="The helmet again, in pMesh and tetMesh. pMesh's ten layers are a thin dark line. tetMesh's band changes in thickness." width="1800" height="743" loading="lazy">
+<figure class="pic"><img src="{{ '/images/stokesmesh/motorbike-flat.webp' | relative_url }}" alt="The helmet again, in pMesh and tetMesh. pMesh's ten layers are a thin dark line. tetMesh's band changes in thickness." width="1800" height="743" loading="lazy">
 <figcaption>The same helmet. pMesh’s ten layers are squashed into the dark line on the wall. tetMesh’s band comes and goes in height.</figcaption></figure>
 
-On the motorbike, `pMesh` pressed its layers below 30 % of the height asked for on 61 % of the surface. That is a real collapse. `tetMesh` does better,
+On the motorbike, `pMesh` pressed its layers below 30 % of the height asked for on 61 % of the surface. Layers that flat are not worth having. `tetMesh` does better,
 but three quarters of its surface has squeezed layers.
 
 These methods cut the layers from one row of cells, about half a cell high. When the ten need more, they are squashed. There is
