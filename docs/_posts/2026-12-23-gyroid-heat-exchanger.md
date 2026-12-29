@@ -1,10 +1,14 @@
 ---
 layout: post
 title: "Two water streams through a gyroid"
+search_title: "Gyroid heat exchanger CFD with conjugate heat transfer"
 description: "Hot and cold water wind past each other through a gyroid lattice, solved with the aluminium between them. A useful picture, and an unconverged one."
 date: 2026-12-23 00:04:00 +1100
 shown: 2026-11-22
 image: /images/gyroid-exchanger-temperature.jpg
+see:
+  - { url: "/guides/residual-targets-and-convergence.html", title: "Residual targets and convergence" }
+  - { url: "/guides/mesh-a-step-file.html", title: "Mesh a STEP file" }
 facts:
   - { k: "Cells", v: "1.23 million" }
   - { k: "Hot stream", v: "−117.5 W" }

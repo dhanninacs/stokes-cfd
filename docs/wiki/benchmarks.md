@@ -1,5 +1,6 @@
 ---
 title: "StokesMesh on the usual test shapes"
+search_title: "StokesMesh benchmarks: motorbike, cars, ships and more"
 description: "StokesMesh on the shapes cfMesh and snappyHexMesh are usually shown with: a motorbike, cars, ships, a propeller, pipes and buildings. Cells, time, memory and mesh quality."
 source: "https://github.com/dhanninacs/StokesMesh/blob/main/docs/BENCHMARKS.md"
 ---

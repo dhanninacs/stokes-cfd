@@ -1,5 +1,6 @@
 ---
 title: "Filling from a surface mesh"
+search_title: "Hexcore, polyhedral and tetrahedral meshing from an STL"
 description: "How stokesmesh fill makes tetrahedra, hexcore, polyhedra, poly-hexcore and hexahedra from a surface mesh, with boundary layers, refinement, periodic sides and several bodies."
 source: "https://github.com/dhanninacs/StokesMesh/blob/main/docs/FILLING.md"
 ---

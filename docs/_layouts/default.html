@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-{% seo %}
+{% if page.search_title %}<title>{{ page.search_title | escape }} | {{ site.title }}</title>
+{% seo title=false %}{% else %}{% seo %}{% endif %}
 {% include schema.html %}
 {% feed_meta %}
 <meta name="color-scheme" content="light">

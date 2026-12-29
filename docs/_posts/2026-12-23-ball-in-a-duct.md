@@ -1,6 +1,7 @@
 ---
 layout: post
 title: "A ball in a duct: GPU preview against OpenFOAM"
+search_title: "Lattice Boltzmann vs OpenFOAM: flow past a ball in a duct"
 description: "The same case solved twice, first as a 36 second lattice Boltzmann preview, then in OpenFOAM. The pressure drops are 4 % apart."
 date: 2026-12-23 00:03:00 +1100
 shown: 2026-11-22
@@ -13,6 +14,9 @@ video:
   iso: "PT2M27S"
   silent: true
   caption: "2 min 27 s, no sound. Modelling, preview, mesh, solve. The waits are sped up."
+see:
+  - { url: "/guides/reynolds-number.html", title: "The Reynolds number, live" }
+  - { url: "/USAGE.html", title: "The mixing elbow, step by step" }
 facts:
   - { k: "Time, Fast mode", v: "36 s" }
   - { k: "Time, OpenFOAM", v: "5 min 20 s" }

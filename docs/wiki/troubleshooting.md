@@ -1,5 +1,6 @@
 ---
 title: "When something goes wrong"
+search_title: "OpenFOAM mesh errors: checkMesh and cfMesh messages"
 description: "What StokesMesh, cartesianMesh and checkMesh messages mean and what to do: open surfaces, crossings, missing layers, skewed or inside-out cells, and memory."
 source: "https://github.com/dhanninacs/StokesMesh/blob/main/docs/TROUBLESHOOTING.md"
 ---

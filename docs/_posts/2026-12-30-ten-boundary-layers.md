@@ -1,10 +1,15 @@
 ---
 layout: post
 title: "Ten boundary layers on a motorbike and a CPU cooler"
+search_title: "snappyHexMesh boundary layers vs StokesMesh: ten layers"
 description: "Ten thin layers on every wall, made with each of StokesMesh’s methods and with snappyHexMesh. Pictures of what each one kept, and where each gives way."
 date: 2026-12-30 03:30:00 +1100
 shown: 2026-12-30
 image: /images/stokesmesh/motorbike-layers.jpg
+see:
+  - { url: "/stokesmesh/", title: "StokesMesh, the mesher" }
+  - { url: "/wiki/filling.html", title: "Filling from a surface mesh" }
+  - { url: "/wiki/first-mesh.html", title: "Your first mesh" }
 facts:
   - { k: "Layers asked for", v: "10" }
   - { k: "Parts", v: "2" }

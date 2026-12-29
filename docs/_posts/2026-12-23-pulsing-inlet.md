@@ -1,10 +1,14 @@
 ---
 layout: post
 title: "An inlet that breathes twice a second"
+search_title: "Pulsating inlet flow in OpenFOAM: a transient case"
 description: "Air pulses past a ball at 0.3 ± 0.15 m/s. One second of flow, 50 saved frames, and a time slider to play them."
 date: 2026-12-23 00:05:00 +1100
 shown: 2026-11-25
 image: /images/pulse-results-time.jpg
+see:
+  - { url: "/guides/reynolds-number.html", title: "The Reynolds number, live" }
+  - { url: "/guides/residual-targets-and-convergence.html", title: "Residual targets and convergence" }
 facts:
   - { k: "Cells", v: "72,618" }
   - { k: "Mesh", v: "23 s" }

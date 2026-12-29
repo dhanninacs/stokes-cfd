@@ -1,5 +1,6 @@
 ---
 title: "Large meshes: time and memory"
+search_title: "Large OpenFOAM meshes: time and memory to 50M cells"
 description: "Measured time and memory of StokesMesh up to 50 million cells, and how to split a mesh piece by piece past a billion cells."
 source: "https://github.com/dhanninacs/StokesMesh/blob/main/docs/SCALING.md"
 ---
