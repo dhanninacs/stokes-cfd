@@ -12,8 +12,13 @@ facts:
   - { k: "snappyHexMesh there", v: "under 1 %" }
 ---
 
-Slow air on a wall needs thin cells, and often ten of them on top of each other. They are easy on a flat plate and hard in a
-corner. So we put ten layers on a motorbike and on a CPU cooler with every method in StokesMesh, and with `snappyHexMesh`, and
+Slow air on a wall needs thin cells, often ten of them on top of each other, and there are three ways to make them.
+`snappyHexMesh` meshes the volume first, then pushes that mesh back from the wall and puts layers in the space, leaving them
+out where they would make bad cells. StokesMesh’s `cartesianMesh`, `tetMesh` and `pMesh` work as cfMesh does: they put one row
+of cells on the wall and slice it into layers, so all ten have to fit in that row. StokesMesh’s fills go the other way round.
+They start from a mesh of the surface, grow the layers off it one by one, and then fill the space that is left.
+
+Layers are easy on a flat plate and hard in a corner. So we asked every method for ten on a motorbike and on a CPU cooler, and
 counted how many were left.
 
 **Six of StokesMesh’s seven methods kept most of the ten on both parts. One, `pMesh`, flattened them on the motorbike.**
@@ -74,7 +79,7 @@ A squeezed layer is still a layer, but its first cell is thinner than you asked 
 On the motorbike, `pMesh` pressed its layers below 30 % of the height asked for on 61 % of the surface. Layers that flat are not worth having. `tetMesh` does better,
 but three quarters of its surface has squeezed layers.
 
-These methods cut the layers from one row of cells, about half a cell high. When the ten need more, they are squashed. There is
+The row of cells that these methods slice is about half a cell high. When the ten need more, they are squashed. There is
 a setting that makes room first, `exactFirstLayerThickness yes;`, and on the cooler it made the difference:
 
 <figure class="pic"><img src="{{ '/images/stokesmesh/grid-squash.webp' | relative_url }}" alt="One gap in three meshes. pMesh as it comes has thin layers. With the exact first height they are twice as thick. tetMesh with the same setting looks alike." width="1800" height="598" loading="lazy">
