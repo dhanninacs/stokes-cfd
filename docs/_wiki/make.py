@@ -45,6 +45,17 @@ PAGES = {
                       "StokesMesh on the shapes cfMesh and snappyHexMesh are usually shown with: a motorbike, cars, ships, a propeller, pipes and buildings. Cells, time, memory and mesh quality."),
 }
 
+#: page: what the browser tab and search results say, where the heading alone says too little
+SEARCH = {
+    "filling": "Hexcore, polyhedral and tetrahedral meshing from an STL",
+    "commands": "stokesmesh command reference: every command and option",
+    "meshdict": "cfMesh meshDict reference: every setting",
+    "new-settings": "First layer height and other new meshDict settings",
+    "troubleshooting": "OpenFOAM mesh errors: checkMesh and cfMesh messages",
+    "large-meshes": "Large OpenFOAM meshes: time and memory to 50M cells",
+    "benchmarks": "StokesMesh benchmarks: motorbike, cars, ships and more",
+}
+
 
 def link(match):
     """A link between guides goes to the page here, and any other into the repository."""
@@ -74,7 +85,7 @@ def page(guide, folder):
     text = re.sub(r"(\n[^\n\-|#*>` ][^\n]*)\n(- |\d\. )", r"\1\n\n\2", text)
     if guide in NEWER:
         text = f"{NEWER[guide]}\n{{: .newer}}\n\n{text}"
-    front = "---\n" + "".join(f"{k}: {json.dumps(v, ensure_ascii=False)}\n" for k, v in (("title", title), ("description", says), ("source", f"{REPO}/blob/main/docs/{guide}"))) + "---\n\n"
+    front = "---\n" + "".join(f"{k}: {json.dumps(v, ensure_ascii=False)}\n" for k, v in (("title", title), ("search_title", SEARCH.get(name)), ("description", says), ("source", f"{REPO}/blob/main/docs/{guide}")) if v) + "---\n\n"
     (HERE / "wiki" / f"{name}.md").write_text(front + text, encoding="utf-8", newline="\n")
     return text
 

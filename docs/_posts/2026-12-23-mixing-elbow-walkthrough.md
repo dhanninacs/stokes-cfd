@@ -1,6 +1,7 @@
 ---
 layout: post
 title: "A mixing elbow, from STEP file to streamlines"
+search_title: "OpenFOAM mixing elbow, from STEP file to streamlines"
 description: "Cold water meets hot in a two-inlet elbow. The whole case in one window: import, boundaries, mesh, an OpenFOAM run and the results."
 date: 2026-12-23 00:01:00 +1100
 shown: 2026-11-09
@@ -13,6 +14,9 @@ video:
   iso: "PT1M29S"
   silent: true
   caption: "1 min 29 s, no sound. The waits are sped up."
+see:
+  - { url: "/USAGE.html", title: "The mixing elbow, step by step" }
+  - { url: "/guides/mesh-a-step-file.html", title: "Mesh a STEP file" }
 facts:
   - { k: "Cells", v: "27,492" }
   - { k: "Mesh", v: "37 s" }

@@ -1,5 +1,6 @@
 ---
 title: Residual targets and convergence in Stokes
+search_title: "OpenFOAM residuals and convergence: when is a run done?"
 description: How Stokes decides whether an OpenFOAM run converged, what the residual target and iteration limit do, and how to read the residual chart.
 ---
 

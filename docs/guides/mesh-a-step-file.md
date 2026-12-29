@@ -65,6 +65,9 @@ uses.
   wall meets it. Stokes flattens it as far as the cells allow and reports what is
   left on the Mesh card. Polyhedral and snappyHexMesh meshes are not affected.
 
+To see what each mesher does with thin boundary layers, look at [ten layers on a motorbike and a CPU
+cooler]({{ "/blog/ten-boundary-layers.html" | relative_url }}).
+
 ---
 
 OPENFOAM® is a registered trade mark of OpenCFD Limited. Stokes is not approved

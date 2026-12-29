@@ -17,6 +17,11 @@ layout: default
   {% endfor %}
 </dl>
 {{ content }}
+{% if page.see %}<h2>Read next</h2>
+<ul>
+  {% for s in page.see %}<li><a href="{{ s.url | relative_url }}">{{ s.title }}</a></li>
+  {% endfor %}
+</ul>{% endif %}
 <nav class="next-runs" aria-label="More case runs">
   {% if page.previous %}<a href="{{ page.previous.url | relative_url }}">Earlier: {{ page.previous.title }}</a>{% endif %}
   {% if page.next %}<a href="{{ page.next.url | relative_url }}">Later: {{ page.next.title }}</a>{% endif %}

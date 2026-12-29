@@ -1,6 +1,7 @@
 ---
 layout: post
 title: "One fan wall fails in a 1 MW data hall"
+search_title: "Data centre CFD: one fan wall fails in a 1 MW hall"
 description: "Ten rack rows, five fan walls, one of them dead. An AI agent finds four rows breathing air above the 27 °C limit."
 date: 2026-12-23 00:09:00 +1100
 shown: 2026-12-13
@@ -13,6 +14,9 @@ video:
   iso: "PT3M25S"
   silent: false
   caption: "3 min 25 s, with music. The waits are fast-forwarded."
+see:
+  - { url: "/guides/openfoam-with-an-ai-agent-mcp.html", title: "Run OpenFOAM with an AI agent" }
+  - { url: "/guides/residual-targets-and-convergence.html", title: "Residual targets and convergence" }
 facts:
   - { k: "Rows over 27 °C", v: "4 of 10" }
   - { k: "Hottest row", v: "34.4 °C" }

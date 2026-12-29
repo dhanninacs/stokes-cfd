@@ -1,6 +1,7 @@
 ---
 layout: post
 title: "An AI agent sets up a wind study"
+search_title: "An AI agent sets up a CFD wind study of a city block"
 description: "One request, and an agent builds fourteen buildings, picks a wrong outlet, is caught, fixes it, meshes a million cells and solves them on a GPU."
 date: 2026-12-23 00:07:00 +1100
 shown: 2026-12-11
@@ -13,6 +14,9 @@ video:
   iso: "PT1M37S"
   silent: true
   caption: "1 min 37 s, no sound. Left, the agent’s session; right, Stokes. The waits are fast-forwarded."
+see:
+  - { url: "/guides/openfoam-with-an-ai-agent-mcp.html", title: "Run OpenFOAM with an AI agent" }
+  - { url: "/guides/openfoam-gui-comparison.html", title: "OpenFOAM GUIs compared" }
 facts:
   - { k: "Cells", v: "1,060,460" }
   - { k: "Mesh", v: "10.3 min" }

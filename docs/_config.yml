@@ -3,6 +3,12 @@ description: An OpenFOAM GUI for Windows and Linux. Import STEP or model the par
 url: https://stokescfd.com
 baseurl: ""
 lang: en
+# Named as author and publisher in the structured data.
+author:
+  name: Stokes CFD
+  type: Organization
+  url: https://stokescfd.com/
+logo: /assets/logo.png
 # Profiles listed as sameAs in the structured data, so search engines tie them to the site.
 social:
   name: Stokes

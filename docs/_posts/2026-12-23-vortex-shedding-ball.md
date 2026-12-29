@@ -1,6 +1,7 @@
 ---
 layout: post
 title: "Vortex shedding behind a ball"
+search_title: "Vortex shedding behind a sphere at Reynolds number 530"
 description: "Air at 1 m/s past an 8 mm ball, Reynolds number about 530. The wake swings about 23 times a second."
 date: 2026-12-23 00:06:00 +1100
 shown: 2026-11-25
@@ -13,6 +14,9 @@ video:
   iso: "PT8S"
   silent: true
   caption: "8 s, no sound. It plays 0.4 s of flow, about twenty times slower than it happened."
+see:
+  - { url: "/guides/reynolds-number.html", title: "The Reynolds number, live" }
+  - { url: "/guides/residual-targets-and-convergence.html", title: "Residual targets and convergence" }
 facts:
   - { k: "Reynolds number", v: "about 530" }
   - { k: "Shedding", v: "about 23 Hz" }

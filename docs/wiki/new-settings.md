@@ -1,5 +1,6 @@
 ---
 title: "What StokesMesh adds to meshDict"
+search_title: "First layer height and other new meshDict settings"
 description: "The meshDict settings StokesMesh adds to cfMesh: exact first layer height, total thickness, sizing by curvature and gaps, swept meshes, structured blocks and marked lines."
 source: "https://github.com/dhanninacs/StokesMesh/blob/main/docs/SETTINGS.md"
 ---

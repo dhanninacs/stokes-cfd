@@ -1,6 +1,7 @@
 ---
 layout: post
 title: "One GPU against 20 CPU cores"
+search_title: "GPU vs 20 CPU cores: a city block wind study, timed"
 description: "The same city block on the same mesh. The GPU reached the settled street-level wind in 74 s and the CPUs in 206 s, 0.15 % apart."
 date: 2026-12-23 00:08:00 +1100
 shown: 2026-12-11
@@ -13,6 +14,9 @@ video:
   iso: "PT33S"
   silent: true
   caption: "33 s, no sound. The clock runs ten times faster than real time."
+see:
+  - { url: "/foamwin/", title: "FoamWin, OpenFOAM 14 for Windows" }
+  - { url: "/guides/openfoam-14-on-windows-without-wsl.html", title: "Run OpenFOAM 14 on Windows without WSL" }
 facts:
   - { k: "One GPU", v: "74 s" }
   - { k: "20 CPU cores", v: "206 s" }

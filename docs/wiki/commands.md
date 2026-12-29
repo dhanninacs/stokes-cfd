@@ -1,5 +1,6 @@
 ---
 title: "Every stokesmesh command"
+search_title: "stokesmesh command reference: every command and option"
 description: "Reference for the stokesmesh command line: each of its commands with an example, and every option with what it takes, its default and what it does."
 source: "https://github.com/dhanninacs/StokesMesh/blob/main/docs/COMMANDS.md"
 ---

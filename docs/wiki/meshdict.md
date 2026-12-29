@@ -1,5 +1,6 @@
 ---
 title: "Every meshDict setting"
+search_title: "cfMesh meshDict reference: every setting"
 description: "Reference for system/meshDict in OpenFOAM 14: cell sizes, refinement, boundary layers, patch names and the programs cartesianMesh, tetMesh and pMesh that read it."
 source: "https://github.com/dhanninacs/StokesMesh/blob/main/docs/MESHDICT.md"
 ---

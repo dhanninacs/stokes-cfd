@@ -80,3 +80,11 @@
  "thumbnailUrl":"{{ root }}{{ page.image }}","contentUrl":"{{ root }}/video/{{ page.video.file }}.mp4","uploadDate":"{{ page.shown | date: '%Y-%m-%d' }}","duration":"{{ page.video.iso }}"}
 </script>
 {%- endif -%}
+{%- if page.layout == 'post' -%}
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[
+ {"@type":"ListItem","position":1,"name":"Stokes CFD","item":"{{ root }}/"},
+ {"@type":"ListItem","position":2,"name":"Blog","item":"{{ root }}/blog/"},
+ {"@type":"ListItem","position":3,"name":{{ page.title | jsonify }}}]}
+</script>
+{%- endif -%}
