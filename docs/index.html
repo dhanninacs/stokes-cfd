@@ -5,33 +5,48 @@ description: Stokes is a desktop CFD workbench and OpenFOAM 14 GUI for Windows (
 ---
 <section class="tank" data-tank aria-label="Stokes">
   <canvas aria-hidden="true"></canvas>
-  <h1><span data-obstacle translate="no">Stokes</span></h1>
+  <h1><span data-obstacle translate="no">Stokes</span><span class="sr">: a desktop CFD workbench and OpenFOAM GUI for Windows and Linux</span></h1>
   <div class="tank-foot">
-    <p>That is real flow, not a film: a small 2D solver is running in your browser, on
-      <span data-cells>a few hundred thousand</span> cells. Stir it.</p>
-    <button type="button" class="quiet" data-toggle aria-pressed="false" hidden><span>Pause</span></button>
+    <p>Real flow, not a film: a small 2D solver in your browser, on
+      <span data-cells>a few hundred thousand</span> cells. Move through it to stir&nbsp;it.</p>
+    <button type="button" class="quiet" data-toggle hidden><span>Pause</span></button>
   </div>
 </section>
 
 <section class="lead">
   <p class="tagline">CAD in. Results&nbsp;out.</p>
   <div>
-    <p>Stokes is a desktop CFD workbench and a graphical interface for OpenFOAM&nbsp;14, native on Windows
-    and Linux. Bring a part, say what flows through it, and OpenFOAM does the solving, all in one&nbsp;window.</p>
+    <p>Stokes is a desktop CFD workbench and a graphical interface for OpenFOAM&nbsp;14, native on Windows,
+    with no WSL, and on Linux. Import a STEP file or model the part, set the boundaries, mesh, solve and read
+    the results in one&nbsp;window.</p>
     <p class="cta"><a class="button" href="#install" data-track="hero_install" data-track-label="Install (hero)">Install Stokes</a>
-    <a class="more" href="#agents" data-track="hero_watch" data-track-label="Watch (hero)">Watch it work</a></p>
-    <p class="small">Free for noncommercial use. Pre-alpha: it runs from source for now.</p>
+    <a class="more" href="#app" data-track="hero_watch" data-track-label="Watch (hero)">Watch it work</a></p>
+    <p class="small">Free for noncommercial use. Pre-alpha, with no installer yet: you run it from&nbsp;source.</p>
   </div>
 </section>
 
-<a class="invite" id="slipstream" href="{{ '/play/' | relative_url }}" data-track="home_play" data-track-label="Slipstream (home)">
-  <img src="{{ '/images/site/slipstream.jpg' | relative_url }}" width="1920" height="960" alt="Petals carried on glowing threads of wind that curl past a stone, over snowy peaks and glowing flowers" loading="lazy">
-  <span><b>Slipstream</b><i>You are the wind. A calm game made of real, solved air.</i><em>Play</em></span>
-</a>
+<section class="app" id="app">
+  <div class="split">
+    <h2>One window, STEP file to&nbsp;streamlines.</h2>
+    <div>
+      <p>A mixing elbow, start to finish: import the part, set two inlets and an outlet, mesh it, run OpenFOAM
+      and read the&nbsp;result.</p>
+      <p><a class="more" href="{{ '/USAGE.html' | relative_url }}" data-track="home_usage" data-track-label="Elbow steps (home)">Do it yourself, step by step</a></p>
+    </div>
+  </div>
+  <figure class="film">
+    <video controls playsinline muted preload="none" width="1280" height="720" poster="{{ '/images/site/app-streamlines.webp' | relative_url }}" data-film="elbow-walkthrough">
+      <source src="{{ '/video/elbow-walkthrough.mp4' | relative_url }}" type="video/mp4">
+      Your browser can’t play this video. <a href="{{ '/video/elbow-walkthrough.mp4' | relative_url }}">Download it</a>.
+    </video>
+    <figcaption>1&nbsp;min 29&nbsp;s, no sound, waits sped up.
+    <a href="{{ '/blog/mixing-elbow-walkthrough.html' | relative_url }}">The run, with its numbers</a>.</figcaption>
+  </figure>
+</section>
 
 <section class="wide-shot" id="fast-mode">
   <figure>
-    <img src="{{ '/images/site/ring-wake.webp' | relative_url }}" width="2400" height="1100" alt="Air streaming through and round a ring: vortex rings peel off its inner and outer edges, then tangle into a turbulent wake" fetchpriority="low">
+    <picture><source media="(prefers-color-scheme: dark)" srcset="{{ '/images/site/ring-wake-dark.webp' | relative_url }}"><img src="{{ '/images/site/ring-wake.webp' | relative_url }}" width="2400" height="1100" alt="Air streaming through and round a ring: vortex rings peel off its inner and outer edges, then tangle into a turbulent wake" fetchpriority="low"></picture>
   </figure>
   <div class="split">
     <h2>See the flow before you&nbsp;mesh.</h2>
@@ -46,10 +61,11 @@ description: Stokes is a desktop CFD workbench and OpenFOAM 14 GUI for Windows (
   </div>
   <dl class="versus">
     <div><dt>Fast mode</dt><dd><b>36 s</b> on a GPU</dd><dd><b>9.17 mPa</b> pressure drop</dd></div>
-    <div><dt>OpenFOAM</dt><dd><b>5 min 20 s</b> on one CPU core</dd><dd><b>9.56 mPa</b> pressure drop</dd></div>
+    <div><dt>OpenFOAM</dt><dd><b>5 min 20 s</b> to mesh and solve, on one CPU core</dd><dd><b>9.56 mPa</b> pressure drop</dd></div>
   </dl>
-  <p class="small">Air past a 4&nbsp;mm ball in a duct: 4&nbsp;% apart. In passages only a few cells wide
-    the preview reads high, about 2 to 3 times the solved pressure drop on a fine gyroid&nbsp;core.</p>
+  <p class="small">One laminar case, air past a 4&nbsp;mm ball in a duct: 4&nbsp;% apart. In passages only a few
+    cells wide the preview reads high: about twice the solved pressure drop and three times the heat on a fine
+    gyroid&nbsp;core.</p>
 </section>
 
 <section class="fields" id="results" data-fields>
@@ -66,11 +82,11 @@ description: Stokes is a desktop CFD workbench and OpenFOAM 14 GUI for Windows (
     </div>
   </div>
   <figure class="stack">
-    <img data-shot="vorticity" src="{{ '/images/site/ring-vorticity.webp' | relative_url }}" width="2400" height="1000" alt="Vorticity on a slice through the ring: mirrored pairs of pink and green eddies peel off and drift downstream" loading="lazy">
-    <img data-shot="speed" src="{{ '/images/site/ring-speed.webp' | relative_url }}" width="2400" height="1000" alt="Speed on the same slice: a fast jet through the hole and slow pockets behind the ring" loading="lazy" hidden>
-    <img data-shot="crossflow" src="{{ '/images/site/ring-crossflow.webp' | relative_url }}" width="2400" height="1000" alt="Cross-flow velocity on the same slice: air drawn towards and away from the axis as each eddy passes" loading="lazy" hidden>
+    <picture><source media="(prefers-color-scheme: dark)" srcset="{{ '/images/site/ring-vorticity-dark.webp' | relative_url }}"><img data-shot="vorticity" src="{{ '/images/site/ring-vorticity.webp' | relative_url }}" width="2400" height="1000" alt="Vorticity on a slice through the ring: mirrored pairs of pink and green eddies peel off and drift downstream" loading="lazy"></picture>
+    <picture><source media="(prefers-color-scheme: dark)" srcset="{{ '/images/site/ring-speed-dark.webp' | relative_url }}"><img data-shot="speed" src="{{ '/images/site/ring-speed.webp' | relative_url }}" width="2400" height="1000" alt="Speed on the same slice: a fast jet through the hole and slow pockets behind the ring" loading="lazy" hidden></picture>
+    <picture><source media="(prefers-color-scheme: dark)" srcset="{{ '/images/site/ring-crossflow-dark.webp' | relative_url }}"><img data-shot="crossflow" src="{{ '/images/site/ring-crossflow.webp' | relative_url }}" width="2400" height="1000" alt="Cross-flow velocity on the same slice: air drawn towards and away from the axis as each eddy passes" loading="lazy" hidden></picture>
   </figure>
-  <p class="small under">Solved in Stokes’ Fast mode; the fields were drawn in this site’s colours outside the&nbsp;app.</p>
+  <p class="small">Solved in Stokes’ Fast mode; the fields were drawn in this site’s colours outside the&nbsp;app.</p>
 </section>
 
 <section class="agents" id="agents">
@@ -80,6 +96,8 @@ description: Stokes is a desktop CFD workbench and OpenFOAM 14 GUI for Windows (
       <p>Anything you can click in Stokes, an AI agent can call. Connect one through the MCP server or
       the Claude Code plugin, describe the study, and watch the case take shape in the&nbsp;window.
       <a href="{{ '/guides/openfoam-with-an-ai-agent-mcp.html' | relative_url }}">How to connect an agent</a></p>
+      <p class="small">The MCP server needs a licence file with the assistant feature.
+      <button class="link-btn inline" type="button" data-contact="licence">Ask for one</button></p>
       <p>Stokes checks as it goes. In this film the agent picks a building’s front as the outlet; Stokes
       warns that the face looks back into the body, and the agent undoes it and finds the right&nbsp;one.</p>
     </div>
@@ -89,8 +107,8 @@ description: Stokes is a desktop CFD workbench and OpenFOAM 14 GUI for Windows (
       <source src="{{ '/video/stokes-agent-city-block.mp4' | relative_url }}" type="video/mp4">
       Your browser can’t play this video. <a href="{{ '/video/stokes-agent-city-block.mp4' | relative_url }}">Download it</a>.
     </video>
-    <figcaption>From an empty project to a wind study of a city block: 1.06&nbsp;million cells, solved on one
-    GPU. 1&nbsp;min 37&nbsp;s, no sound, waits fast-forwarded. There is also a longer one,
+    <figcaption>From an empty project to a wind study of a city block: 1.06&nbsp;million cells, 600
+    iterations on one GPU, stopped before it converged. 1&nbsp;min 37&nbsp;s, no sound, waits fast-forwarded. There is also a longer one,
     <a href="{{ '/video/stokes-agent-data-hall.mp4' | relative_url }}" data-track="video_hall" data-track-label="Data hall video">a cooling failure in a data hall</a>
     (3&nbsp;min 25&nbsp;s, with music). Both are written up, with their numbers and their limits:
     <a href="{{ '/blog/city-block-ai-agent.html' | relative_url }}">the city block</a> and
@@ -98,40 +116,36 @@ description: Stokes is a desktop CFD workbench and OpenFOAM 14 GUI for Windows (
   </figure>
 </section>
 
-<section class="learn" id="learn">
-  <div class="split">
-    <h2>New to flow? Play with&nbsp;it.</h2>
-    <div>
-      <p>Drag one slider and watch the wake of a cylinder go from two still eddies to a street of them, solved
-      in your browser and checked against published&nbsp;values.</p>
-      <p><a class="more" href="{{ '/guides/reynolds-number.html' | relative_url }}" data-track="home_reynolds" data-track-label="Reynolds guide (home)">Try the live cylinder</a></p>
-    </div>
-  </div>
-  <a href="{{ '/guides/reynolds-number.html' | relative_url }}" tabindex="-1" aria-hidden="true"><img src="{{ '/images/site/wake-street.webp' | relative_url }}" width="1800" height="600" alt="" loading="lazy"></a>
-</section>
-
 <section class="gpu" id="gpu">
   <h2>The same answer, sooner.</h2>
   <p class="lede">gpuSimpleFoam runs OpenFOAM’s steady solver entirely on one NVIDIA GPU, discretised term
-  by term the same way. On a 1.69&nbsp;million-cell city block the two street-level wind fields agree to
-  within 0.15&nbsp;%.</p>
+  by term the same way. On a 1.69&nbsp;million-cell city block, same mesh and settings, the two street-level
+  wind fields were 0.15&nbsp;% apart.</p>
   <dl class="race">
     <div style="--s:74"><dt>One RTX&nbsp;4000&nbsp;Ada</dt><dd><i></i><b>74 s</b></dd></div>
     <div style="--s:206"><dt>20 CPU cores</dt><dd><i></i><b>206 s</b></dd></div>
   </dl>
-  <p class="small">Time until the field at street level stops changing. It pays from about a million cells;
-  on small meshes the CPU is as fast or faster, and the Run card says so.
+  <p class="small">Time until the speed at street level is within 1&nbsp;% of its final field. One case; both runs
+  use k-ε and share its errors. The gain shrinks on small meshes, where the CPU can win, and the Run card says&nbsp;so.
   <a href="{{ '/video/city-block-gpu-race.mp4' | relative_url }}" data-track="video_race" data-track-label="GPU race video">Watch the race</a> (33&nbsp;s),
   <a href="{{ '/blog/city-block-gpu-race.html' | relative_url }}">read how it was run</a>, or see
   <a href="{{ '/foamwin/#numbers' | relative_url }}">timings at other sizes</a>.</p>
   <p class="small">No GPU? <a href="{{ '/cloud/' | relative_url }}" data-track="home_cloud" data-track-label="Cloud (home)">Stokes Cloud</a> is planned: your project stays on your computer and the run goes to a rented&nbsp;card.</p>
 </section>
 
-<section class="kit" id="specs">
+<section class="kit" id="family">
+  <h2>The mesher and the&nbsp;engine.</h2>
+  <dl>
+    <div><dt><a href="{{ '/stokesmesh/' | relative_url }}">StokesMesh</a></dt><dd>A free mesher for OpenFOAM&nbsp;14: hexcore, polyhedral and tetrahedral meshes with boundary layers. It filled a pipe with 50&nbsp;million cells in 110&nbsp;s on a 24-core desktop, and put all five layers on 99.5&nbsp;% of a CPU cooler’s metal. Measured by us, checked by nobody else&nbsp;yet.</dd></div>
+    <div><dt><a href="{{ '/foamwin/' | relative_url }}">FoamWin</a></dt><dd>OpenFOAM Foundation&nbsp;14 built as ordinary Windows programs, with an installer. No WSL, virtual machine or Docker. It is the engine under Stokes on Windows, and works on its own&nbsp;too.</dd></div>
+  </dl>
+</section>
+
+<section class="kit after" id="specs">
   <h2>What it handles.</h2>
   <dl>
     <div><dt>Geometry</dt><dd>STEP files, or build the part in the app: sketches, primitives, booleans, patterns, shells and gyroid, Schwarz&nbsp;P and diamond lattices.</dd></div>
-    <div><dt>Meshing</dt><dd>snappyHexMesh, cfMesh, blockMesh and Gmsh, with boundary layers and a quality check on every mesh. 2D and axisymmetric too.</dd></div>
+    <div><dt>Meshing</dt><dd>snappyHexMesh, cfMesh (or StokesMesh, our fork of it, with FoamWin win.23 and later), blockMesh and Gmsh, with boundary layers and a quality check on every mesh. 2D and axisymmetric too.</dd></div>
     <div><dt>Flow</dt><dd>Steady or transient, laminar or turbulent (k-ε, realizable k-ε, k-ω SST and more). Boundary values can follow a table, a sine or a pulse.</dd></div>
     <div><dt>Heat and species</dt><dd>Conjugate heat transfer across fluids and solids, species transport, and combustion with mechanisms such as GRI-Mech.</dd></div>
     <div><dt>Solvers</dt><dd>OpenFOAM’s own over MPI, coupledSimpleFoam on CPU or GPU, and gpuSimpleFoam on one NVIDIA GPU.</dd></div>
@@ -152,7 +166,7 @@ description: Stokes is a desktop CFD workbench and OpenFOAM 14 GUI for Windows (
         <button type="button" role="tab" id="tab-linux" aria-controls="pane-linux" aria-selected="false" tabindex="-1" data-track="install_tab_linux" data-track-label="Install tab: Linux">Linux</button>
       </div>
       <div id="pane-win" role="tabpanel" aria-labelledby="tab-win">
-<pre tabindex="0"><code>git clone -b windows https://github.com/dhanninacs/stokes-cfd.git
+<pre tabindex="0" role="region" aria-label="Windows commands"><code>git clone -b windows https://github.com/dhanninacs/stokes-cfd.git
 cd stokes-cfd
 powershell -ExecutionPolicy Bypass -File .\scripts\setup-windows.ps1 -Shortcut</code></pre>
         <p>The script builds Stokes, leaves a shortcut on your desktop, and offers to download
@@ -161,7 +175,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\setup-windows.ps1 -Shortcut</
         <p><a class="more" href="{{ '/INSTALL-WINDOWS.html' | relative_url }}" data-track="out_guide_windows" data-track-label="Full Windows guide">Full Windows guide</a></p>
       </div>
       <div id="pane-linux" role="tabpanel" aria-labelledby="tab-linux">
-<pre tabindex="0"><code>git clone -b linux https://github.com/dhanninacs/stokes-cfd.git
+<pre tabindex="0" role="region" aria-label="Linux commands"><code>git clone -b linux https://github.com/dhanninacs/stokes-cfd.git
 cd stokes-cfd
 python3.13 -m venv .venv
 .venv/bin/pip install -e ".[agent,server,ui,cad,extract,explore,materials]"
@@ -174,6 +188,19 @@ source /opt/openfoam14/etc/bashrc &amp;&amp; .venv/bin/python -m stokes.app</cod
   </div>
 </section>
 
+<section class="kit cards" id="runs">
+  <h2>Case runs.</h2>
+  <ul class="runs">
+    {% for post in site.posts limit: 3 %}<li><a href="{{ post.url | relative_url }}">
+      <img src="{{ post.image | relative_url }}" alt="" width="640" height="360" loading="lazy">
+      <h3>{{ post.title }}</h3>
+      <p>{{ post.description }}</p>
+    </a></li>
+    {% endfor %}
+  </ul>
+  <p><a class="more" href="{{ '/blog/' | relative_url }}">All case runs</a></p>
+</section>
+
 <section class="reads">
   <div id="guides">
     <h2>Guides</h2>
@@ -181,22 +208,34 @@ source /opt/openfoam14/etc/bashrc &amp;&amp; .venv/bin/python -m stokes.app</cod
       {% for g in site.data.guides %}{% unless g.group == 'Set up' %}{% for i in g.items %}<li><a href="{{ i.url | relative_url }}">{{ i.title }}</a></li>
       {% endfor %}{% endunless %}{% endfor %}<li><a href="{{ '/guides/' | relative_url }}">All guides</a></li>
     </ul>
-    <h2 style="margin-top:56px">Case runs</h2>
-    <ul>
-      {% for post in site.posts limit: 5 %}<li><a href="{{ post.url | relative_url }}">{{ post.title }}</a></li>
-      {% endfor %}<li><a href="{{ '/blog/' | relative_url }}">All case runs</a></li>
-    </ul>
   </div>
   <div id="questions">
     <h2>Questions</h2>
     <details><summary>Is it free?</summary><p>For noncommercial use, yes, under the PolyForm Noncommercial licence. The source is available, but it is not open source. For commercial use, get in touch.</p></details>
     <details><summary>Does it need WSL on Windows?</summary><p>No. It drives <a href="{{ '/foamwin/' | relative_url }}">FoamWin</a>, a native Windows build of OpenFOAM&nbsp;14, with no virtual machine or Docker layer.</p></details>
-    <details><summary>How does it compare with other OpenFOAM GUIs?</summary><p>It is the one built for AI agents and for OpenFOAM&nbsp;14, on Windows without WSL. It is also pre-alpha, and free only for noncommercial use. <a href="{{ '/guides/openfoam-gui-comparison.html' | relative_url }}">OpenFOAM GUIs compared</a> says when to pick another.</p></details>
+    <details><summary>How does it compare with other OpenFOAM GUIs?</summary><p>Of the six we compared in December 2026, it is the only graphical one where we found a documented MCP server for AI agents. It runs OpenFOAM Foundation&nbsp;14 on Windows without WSL. It is also pre-alpha, and free only for noncommercial use. <a href="{{ '/guides/openfoam-gui-comparison.html' | relative_url }}">OpenFOAM GUIs compared</a> says when to pick another.</p></details>
     <details><summary>Does it replace OpenFOAM?</summary><p>No. You install OpenFOAM separately. Stokes writes the case, runs your OpenFOAM tools as separate processes and reads the results back.</p></details>
     <details><summary>Do I need an NVIDIA GPU?</summary><p>Only for the GPU solvers. Every case also runs on CPU cores with OpenFOAM’s own. Fast mode works on a graphics card of any make, and falls back to the CPU slowly.</p></details>
     <details><summary>Can I open my own OpenFOAM cases?</summary><p>Yes. Import a case or one of the tutorials, edit its files as text inside the app, and run it.</p></details>
-    <details><summary>Can I run it on a remote machine?</summary><p>Yes. Start <code>python -m stokes.server</code> there and open it through an SSH tunnel. The server listens on 127.0.0.1 only and asks for a one-time token.</p></details>
+    <details><summary>Can I run it on a remote machine?</summary><p>Yes. Start <code>python -m stokes.server</code> there and open it through an SSH tunnel. The server listens on 127.0.0.1 only and asks for a token made for that session.</p></details>
   </div>
+</section>
+
+<a class="invite" id="slipstream" href="{{ '/play/' | relative_url }}" data-track="home_play" data-track-label="Slipstream (home)">
+  <img src="{{ '/images/site/slipstream.webp' | relative_url }}" width="1920" height="960" alt="Petals carried on glowing threads of wind that curl past a stone, over snowy peaks and glowing flowers" loading="lazy">
+  <span><b>Slipstream</b><i>You are the wind. A calm game made of real, solved air.</i><em>Play</em></span>
+</a>
+
+<section class="learn" id="learn">
+  <div class="split">
+    <h2>New to flow? Play with&nbsp;it.</h2>
+    <div>
+      <p>Drag one slider and watch the wake of a cylinder go from two still eddies to a street of them, solved
+      in your browser, within about 5 to 11&nbsp;% of published&nbsp;values.</p>
+      <p><a class="more" href="{{ '/guides/reynolds-number.html' | relative_url }}" data-track="home_reynolds" data-track-label="Reynolds guide (home)">Try the live cylinder</a></p>
+    </div>
+  </div>
+  <a href="{{ '/guides/reynolds-number.html' | relative_url }}" tabindex="-1" aria-hidden="true"><picture><source media="(prefers-color-scheme: dark)" srcset="{{ '/images/site/wake-street-dark.webp' | relative_url }}"><img src="{{ '/images/site/wake-street.webp' | relative_url }}" width="1800" height="600" alt="" loading="lazy"></picture></a>
 </section>
 
 <section class="contact-band" id="get-in-touch">

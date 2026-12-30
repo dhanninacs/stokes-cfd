@@ -51,5 +51,5 @@ Then the case is run both ways, with the same boundaries.
 
 This is one simple laminar case on one computer. The two times also compare a GPU with a single CPU core. In passages only
 a few cells wide the preview reads far too high: see [the gyroid exchanger]({{ '/blog/gyroid-heat-exchanger.html' |
-relative_url }}), where it gave 2 to 3 times the solved pressure drop and heat. Use Fast mode to look, and OpenFOAM to
+relative_url }}), where it gave about twice the solved pressure drop and three times the heat. Use Fast mode to look, and OpenFOAM to
 decide.

@@ -14,6 +14,7 @@
   var toggle = tank.querySelector("[data-toggle]");
   var note = tank.querySelector("[data-cells]");
   var still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var night = window.matchMedia("(prefers-color-scheme: dark)");
   var gl = canvas.getContext("webgl2", { alpha: false, antialias: false, powerPreference: "low-power" });
   if (!gl || !gl.getExtension("EXT_color_buffer_float")) { tank.classList.add("no-flow"); return; }
 
@@ -55,15 +56,17 @@
     " for(int i=0;i<9;i++){vec2 e=vec2(E[i]);float q=(e.x*e.x-1./3.)*P.x+(e.y*e.y-1./3.)*P.y+2.*e.x*e.y*P.z;f[i]=h[i]+(1.-1./t)*W[i]*4.5*q;}\n" +
     " put(f,r,u);}";
   var DRAW = "#version 300 es\n" +
-    "precision highp float;precision highp sampler2D;uniform sampler2D C,M;uniform vec2 S;uniform ivec2 N;uniform float k;out vec4 o;\n" +
+    "precision highp float;precision highp sampler2D;uniform sampler2D C,M;uniform vec2 S;uniform ivec2 N;uniform float k,dark;out vec4 o;\n" +
     "vec2 u(ivec2 q){return texelFetch(C,clamp(q,ivec2(0),N-1),0).zw;}\n" +
     "float w(ivec2 q){return (u(q+ivec2(1,0)).y-u(q-ivec2(1,0)).y-u(q+ivec2(0,1)).x+u(q-ivec2(0,1)).x)*.5;}\n" +
     // Quadratic B-spline of the vorticity: smooth when one cell covers several pixels.
     "float smoothw(vec2 p){ivec2 c=ivec2(floor(p));vec2 t=fract(p);vec2 a=.5*(1.-t)*(1.-t),d=.5*t*t,b=1.-a-d;float s=0.;\n" +
     " vec3 X=vec3(a.x,b.x,d.x),Y=vec3(a.y,b.y,d.y);for(int j=0;j<3;j++)for(int i=0;i<3;i++)s+=X[i]*Y[j]*w(c+ivec2(i-1,j-1));return s;}\n" +
-    "vec3 dye(vec3 a,vec3 b,vec3 c,float t){return t<.4?mix(vec3(1),a,t/.4):t<.75?mix(a,b,(t-.4)/.35):mix(b,c,(t-.75)/.25);}\n" +
+    "vec3 dye(vec3 w,vec3 a,vec3 b,vec3 c,float t){return t<.4?mix(w,a,t/.4):t<.75?mix(a,b,(t-.4)/.35):mix(b,c,(t-.75)/.25);}\n" +
     "void main(){vec2 p=gl_FragCoord.xy/S*vec2(N);vec2 z=min(p,vec2(N)-p);float v=smoothw(p)*k*smoothstep(6.,34.,p.x)*smoothstep(8.,34.,z.y);float t=.92*(1.-exp(-.75*abs(v)));t=smoothstep(.015,1.,t);\n" +
-    " vec3 l=dye(vec3(.984,.808,.796),vec3(.886,.208,.357),vec3(.62,.07,.25),t),g=dye(vec3(.733,.878,.827),vec3(.055,.486,.416),vec3(.03,.33,.28),t);\n" +
+    // On white the dyes deepen; in the dark scheme they light up out of the page's own colour.
+    " vec3 l=dark<.5?dye(vec3(1),vec3(.984,.808,.796),vec3(.886,.208,.357),vec3(.62,.07,.25),t):dye(vec3(.059,.086,.078),vec3(.33,.13,.17),vec3(.86,.27,.41),vec3(1.,.62,.69),t);\n" +
+    " vec3 g=dark<.5?dye(vec3(1),vec3(.733,.878,.827),vec3(.055,.486,.416),vec3(.03,.33,.28),t):dye(vec3(.059,.086,.078),vec3(.08,.23,.20),vec3(.12,.58,.49),vec3(.55,.90,.80),t);\n" +
     " o=vec4(v>0.?l:g,1.);}";
 
   function shader(type, src) {
@@ -160,6 +163,7 @@
     gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, sides[now].t[2]);
     gl.uniform1i(drawer.u.C, 2); gl.uniform2i(drawer.u.N, nx, ny);
     gl.uniform2f(drawer.u.S, canvas.width, canvas.height); gl.uniform1f(drawer.u.k, gain);
+    gl.uniform1f(drawer.u.dark, night.matches ? 1 : 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
@@ -183,19 +187,20 @@
   function quiet() { // reduced motion: solve out of sight, then show one still picture
     if (playing) return;
     steps(24);
-    if (taken < STILL_STEPS) requestAnimationFrame(quiet); else draw();
+    if (taken < STILL_STEPS) requestAnimationFrame(quiet); else { draw(); tank.classList.add("flowing"); }
   }
   function label() {
-    toggle.setAttribute("aria-pressed", String(!playing));
     toggle.querySelector("span").textContent = playing ? "Pause" : "Play";
   }
   function start() {
     if (!build()) { tank.classList.add("no-flow"); return; }
-    draw(); tank.classList.add("flowing"); toggle.hidden = false; label();
+    if (playing) { draw(); tank.classList.add("flowing"); }
+    toggle.hidden = false; label();
     if (playing) wake(); else quiet();
   }
-  toggle.addEventListener("click", function () { playing = !playing; label(); wake(); });
+  toggle.addEventListener("click", function () { playing = !playing; if (playing) tank.classList.add("flowing"); label(); wake(); });
   document.addEventListener("visibilitychange", wake);
+  night.addEventListener("change", function () { if (sides.length && (playing || taken >= STILL_STEPS)) draw(); });
   new IntersectionObserver(function (e) { seen = e[0].isIntersecting; wake(); }).observe(tank);
   canvas.addEventListener("webglcontextlost", function (e) { e.preventDefault(); playing = false; tank.classList.add("no-flow"); });
 
@@ -214,7 +219,7 @@
   window.addEventListener("resize", function () { // a phone's address bar changes only the height
     if (window.innerWidth === width) return;
     width = window.innerWidth; clearTimeout(wait);
-    wait = setTimeout(function () { if (build()) { draw(); if (playing) wake(); else quiet(); } }, 250);
+    wait = setTimeout(function () { if (build()) { if (playing) { draw(); wake(); } else quiet(); } }, 250);
   });
   width = window.innerWidth;
   var font = getComputedStyle(word);
