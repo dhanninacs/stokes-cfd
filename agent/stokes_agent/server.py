@@ -18,7 +18,7 @@ from typing import Any
 
 from stokes.errors import ProtocolError, StokesError
 from stokes.log import fields, get_logger
-from stokes_agent import __version__, protocol
+from stokes_agent import __version__, protocol, reader_process, reads
 from stokes_agent.jobs import JobBadParams, JobError, JobStore, Step, default_root
 from stokes_agent.probe import probe_host
 
@@ -288,7 +288,7 @@ class AgentServer:
                     details={"job": job, "state": state.get("state")},
                 )
             job_dir = store.job_dir(job)
-            name = "surfaces.stkmsh"
+            name = reads.SURFACES
             # **A read-only cache lookup must not CREATE anything.** This used
             # `extract.artifacts_dir`, which does `mkdir(parents=True, exist_ok=True)` — so asking
             # whether an artifact exists made a folder, and it followed a symlinked `artifacts` to
@@ -313,21 +313,9 @@ class AgentServer:
                     "patches": cached["patches"],
                     "cached": True,
                 }
-            data, header = extract.extract_surfaces(job_dir)
-            if len(data) > extract.MAX_ARTIFACT_BYTES:
-                raise AgentTooLarge(
-                    f"the artifact would be {len(data) / 2**30:.1f} GiB",
-                    details={"job": job, "bytes": len(data)},
-                )
-            written = extract.write_artifact(job_dir, name, data)
+            written = reader_process.run("surfaces", {"job_dir": str(job_dir)})
             store.record_artifact(job, name, written["size"], written["sha256"])
-            return {
-                "artifact": name,
-                "size": written["size"],
-                "sha256": written["sha256"],
-                "patches": header["patches"],
-                "cached": False,
-            }
+            return {**written, "cached": False}
 
         try:
             return await asyncio.to_thread(work)
@@ -411,8 +399,17 @@ class AgentServer:
                     f"the job is {state!r}; it can be exported once it is done",
                     details={"job": job, "state": state},
                 )
-            return export.pack(
-                store.job_dir(job), token, include, times, progress, stop.is_set, fluent
+            return reader_process.run(
+                "export",
+                {
+                    "job_dir": str(store.job_dir(job)),
+                    "token": token,
+                    "include": include,
+                    "times": times,
+                    "fluent": fluent,
+                },
+                progress=progress,
+                stop=stop,
             )
 
         try:
@@ -482,30 +479,6 @@ class AgentServer:
             # **The job's own engine picks the fields** (ADR-0027 step 4): an energy job's cut
             # carries `T` and absolute `p`, an incompressible one exactly what it always did.
             engine = extract.engine_of_job(state)
-            cut = extract.cut_slice(
-                job_dir,
-                [float(v) for v in wanted["origin"]],
-                [float(v) for v in wanted["normal"]],
-                time,
-                engine=engine,
-            )
-            # **Packed here, not shipped as arrays.** `pack_fields` is pure numpy and already
-            # produces exactly the artifact the `.stkfld` reader understands, with no patches - so
-            # the server writes what it receives and the cut travels as one blob rather than as a
-            # structure the server would have to re-encode. `time` goes in because the header keeps
-            # it and a client shows the time a cut belongs to.
-            data, header = extract.pack_fields(
-                [], cut, cut.get("time", 0.0), _cut_units(extract, engine, job_dir, cut)
-            )
-            if len(data) > extract.MAX_ARTIFACT_BYTES:
-                raise AgentTooLarge(
-                    f"the cut would be {len(data) / 2**30:.1f} GiB",
-                    details={"job": job, "bytes": len(data)},
-                )
-            # **Written and recorded like every other artifact**, so the server fetches it by name
-            # with its size and digest checked - the same path `extract.fields` takes. Returning the
-            # bytes inline would be a second transport with no verification, which is how a
-            # truncated cut would reach a client as a plausible-looking one.
             # **The agent names the file from the plane it was given, and does not hash it the way
             # the server's cache does.** The two are allowed to disagree about the name - the server
             # renames it into its own cache key on arrival - and they MUST, because the agent is a
@@ -514,7 +487,17 @@ class AgentServer:
             parts = (*wanted["origin"], *wanted["normal"])
             name = "slice-" + "-".join(f"{float(v):.6g}" for v in parts)
             name = name.replace(".", "_") + ".stkfld"
-            written = extract.write_artifact(job_dir, name, data)
+            written = reader_process.run(
+                "plane_cut",
+                {
+                    "job_dir": str(job_dir),
+                    "name": name,
+                    "origin": [float(v) for v in wanted["origin"]],
+                    "normal": [float(v) for v in wanted["normal"]],
+                    "engine": engine,
+                    "time": time,
+                },
+            )
             store.record_artifact(job, name, written["size"], written["sha256"])
             # **The host keeps a SMALL LRU of slice artifacts** (Opus M4). Every distinct
             # plane wrote a new `slice-*.stkfld` that was **never removed**, so dragging a slice
@@ -527,12 +510,8 @@ class AgentServer:
                 "size": written["size"],
                 "sha256": written["sha256"],
                 "plane": wanted,
-                "time": header["time"],
-                "slice": {
-                    "points": (header.get("slice") or {}).get("points", 0),
-                    "triangles": (header.get("slice") or {}).get("triangles", 0),
-                    "edges": (header.get("slice") or {}).get("edges", 0),
-                },
+                "time": written["time"],
+                "slice": written["counts"],
             }
 
         return await asyncio.to_thread(work)
@@ -573,25 +552,26 @@ class AgentServer:
                 )
             job_dir = store.job_dir(job)
             engine = extract.engine_of_job(state)
-            try:
-                cut = extract.cut_iso(job_dir, field, float(value), time, engine=engine)
-            except ValueError as exc:
-                raise AgentBadParams(str(exc), details={"job": job, "field": field}) from exc
-            data, header = extract.pack_fields(
-                [], cut, cut.get("time", 0.0), _cut_units(extract, engine, job_dir, cut)
-            )
-            if len(data) > extract.MAX_ARTIFACT_BYTES:
-                raise AgentTooLarge(
-                    f"the surface would be {len(data) / 2**30:.1f} GiB",
-                    details={"job": job, "bytes": len(data)},
-                )
             # **The name is built from the request, as the slice's is**, with the agent and the
             # server free to disagree about it: the server renames the file on arrival. **Hashed,
             # not spelled out**: an artifact name is lower case without `+`, so `iso-T-300` and
             # `iso-p-1e+05` were refused by `_contained` after the cut had been paid for.
             digest = hashlib.sha256(f"{field}|{float(value)!r}".encode()).hexdigest()
             name = f"iso-{digest[:24]}.stkfld"
-            written = extract.write_artifact(job_dir, name, data)
+            try:
+                written = reader_process.run(
+                    "iso_cut",
+                    {
+                        "job_dir": str(job_dir),
+                        "name": name,
+                        "field": field,
+                        "value": float(value),
+                        "engine": engine,
+                        "time": time,
+                    },
+                )
+            except ValueError as exc:
+                raise AgentBadParams(str(exc), details={"job": job, "field": field}) from exc
             store.record_artifact(job, name, written["size"], written["sha256"])
             _prune_slice_artifacts(job_dir, job, store, prefix="iso-")
             return {
@@ -600,12 +580,8 @@ class AgentServer:
                 "sha256": written["sha256"],
                 "field": field,
                 "value": float(value),
-                "time": header["time"],
-                "surface": {
-                    "points": (header.get("slice") or {}).get("points", 0),
-                    "triangles": (header.get("slice") or {}).get("triangles", 0),
-                    "edges": (header.get("slice") or {}).get("edges", 0),
-                },
+                "time": written["time"],
+                "surface": written["counts"],
             }
 
         return await asyncio.to_thread(work)
@@ -675,23 +651,28 @@ class AgentServer:
                 )
             engine = extract.engine_of_job(state)
             try:
-                return trace.trace_case(
-                    store.job_dir(job),
-                    None if patches else np.asarray(seeds, dtype=float),
-                    time=time,
-                    engine=engine,
-                    seed_patches=patches,
-                    seed_count=int(seed_count),
-                    follow_walls=follow_walls,
-                    terminal_fraction=float(terminal_fraction),
-                    max_steps=min(int(max_steps), trace.MAX_STEPS),
-                    direction=direction,
-                    max_length=max_length,
-                    step_cells=float(step_cells),
-                    max_step_cells=float(max_step_cells),
-                    max_points=max(2, min(int(max_points), 1000)),
+                return reader_process.run(
+                    "trace",
+                    {
+                        "job_dir": str(store.job_dir(job)),
+                        "seeds": None if patches else seeds,
+                        "options": {
+                            "time": time,
+                            "engine": engine,
+                            "seed_patches": patches,
+                            "seed_count": int(seed_count),
+                            "follow_walls": follow_walls,
+                            "terminal_fraction": float(terminal_fraction),
+                            "max_steps": min(int(max_steps), trace.MAX_STEPS),
+                            "direction": direction,
+                            "max_length": max_length,
+                            "step_cells": float(step_cells),
+                            "max_step_cells": float(max_step_cells),
+                            "max_points": max(2, min(int(max_points), 1000)),
+                        },
+                    },
                 )
-            except (trace.TraceInvalid, ValueError) as exc:
+            except ValueError as exc:
                 raise AgentBadParams(str(exc), details={"job": job}) from exc
 
         return await asyncio.to_thread(work)
@@ -704,7 +685,7 @@ class AgentServer:
         Answered in the reply like `stream.trace`: at most 2,000 points and vectors as float32
         bytes, with the lattice spacing in metres.
         """
-        from stokes_agent import extract, sample
+        from stokes_agent import extract
 
         if not isinstance(count, int | float) or not 0 < count <= 100_000:
             raise AgentBadParams("count must be a positive number of samples")
@@ -719,8 +700,16 @@ class AgentServer:
                 )
             engine = extract.engine_of_job(state)
             try:
-                return sample.sample_case(store.job_dir(job), int(count), time=time, engine=engine)
-            except (sample.SampleInvalid, ValueError) as exc:
+                return reader_process.run(
+                    "sample",
+                    {
+                        "job_dir": str(store.job_dir(job)),
+                        "count": int(count),
+                        "time": time,
+                        "engine": engine,
+                    },
+                )
+            except ValueError as exc:
                 raise AgentBadParams(str(exc), details={"job": job}) from exc
 
         return await asyncio.to_thread(work)
@@ -734,7 +723,6 @@ class AgentServer:
         plane is checked by the same `_slice_plane` the results slice uses. `by_type` adds what each
         cell is (its shape, boundary layer and size).
         """
-        from stokes_agent import meshcut
         from stokes_agent.fluent_mesh import FluentMeshError
 
         wanted = _slice_plane(plane)
@@ -748,11 +736,14 @@ class AgentServer:
                     details={"job": job, "state": state.get("state")},
                 )
             try:
-                return meshcut.cut_mesh(
-                    store.job_dir(job),
-                    [float(v) for v in wanted["origin"]],
-                    [float(v) for v in wanted["normal"]],
-                    by_type=bool(by_type),
+                return reader_process.run(
+                    "mesh_cut",
+                    {
+                        "job_dir": str(store.job_dir(job)),
+                        "origin": [float(v) for v in wanted["origin"]],
+                        "normal": [float(v) for v in wanted["normal"]],
+                        "by_type": bool(by_type),
+                    },
                 )
             except (ValueError, FluentMeshError) as exc:
                 raise AgentBadParams(str(exc), details={"job": job}) from exc
@@ -785,9 +776,6 @@ class AgentServer:
 
         Runs off the event loop: a 5 M-cell boundary takes seconds to measure.
         """
-        import numpy as np
-
-        from stokes_agent import extract, fidelity
 
         def work() -> dict[str, Any]:
             store = self._job_store()
@@ -808,27 +796,16 @@ class AgentServer:
                     "no CAD surfaces were given; fidelity needs the surfaces the mesh "
                     "was built from"
                 )
-            points: list[Any] = []
-            triangles: list[Any] = []
-            offset = 0
-            for name in cad_surfaces:
-                cad_p, cad_t = extract.read_stl(job_path(job_dir, name))
-                points.append(cad_p)
-                # **Indices are per file**, so each surface's triangles are shifted by the points
-                # already collected or every surface after the first refers to the wrong vertices.
-                triangles.append(cad_t + offset)
-                offset += len(cad_p)
-            mesh_points = extract.boundary_points(job_dir)
-            measured = fidelity.measure(
-                mesh_points=mesh_points,
-                mesh_triangles=[],
-                cad_points=np.concatenate(points, axis=0),
-                cad_triangles=np.concatenate(triangles, axis=0),
-                characteristic_length=characteristic_length,
-                cad_volume=cad_volume,
-                cell_size=cell_size,
+            return reader_process.run(
+                "mesh_fidelity",
+                {
+                    "job_dir": str(job_dir),
+                    "cad_files": [str(job_path(job_dir, name)) for name in cad_surfaces],
+                    "characteristic_length": characteristic_length,
+                    "cad_volume": cad_volume,
+                    "cell_size": cell_size,
+                },
             )
-            return measured.to_json()
 
         return await asyncio.to_thread(work)
 
@@ -881,19 +858,13 @@ class AgentServer:
             # read (or produced) before anything else: extracting fields against a mesh job with no
             # surfaces yet must fail on the missing surfaces, and finding out after the solve has
             # been read would waste the whole read.
-            name = "surfaces.stkmsh"
+            name = reads.SURFACES
             recorded = store.recorded_artifact(mesh_job, name)
             cached = extract.cached_artifact(mesh_dir, name) if recorded is not None else None
             if cached is None:
-                surfaces_data, surfaces_header = extract.extract_surfaces(mesh_dir)
-                if len(surfaces_data) > extract.MAX_ARTIFACT_BYTES:
-                    raise AgentTooLarge(
-                        f"the surfaces artifact would be {len(surfaces_data) / 2**30:.1f} GiB",
-                        details={"job": mesh_job, "bytes": len(surfaces_data)},
-                    )
-                written = extract.write_artifact(mesh_dir, name, surfaces_data)
-                store.record_artifact(mesh_job, name, written["size"], written["sha256"])
-                surface_patches = surfaces_header["patches"]
+                surfaces = reader_process.run("surfaces", {"job_dir": str(mesh_dir)})
+                store.record_artifact(mesh_job, name, surfaces["size"], surfaces["sha256"])
+                surface_patches = surfaces["patches"]
             else:
                 surface_patches = cached["patches"]
 
@@ -901,51 +872,19 @@ class AgentServer:
             if slice is not None:
                 plane = _slice_plane(slice)
 
-            data, header = extract.extract_fields(
-                job_dir,
-                {"patches": surface_patches},
-                plane,
-                engine=extract.engine_of_job(state),
-                time=time,
-                drawn=lambda: {
-                    patch: arrays["points"]
-                    for patch, arrays in extract.unpack_artifact(
-                        extract.artifact_bytes(mesh_dir, name)
-                    )[1].items()
+            written = reader_process.run(
+                "point_fields",
+                {
+                    "job_dir": str(job_dir),
+                    "mesh_dir": str(mesh_dir),
+                    "surface_patches": surface_patches,
+                    "plane": plane,
+                    "engine": extract.engine_of_job(state),
+                    "time": time,
                 },
             )
-            if len(data) > extract.MAX_ARTIFACT_BYTES:
-                raise AgentTooLarge(
-                    f"the artifact would be {len(data) / 2**30:.1f} GiB",
-                    details={"job": job, "bytes": len(data)},
-                )
-            written = extract.write_artifact(job_dir, "fields.stkfld", data)
-            store.record_artifact(job, "fields.stkfld", written["size"], written["sha256"])
-            result: dict[str, Any] = {
-                "artifact": "fields.stkfld",
-                "size": written["size"],
-                "sha256": written["sha256"],
-                "time": header["time"],
-                "times": header.get("times") or [],
-                "units": header.get("units") or {},
-                "patches": [
-                    {
-                        "name": entry["name"],
-                        "index": entry["index"],
-                        "points": entry["points"],
-                        "fields": list(entry["fields"]),
-                    }
-                    for entry in header["patches"]
-                ],
-                "slice": None,
-            }
-            if header["slice"] is not None:
-                result["slice"] = {
-                    "points": header["slice"]["points"],
-                    "triangles": header["slice"]["triangles"],
-                    "edges": header["slice"]["edges"],
-                }
-            return result
+            store.record_artifact(job, reads.FIELDS, written["size"], written["sha256"])
+            return written
 
         try:
             return await asyncio.to_thread(work)
@@ -1455,6 +1394,7 @@ class AgentServer:
         if self._jobs is None:
             return
         await asyncio.to_thread(self._jobs.shutdown)
+        await asyncio.to_thread(reader_process.shutdown)
 
     # ------------------------------------------------------------------ lifecycle
     async def start(self) -> tuple[str, int]:
@@ -1829,13 +1769,3 @@ def _prune_slice_artifacts(
     if removed and store is not None:
         with contextlib.suppress(Exception):
             store.forget_artifacts(job, removed)
-
-
-def _cut_units(
-    extract: Any, engine: str | None, job_dir: Path, cut: dict[str, Any]
-) -> dict[str, str]:
-    """A plane or iso cut's unit table: the engine's, or read from an imported case's files."""
-    if not extract.discovers(engine):
-        return dict(extract.units_for(engine))
-    names = sorted(cut.get("fields") or {})
-    return dict(extract.case_units(job_dir, float(cut.get("time", 0.0)), names))
