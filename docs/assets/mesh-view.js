@@ -24,7 +24,7 @@
     if (!w || !data) return;
     c.width = Math.round(w * r); c.height = Math.round(h * r);
     const g = c.getContext('2d'), m = mesh(i), p = lines(m), k = w / wide, s = data.side / 65535, [ox, oy] = data.from;
-    g.scale(r, r); g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); g.lineCap = 'round';
+    g.scale(r, r); g.fillStyle = colour('--sheet'); g.fillRect(0, 0, w, h); g.lineCap = 'round';
     const stroke = (a, b, col, thick) => {
       g.beginPath();
       for (let j = a * 4; j < b * 4; j += 4) {
@@ -38,12 +38,13 @@
     stroke(m.wall, p.length / 4, colour('--viridian'), wide > 6 ? 0.45 : 0.85);
     stroke(0, m.wall, colour('--madder'), 2.6);
     const step = [2, 1, 0.5, 0.2, 0.1, 0.05].find((v) => v * k < w * 0.4) || 0.05;
-    g.fillStyle = '#fff'; g.fillRect(10, h - 40, Math.max(step * k, 56) + 16, 32);
+    g.fillStyle = colour('--sheet'); g.fillRect(10, h - 40, Math.max(step * k, 56) + 16, 32);
     g.fillStyle = colour('--ink'); g.fillRect(18, h - 15, step * k, 2);
     g.font = '500 14px ' + colour('--text'); g.fillText(step + ' ' + data.unit, 18, h - 21);
     notes[i].textContent = m.say;
   }
   const all = () => { draw(0); draw(1); };
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => all());
   const press = (b) => places.forEach((q) => q.setAttribute('aria-pressed', q === b));
   const go = (b) => { [x, y, wide] = b.dataset.at.split(',').map(Number); press(b); all(); };
   const zoom = (f) => { wide = Math.min(data.side, Math.max(0.1, wide * f)); press(null); all(); };
