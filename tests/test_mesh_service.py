@@ -1056,7 +1056,9 @@ def test_a_wall_under_80_percent_earns_a_warning_and_stays_a_mesh(tmp_path: Path
     status = _finish(session, fake)
     node = session.project.find(status["path"])
     assert status["ok"] is True, "the mesh itself still meets the bar"
-    assert node.meta["warnings"] == ["walls: layers on 64 % of the faces of walls"]
+    assert node.meta["warnings"] == ["walls: the layers on walls are 64 % as thick as asked for"], (
+        "snappy's percentage is thickness, not a share of the faces"
+    )
 
 
 def test_a_good_coverage_warns_nothing(tmp_path: Path) -> None:

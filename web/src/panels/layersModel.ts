@@ -59,7 +59,8 @@ export interface WallRow {
 export interface Coverage {
   patch: string;
   coverage_percent: number;
-  /** Read off the mesh itself: how many layers, their heights in metres. snappyHexMesh's own table has no `measured`. */
+  /** Read off the mesh itself: the share of the wall with layers, how many, their heights in metres. Without it the row is
+   *  snappyHexMesh's own table, whose percentage is the thickness reached against the one asked for. */
   measured?: boolean;
   layers_mean?: number;
   fewest?: number;
@@ -135,8 +136,9 @@ export function coverageView(
     };
   }
   return {
-    text: `layers on ${rounded} % of this wall`,
+    text: `${rounded} % as thick as asked`,
     warning: row.coverage_percent < 80,
+    tip: "From snappyHexMesh: how thick the layers came out against what was asked, averaged over the wall",
   };
 }
 
