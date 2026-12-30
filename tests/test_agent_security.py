@@ -22,7 +22,7 @@ from typing import Any
 
 import pytest
 
-from stokes_agent import engine_env, extract, jobs
+from stokes_agent import engine_env, extract, jobs, reader_process, reads
 from stokes_agent.engine_env import EngineEnv, UnknownEngine, engine_id, resolve_engine
 from stokes_agent.jobpaths import JobPathError, check_result_path, check_staged_path
 from stokes_agent.jobs import JobBadParams, JobStore, Step
@@ -738,6 +738,8 @@ def test_a_cached_artifact_is_trusted_only_if_the_agents_record_says_so(
     )
     real = artifact("real")
     monkeypatch.setattr(extract, "extract_surfaces", lambda _dir: (real, {"patches": ["real"]}))
+    # In this process, where the line above is seen.
+    monkeypatch.setattr(reader_process, "run", lambda name, params: reads.READS[name](**params))
     server = AgentServer(jobs=store)
 
     first = asyncio.run(server._extract_surfaces(job))
