@@ -76,7 +76,7 @@ Then we asked for too much: ten layers of 0.52 mm in all, so two stacks need 1.0
 The fills still had all ten on 99.6 % of the metal, with 12 % of it squeezed below four fifths of the height asked for, and
 0.25 % below 30 %.
 
-A squeezed layer is still a layer, but its first cell is thinner than you asked for, so look at y⁺ after a run.
+A squeezed layer is still a layer, but its first cell is thinner than you asked for, so look at [y⁺]({{ '/guides/y-plus-first-layer-height.html' | relative_url }}) after a run.
 
 ## Where StokesMesh’s layers go flat
 

@@ -5,6 +5,9 @@
     - url: /guides/reynolds-number.html
       title: The Reynolds number, live
       says: Drag a slider and watch the wake of a cylinder go from still to a street of eddies.
+    - url: /guides/y-plus-first-layer-height.html
+      title: y⁺ and the first layer height, in pictures
+      says: What y⁺ is, why it changes the answer, a calculator checked against OpenFOAM, and how to hit it.
     - url: /guides/residual-targets-and-convergence.html
       title: Residual targets and convergence
       says: When a run is finished, and when it only stopped.
