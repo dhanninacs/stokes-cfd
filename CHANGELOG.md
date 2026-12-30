@@ -191,6 +191,8 @@ Changelog; versions follow semantic versioning.
 - **Fast mode in WSL.** `STOKES_FAST_ALLOW_NONCONFORMANT=1` lets Fast mode use the GPU through Mesa's Dozen (Vulkan on Direct3D 12), the only Vulkan route to the GPU in WSL, which wgpu hides as non-conformant. Off by default; how to build Dozen is in `docs/INSTALL-LINUX.md`.
 
 ### Fixed
+- **Stokes stood still for minutes after a run on a polyhedral mesh.** Results are now read in a process of their own, so the app keeps answering, and the reading itself is much faster: 22 seconds instead of more than five minutes for 245,000 cells.
+- **Vorticity and the Q-criterion were wrong on meshes with polyhedra.** They came from a gradient that is far off on such cells. y+ and wall shear stress were not affected. Read the results of earlier runs again to see the right figures.
 - On Windows a job that had finished could be marked failed when something else, a virus scanner for one, had its record open for a moment. Stokes now waits up to a second and a half for it.
 - **Wall heat flux in Results was far too low.** Against OpenFOAM's own figure in a heated pipe it was 12 % low on a plain mesh, and 48 to 101 % low with layers; it is now within 1 %. Read the wall heat flux of earlier runs again. The streams' heat and the heat balance were not affected.
 - **y+ and wall shear stress on thin layers and coarse wall cells.** On curved walls y+ was taken from a cell several layers up (20 where it was 1), and the shear stress from a gradient smoothed over the cells round each point, up to a third low. Both now come from the wall cells themselves; the largest stress on a turbulent pipe is within 3 % of OpenFOAM's own. **Read the results of earlier runs again before relying on their y+ or wall shear.**
