@@ -392,6 +392,9 @@ and an explicit spec; T0 time is the scarce resource.
   The GPU solve (CuPy, nvmath-python, cuDSS) is the user's own Python named by `STOKES_CONFIRM_GPU_PYTHON`, never
   a dependency; without it SciPy solves on the CPU up to 150,000 unknowns. Ported from the owner's own earlier
   unit-cell solver with the owner's confirmation.
+- **Results are read in their own process (2026-12-30; ADR-0075, proposed):** VTK holds the interpreter's lock, so the
+  agent reads no case with it itself: `stokes_agent/reader_process.py` runs the reads of `stokes_agent/reads.py`, and a new read
+  goes there. Gradients are `stokes_agent/gradient.py` (least squares over the edges); VTK's is slow and wrong on polyhedra.
 - **Side by side (2026-12-27; ADR-0074, proposed):** `compare.sources`/`cut`/`page` (`stokes/api/commands/compare.py`,
   `stokes/run/side_cuts.py`): two meshes or runs at one plane, moved together, values read at one place, or as one HTML
   file (`stokes/post/side_by_side.py`, `.html`). **One drawing**: `stokes/post/side_by_side.js` is bundled by the front

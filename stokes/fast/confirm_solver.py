@@ -687,10 +687,10 @@ def solve(
         port = (bkind == INLET) | (bkind == OUTLET)
         inlet_t = problem["btemp"].astype(float)[port][g.flow[bcell[port]]]
         t_face[f.kind > 0] = inlet_t
-        walls = (bcell, bdir, bkind, bval)
         wall = (bkind == WALL_T) | (bkind == WALL_Q)
+        walls = (bcell[wall], bdir[wall], bkind[wall], bval[wall])
         t0 = time.perf_counter()
-        T, info = energy(g, f, u, rho_cp, kappa, t_face, tuple(w[wall] for w in walls), xp)
+        T, info = energy(g, f, u, rho_cp, kappa, t_face, walls, xp)
         result["T"] = T
         result["energy"] = info
         result["energy_s"] = time.perf_counter() - t0

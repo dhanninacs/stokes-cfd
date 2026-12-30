@@ -291,7 +291,7 @@ def cobyla(
 
     def margins(u: Floats) -> Floats:
         slack = problem.margins(rec.evaluate_unit(u[None, :]))[0]
-        return np.where(np.isfinite(slack), slack, -_FAILED)
+        return np.asarray(np.where(np.isfinite(slack), slack, -_FAILED), dtype=np.float64)
 
     constraints: Sequence[dict[str, Any]] = (
         [{"type": "ineq", "fun": margins}] if n_margins else []

@@ -6,7 +6,7 @@ solved case, computes:
 
 * **on the internal mesh** (so every slice and cut plane carries them): `vorticity` (the curl of
   `U`, 1/s), its magnitude `vorticity_mag`, and the **Q-criterion** `Q = ½(|Ω|² − |S|²)` (1/s²),
-  from one velocity-gradient pass (`vtkGradientFilter` on the cell-to-point `U`);
+  from one velocity-gradient pass over the cell-to-point `U` (`stokes_agent.gradient`);
 * **on every wall patch**: the **wall shear stress** `wallShearStress` (vector and `_mag`) and
   **y+** (`yPlus`); with the energy equation, the **wall heat flux** `wallHeatFlux` (W/m²,
   positive into the fluid): `q = −(k + c·α_t) ∂T/∂n` with `n` into the fluid, `k = c·μ/Pr` from the
@@ -151,8 +151,8 @@ def read_conductivity(case_dir: Path) -> tuple[float | None, float | None]:
 
 
 #: The last gradients computed, by `_fingerprint`: one extraction reads the same case at the same
-#: time twice (the cut plane's reader and the walls'), and `vtkGradientFilter` costs 150 s for `∇U`
-#: on a 526 k-cell mesh with polyhedra (measured on the gyroid heat exchanger, ADR-0042).
+#: time twice (the cut plane's reader and the walls'), and `∇U` takes seconds on a mesh of some
+#: hundred thousand cells.
 _GRADIENTS: OrderedDict[tuple[Any, ...], np.ndarray | None] = OrderedDict()
 _GRADIENTS_KEPT = 4
 
@@ -193,30 +193,25 @@ def scalar_gradient(mesh: Any, name: str) -> np.ndarray | None:
     """`∇f` of a point scalar at the mesh's points, `(P, 3)`; None without the field."""
     if mesh is None or mesh.GetPointData().GetArray(name) is None:
         return None
-    return _remembered(_fingerprint(mesh, name), lambda: _scalar_gradient(mesh, name))
+    found = _remembered(_fingerprint(mesh, name), lambda: _gradient(mesh, name, 1))
+    return None if found is None else found.reshape(-1, 3)
 
 
-def _scalar_gradient(mesh: Any, name: str) -> np.ndarray | None:
+def _gradient(mesh: Any, name: str, components: int) -> np.ndarray | None:
+    """The gradient of a point array with that many components, `(P, components, 3)`, or None."""
     from vtkmodules.util.numpy_support import vtk_to_numpy
-    from vtkmodules.vtkCommonDataModel import vtkDataObject
-    from vtkmodules.vtkFiltersGeneral import vtkGradientFilter
 
-    if mesh is None or mesh.GetPointData().GetArray(name) is None:
-        return None
-    gradient = vtkGradientFilter()
-    gradient.SetInputData(mesh)
-    gradient.SetInputArrayToProcess(0, 0, 0, vtkDataObject.FIELD_ASSOCIATION_POINTS, name)
-    gradient.SetResultArrayName(f"grad_{name}")
-    gradient.Update()
-    array = gradient.GetOutput().GetPointData().GetArray(f"grad_{name}")
-    if array is None or int(array.GetNumberOfComponents()) != 3:
+    from stokes_agent.gradient import point_gradient
+
+    array = mesh.GetPointData().GetArray(name)
+    if int(array.GetNumberOfComponents()) != components:
         return None
     raw = vtk_to_numpy(array)  # type: ignore[no-untyped-call]
-    values = np.asarray(raw, dtype=np.float64).reshape(-1, 3)
+    values = np.asarray(raw, dtype=np.float64).reshape(-1, components)
     if values.shape[0] != mesh.GetNumberOfPoints():
         return None
-    filled = _fill_non_finite(values.reshape(-1, 1, 3), mesh)
-    return None if filled is None else filled.reshape(-1, 3)
+    found = point_gradient(mesh, values)
+    return None if found is None else _fill_non_finite(found, mesh)
 
 
 def wall_heat_flux(
@@ -263,38 +258,15 @@ def velocity_gradient(mesh: Any) -> np.ndarray | None:
     """`∇U` at the mesh's points, `(P, 3, 3)`, `[i, j] = ∂U_i/∂x_j`; None without a point `U`."""
     if mesh is None or mesh.GetNumberOfPoints() == 0 or mesh.GetPointData().GetArray("U") is None:
         return None
-    return _remembered(_fingerprint(mesh, "U"), lambda: _velocity_gradient(mesh))
-
-
-def _velocity_gradient(mesh: Any) -> np.ndarray | None:
-    from vtkmodules.util.numpy_support import vtk_to_numpy
-    from vtkmodules.vtkCommonDataModel import vtkDataObject
-    from vtkmodules.vtkFiltersGeneral import vtkGradientFilter
-
-    if mesh is None or mesh.GetNumberOfPoints() == 0 or mesh.GetPointData().GetArray("U") is None:
-        return None
-    gradient = vtkGradientFilter()
-    gradient.SetInputData(mesh)
-    gradient.SetInputArrayToProcess(0, 0, 0, vtkDataObject.FIELD_ASSOCIATION_POINTS, "U")
-    gradient.SetResultArrayName("gradU")
-    gradient.Update()
-    array = gradient.GetOutput().GetPointData().GetArray("gradU")
-    if array is None or int(array.GetNumberOfComponents()) != 9:
-        return None
-    raw = vtk_to_numpy(array)  # type: ignore[no-untyped-call]
-    values = np.asarray(raw, dtype=np.float64).reshape(-1, 3, 3)
-    if values.shape[0] != mesh.GetNumberOfPoints():
-        return None
-    return _fill_non_finite(values, mesh)
+    return _remembered(_fingerprint(mesh, "U"), lambda: _gradient(mesh, "U", 3))
 
 
 def _fill_non_finite(values: np.ndarray, mesh: Any) -> np.ndarray | None:
     """`values` with each point whose gradient is not finite given its nearest finite neighbour's.
 
-    VTK answers NaN at the odd point of a degenerate polyhedron (measured: 1 point of 43,904 on a
-    snapped duct bend). The artifact refuses NaN, and dropping vorticity everywhere for one point
-    would be the worse answer; the nearest point's gradient is the local estimate and the count is
-    logged. None when no point is finite.
+    A value that is not finite spoils the gradient at every point next to it. The artifact refuses
+    NaN, and dropping vorticity everywhere for one point would be the worse answer; the nearest
+    point's gradient is the local estimate and the count is logged. None when no point is finite.
     """
     from vtkmodules.util.numpy_support import vtk_to_numpy
 
