@@ -1,8 +1,8 @@
 ---
 layout: post
-title: "Ten boundary layers on a motorbike and a CPU cooler"
-search_title: "snappyHexMesh boundary layers vs StokesMesh: ten layers"
-description: "Ten thin layers on every wall, made with each of StokesMesh’s methods and with snappyHexMesh. Pictures of what each one kept, and where each gives way."
+title: "snappyHexMesh vs cfMesh vs StokesMesh: ten boundary layers compared"
+description: "Ten boundary layers, also called inflation or prism layers, on a motorbike and a CPU cooler: snappyHexMesh, the cfMesh way and StokesMesh’s fills, in pictures."
+tags: [Boundary layers, Meshing, snappyHexMesh, cfMesh, StokesMesh]
 date: 2026-12-30 03:30:00 +1100
 shown: 2026-12-30
 image: /images/stokesmesh/motorbike-layers.jpg
@@ -17,14 +17,16 @@ facts:
   - { k: "snappyHexMesh there", v: "under 1 %" }
 ---
 
-Slow air on a wall needs thin cells, often ten of them on top of each other, and there are three ways to make them.
+Slow air on a wall needs thin cells, often ten of them on top of each other. They are called boundary layers, inflation layers
+or prism layers, and there are three ways to make them.
 `snappyHexMesh` meshes the volume first, then pushes that mesh back from the wall and puts layers in the space, leaving them
 out where they would make bad cells. StokesMesh’s `cartesianMesh`, `tetMesh` and `pMesh` work as cfMesh does: they put one row
 of cells on the wall and slice it into layers, so all ten have to fit in that row. StokesMesh’s fills go the other way round.
 They start from a mesh of the surface, grow the layers off it one by one, and then fill the space that is left.
 
 Layers are easy on a flat plate and hard in a corner. So we asked every method for ten on a motorbike and on a CPU cooler, and
-counted how many were left.
+counted how many were left. We did not run cfMesh itself: StokesMesh is a fork of it, and its `cartesianMesh`, `tetMesh` and
+`pMesh` stand for the cfMesh way here.
 
 **Six of StokesMesh’s seven methods kept most of the ten on both parts. One, `pMesh`, flattened them on the motorbike.**
 

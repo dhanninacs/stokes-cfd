@@ -3,6 +3,7 @@ layout: post
 title: "A mixing elbow, from STEP file to streamlines"
 search_title: "OpenFOAM mixing elbow, from STEP file to streamlines"
 description: "Cold water meets hot in a two-inlet elbow. The whole case in one window: import, boundaries, mesh, an OpenFOAM run and the results."
+tags: [OpenFOAM, Heat transfer]
 date: 2026-12-23 00:01:00 +1100
 shown: 2026-11-09
 image: /images/video-poster.jpg

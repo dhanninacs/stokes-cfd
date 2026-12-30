@@ -6,7 +6,8 @@
 {% if page.search_title %}<title>{{ page.search_title | escape }} | {{ site.title }}</title>
 {% seo title=false %}{% else %}{% seo %}{% endif %}
 {% include schema.html %}
-{% feed_meta %}
+{% if page.layout == 'post' %}{% for t in page.tags %}<meta property="article:tag" content="{{ t | escape }}">
+{% endfor %}{% endif %}{% feed_meta %}
 <meta name="color-scheme" content="light">
 <meta name="robots" content="max-image-preview:large, max-snippet:-1, max-video-preview:-1">
 <meta name="theme-color" content="{% if page.tone == 'night' %}#04090b{% else %}#ffffff{% endif %}">

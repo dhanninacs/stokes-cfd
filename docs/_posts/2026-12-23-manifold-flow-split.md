@@ -3,6 +3,7 @@ layout: post
 title: "Evening out a manifold with 16 flow solves"
 search_title: "Manifold flow distribution: 16 OpenFOAM runs to even it"
 description: "One inlet, four outlets, unequal flow. Stokes moved three heights on its own until the split was nearly even, then ran out of room."
+tags: [OpenFOAM, Optimisation]
 date: 2026-12-23 00:02:00 +1100
 shown: 2026-11-15
 image: /images/manifold-before-after.jpg

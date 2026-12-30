@@ -3,6 +3,7 @@ layout: post
 title: "The wake of a ring"
 search_title: "Flow past a ring: vortices in a lattice Boltzmann run"
 description: "Air at 0.95 m/s through and round a 24 mm ring, on 1.75 million cells. The picture on the home page, with its other fields."
+tags: [Lattice Boltzmann, Vortices]
 date: 2026-12-23 00:10:00 +1100
 shown: 2026-12-22
 image: /images/site/ring-wake.webp

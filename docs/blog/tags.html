@@ -1,0 +1,15 @@
+---
+layout: default
+title: "Case runs by tag"
+description: The case runs on the Stokes blog, grouped by what they are about, from boundary layers and meshing to GPU solvers and AI agents.
+permalink: /blog/tags.html
+---
+<h1>Case runs by tag</h1>
+{% assign names = "" | split: "" %}{% for t in site.tags %}{% assign names = names | push: t[0] %}{% endfor %}{% assign names = names | sort_natural %}
+{% for name in names %}
+<h2 id="{{ name | slugify }}">{{ name }}</h2>
+<ul>
+  {% for post in site.tags[name] %}<li><a href="{{ post.url | relative_url }}">{{ post.title }}</a></li>
+  {% endfor %}
+</ul>
+{% endfor %}
