@@ -71,7 +71,7 @@ def _nearest(pool: Floats, anchors: Floats) -> Floats:
     if anchors.shape[0] == 0:
         return np.full(pool.shape[0], math.inf)
     sq = (pool**2).sum(axis=1)[:, None] + (anchors**2).sum(axis=1)[None, :] - 2.0 * pool @ anchors.T
-    return np.sqrt(np.maximum(sq.min(axis=1), 0.0))
+    return np.asarray(np.sqrt(np.maximum(sq.min(axis=1), 0.0)), dtype=np.float64)
 
 
 class _Proposer:

@@ -407,11 +407,12 @@ def coordinate(
     if length == 0:
         raise ReportInvalid("the direction must not be zero")
     d = d / length
-    along = (pos - o) @ d
+    along: np.ndarray = (pos - o) @ d
     if axis == "direction":
         return along
     across = (pos - o) - along[:, None] * d[None, :]
-    return np.linalg.norm(across, axis=1)
+    off: np.ndarray = np.linalg.norm(across, axis=1)
+    return off
 
 
 def centre_and_normal(surface: Surface) -> tuple[list[float], list[float] | None]:

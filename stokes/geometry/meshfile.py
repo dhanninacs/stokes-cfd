@@ -558,7 +558,7 @@ def _placed(points: F64, transform: F64) -> F64:
     if points.shape[0] == 0:
         return points
     homo = np.concatenate([points, np.ones((points.shape[0], 1))], axis=1)
-    return (homo @ transform)[:, :3]
+    return np.asarray((homo @ transform)[:, :3], dtype=np.float64)
 
 
 def _matrix(source: Path, text: str | None) -> F64:

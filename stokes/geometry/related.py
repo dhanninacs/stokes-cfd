@@ -138,7 +138,7 @@ def _covariance(normals: F64, areas: F64) -> F64 | None:
     areas = np.asarray(areas, dtype=np.float64)
     if normals.size == 0 or not (areas > 0.0).any():
         return None
-    return (normals.T * areas) @ normals / float(areas.sum())
+    return np.asarray((normals.T * areas) @ normals / float(areas.sum()), dtype=np.float64)
 
 
 def axis_of(normals: F64, areas: F64) -> tuple[F64, float]:
@@ -190,14 +190,15 @@ def axis_point(normals: F64, centroids: F64, areas: F64, axis: F64) -> F64:
     scatter = (n.T * w) @ n
     rhs = (p * w[:, None]).sum(axis=0) - (n * (w * (p * n).sum(axis=1))[:, None]).sum(axis=0)
     point = np.linalg.lstsq(total * np.eye(3) - scatter, rhs, rcond=None)[0]
-    return point - float(point @ np.asarray(axis, dtype=np.float64)) * axis
+    along = float(point @ np.asarray(axis, dtype=np.float64))
+    return np.asarray(point - along * axis, dtype=np.float64)
 
 
 def distance_to_axis(centroids: F64, origin: F64, axis: F64) -> F64:
     """The perpendicular distance of each point from the line through ``origin`` in direction
     ``axis``."""
     d = np.asarray(centroids, dtype=np.float64) - np.asarray(origin, dtype=np.float64)
-    return np.linalg.norm(d - (d @ axis)[:, None] * axis, axis=1)
+    return np.asarray(np.linalg.norm(d - (d @ axis)[:, None] * axis, axis=1), dtype=np.float64)
 
 
 def picked_radius(face_centroids: F64, face_areas: F64, origin: F64, axis: F64) -> float:
