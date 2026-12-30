@@ -72,12 +72,12 @@ describe("coverageView", () => {
       { patch: "walls", coverage_percent: 64 },
       { patch: "hot", coverage_percent: 96 },
     ];
-    expect(coverageView("walls", coverage)).toEqual({
-      text: "layers on 64 % of this wall",
+    expect(coverageView("walls", coverage)).toMatchObject({
+      text: "64 % as thick as asked",
       warning: true,
     });
-    expect(coverageView("hot", coverage)).toEqual({
-      text: "layers on 96 % of this wall",
+    expect(coverageView("hot", coverage)).toMatchObject({
+      text: "96 % as thick as asked",
       warning: false,
     });
   });

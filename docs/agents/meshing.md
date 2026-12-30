@@ -29,7 +29,8 @@ them at once (one undo step).
 
 Its `problems` say **where** the bad cells are (`at`, in metres, `near` which boundary); one that sits in one place has the call
 that mends it in `do`. Its `layers` are measured on the mesh: `layers_mean`, `first` against `first_asked`, `coverage_percent`,
-and `bare_at`, a place without any. Trust them over what you asked for. Both are empty on a host without a recent StokesMesh.
+and `bare_at`, a place without any. Trust them over what you asked for. snappyHexMesh's rows are its own table and have no
+`measured`: there `coverage_percent` is how thick the layers came out against what was asked, not how much of the wall has them. Both are empty on a host without a recent StokesMesh.
 
 **To show somebody what differs between two meshes or two runs**, write them as one page they can open in any browser:
 `compare.sources` for the ids, then `compare.page` with `sources`, an `axis` and, for runs, a `field` ('U', 'p', 'T'). It
