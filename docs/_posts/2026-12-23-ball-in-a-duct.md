@@ -3,6 +3,7 @@ layout: post
 title: "A ball in a duct: GPU preview against OpenFOAM"
 search_title: "Lattice Boltzmann vs OpenFOAM: flow past a ball in a duct"
 description: "The same case solved twice, first as a 36 second lattice Boltzmann preview, then in OpenFOAM. The pressure drops are 4 % apart."
+tags: [OpenFOAM, GPU, Lattice Boltzmann]
 date: 2026-12-23 00:03:00 +1100
 shown: 2026-11-22
 image: /images/ball-walkthrough-poster.jpg

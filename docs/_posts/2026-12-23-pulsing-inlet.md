@@ -3,6 +3,7 @@ layout: post
 title: "An inlet that breathes twice a second"
 search_title: "Pulsating inlet flow in OpenFOAM: a transient case"
 description: "Air pulses past a ball at 0.3 ± 0.15 m/s. One second of flow, 50 saved frames, and a time slider to play them."
+tags: [Transient flow]
 date: 2026-12-23 00:05:00 +1100
 shown: 2026-11-25
 image: /images/pulse-results-time.jpg

@@ -3,11 +3,12 @@ layout: post
 title: "Ten ways to mesh a CPU cooler"
 search_title: "CPU cooler mesh: snappyHexMesh vs cfMesh vs StokesMesh"
 description: "Boundary layers in fin gaps of 0.9 mm, made with StokesMesh, snappyHexMesh and cfMesh at the same cell sizes. Times, cells, pictures and what went wrong."
+tags: [Boundary layers, Meshing, snappyHexMesh, cfMesh, StokesMesh]
 date: 2026-12-27 20:00:00 +1100
 shown: 2026-12-27
 image: /images/stokesmesh/cooler-poster.jpg
 see:
-  - { url: "/blog/ten-boundary-layers.html", title: "Ten boundary layers on a motorbike and a CPU cooler" }
+  - { url: "/blog/ten-boundary-layers.html", title: "snappyHexMesh vs cfMesh vs StokesMesh: ten boundary layers compared" }
   - { url: "/stokesmesh/", title: "StokesMesh, the mesher" }
   - { url: "/wiki/new-settings.html", title: "What StokesMesh adds to meshDict" }
 facts:

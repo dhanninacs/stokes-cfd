@@ -3,6 +3,7 @@ layout: post
 title: "Vortex shedding behind a ball"
 search_title: "Vortex shedding behind a sphere at Reynolds number 530"
 description: "Air at 1 m/s past an 8 mm ball, Reynolds number about 530. The wake swings about 23 times a second."
+tags: [Transient flow, Vortices]
 date: 2026-12-23 00:06:00 +1100
 shown: 2026-11-25
 image: /images/ball-wake-shedding-poster.jpg

@@ -3,6 +3,7 @@ layout: post
 title: "One fan wall fails in a 1 MW data hall"
 search_title: "Data centre CFD: one fan wall fails in a 1 MW hall"
 description: "Ten rack rows, five fan walls, one of them dead. An AI agent finds four rows breathing air above the 27 °C limit."
+tags: [AI agents, Cooling]
 date: 2026-12-23 00:09:00 +1100
 shown: 2026-12-13
 image: /images/data-hall-poster.jpg

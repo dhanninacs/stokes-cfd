@@ -3,6 +3,7 @@ layout: post
 title: "An AI agent sets up a wind study"
 search_title: "An AI agent sets up a CFD wind study of a city block"
 description: "One request, and an agent builds fourteen buildings, picks a wrong outlet, is caught, fixes it, meshes a million cells and solves them on a GPU."
+tags: [AI agents, GPU, Wind]
 date: 2026-12-23 00:07:00 +1100
 shown: 2026-12-11
 image: /images/agent-poster.jpg
