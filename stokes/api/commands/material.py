@@ -65,8 +65,6 @@ from stokes.physics.materials.model import (
 from stokes.units import DIMENSIONS, format_quantity, quantity
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-
     from stokes.api.session import Session
     from stokes.model import Node, Project
     from stokes.physics.materials.catalogue import MethodSpec
@@ -1492,8 +1490,9 @@ def _sweep_axis(
     end = end if high is None else _si(project, high, dimension, "sweep_max")
     if not 0.0 < start < end < 1e15:
         raise ValidationError(f"a {sweep} sweep needs 0 < sweep_min < sweep_max")
-    spaced: Callable[..., Any] = np.linspace if sweep == "pressure" else np.geomspace
-    return np.asarray(spaced(start, end, count), dtype=np.float64)
+    if sweep == "pressure":
+        return np.asarray(np.linspace(start, end, count), dtype=np.float64)
+    return np.asarray(np.geomspace(start, end, count), dtype=np.float64)
 
 
 def _library_values(
