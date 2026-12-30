@@ -21,6 +21,8 @@ from stokes.physics.materials.model import KIND_PROPERTIES, PROPERTY_DIMENSIONS
 from stokes.units import DIMENSIONS, quantity
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from stokes.model import Node, Project
     from stokes.physics.materials.evaluate import Definition, State
     from stokes.physics.materials.fit_data import Comparison, Points
@@ -141,7 +143,7 @@ def _curve(found: Comparison, params: Json, method: str) -> tuple[list[float], l
     from stokes.physics.materials.fit_data import evaluated
 
     data = found.points
-    spaced = np.geomspace if data.sweep == "strain_rate" else np.linspace
+    spaced: Callable[..., Any] = np.geomspace if data.sweep == "strain_rate" else np.linspace
     x = np.clip(spaced(data.x[0], data.x[-1], CURVE_POINTS), data.x[0], data.x[-1])
     held = {k: v for k, v in params.items() if k not in ("valid_min", "valid_max")}
     y = evaluated(data, method, held, x)

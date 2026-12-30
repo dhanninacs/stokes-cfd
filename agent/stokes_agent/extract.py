@@ -1524,7 +1524,8 @@ def straddling_cells(mesh: Any, origin: Any, normal: Any) -> np.ndarray:
     span = xyz.max(axis=0) - xyz.min(axis=0)
     tolerance = 1e-9 * max(float(np.linalg.norm(span)), 1e-30)
     ids = np.flatnonzero(filled)[(lows < -tolerance) & (highs > tolerance)]
-    return ids.astype("int64")
+    found: np.ndarray[Any, np.dtype[Any]] = ids.astype("int64")
+    return found
 
 
 def _recut(

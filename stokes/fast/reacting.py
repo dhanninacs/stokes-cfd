@@ -345,7 +345,8 @@ def subgrid_variance(
     as the shaders have it."""
     zc = np.clip(np.asarray(z, dtype=np.float64), 0.0, 1.0)
     zv = VARIANCE_CONSTANT * np.asarray(gradient_squared, dtype=np.float64)
-    return np.clip(zv / np.maximum(zc * (1.0 - zc), 1e-6), 0.0, VARIANCE_MAX)
+    share = zv / np.maximum(zc * (1.0 - zc), 1e-6)
+    return np.asarray(np.clip(share, 0.0, VARIANCE_MAX), dtype=np.float64)
 
 
 def plane_variance(
