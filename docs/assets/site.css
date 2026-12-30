@@ -549,3 +549,38 @@ dialog.contact form[data-message] { position: relative; display: grid; grid-temp
 .prose td:first-child:nth-last-child(4) code { white-space: nowrap; }
 @media (max-width: 1440px) { .nav { gap: clamp(14px, 1.7vw, 32px); } }
 .newer { padding: 14px 18px; background: var(--celadon); border-radius: 10px; font-size: 16px; }
+
+/* The y+ guide: a live drawing, small illustrations, a chart and a calculator drawn to scale */
+.yp-view { padding: 0 var(--gutter); }
+.yp-view svg, .yp-chart svg, .yp-stack svg { display: block; width: 100%; height: auto; font-family: var(--text); }
+.yp-note { padding: 16px var(--gutter) 0; margin: 0; max-width: calc(48em + 2 * var(--gutter)); }
+.yp-set { display: flex; gap: 8px; }
+.yp-fig { margin: 30px 0 34px; }
+.yp-fig svg, .yp-two svg { display: block; width: 100%; height: auto; font-family: var(--text); }
+.yp-fig figcaption, .yp-two figcaption, .yp-wide figcaption { margin-top: 12px; font-size: 16px; line-height: 1.5; color: var(--soft); max-width: 44em; }
+.yp-two figcaption b { display: block; color: var(--ink); font: 500 23px/1.25 var(--display); margin-bottom: 4px; }
+.yp-fig figcaption b { color: var(--ink); }
+.yp-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 34px 4vw; margin: 30px 0; }
+.yp-two svg { background: var(--celadon); border-radius: 14px; }
+.yp-maps img { width: 100%; border-radius: 14px; }
+.yp-maps svg, .yp-maps img { background: none; }
+.yp-scale { display: flex; flex-wrap: wrap; justify-content: space-between; margin-top: 6px; font-size: 14px; color: var(--soft); }
+.yp-scale i { flex: 0 0 100%; height: 10px; margin-bottom: 4px; border-radius: 5px; background: linear-gradient(90deg, #f3f1dc, #a9dcc9, #45ab93, #0b6a5a, #04261f); }
+.yp-chart { margin: 26px 0 8px; max-width: 1100px; position: relative; }
+.yp-big { font-size: 22px; } .yp-big b { font: 500 clamp(44px, 6vw, 84px)/1 var(--display); letter-spacing: -.03em; color: var(--madder-deep); margin-right: 8px; }
+.yp-tip { position: absolute; pointer-events: none; background: var(--ink); color: #fff; font-size: 14px; line-height: 1.4; padding: 8px 12px; border-radius: 8px; max-width: 230px; z-index: 2; }
+.yp-more { margin: 14px 0 20px; } .yp-more summary { cursor: pointer; font-weight: 500; min-height: 44px; display: flex; align-items: center; color: var(--viridian); } .yp-more p { max-width: 44em; }
+.yp-cmd span { white-space: nowrap; }
+.yp-stack { grid-column: 1 / -1; background: #fff; border-radius: 10px; }
+.yp-cmd { grid-column: 1 / -1; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 16px; }
+.calc .calc-out { min-height: 0; }
+.yp-steps { list-style: none; counter-reset: s; margin: 26px 0 40px; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 24px 3vw; }
+.yp-steps li { counter-increment: s; border-top: 1px solid var(--ink); padding-top: 12px; } .yp-steps li::before { content: counter(s); font: 500 40px/1 var(--display); color: var(--madder-deep); }
+.yp-steps h3, .yp-tools h3 { font-size: 23px; margin: 8px 0; } .yp-steps p { font-size: 16px; color: var(--soft); margin: 0; }
+.yp-tools { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 34px 5vw; margin-top: 26px; }
+.yp-tools ul { list-style: none; } .yp-tools li { border-top: 1px solid var(--hair); padding: 12px 0; } .yp-tools code { overflow-wrap: anywhere; }
+.yp-wide { margin: 44px 0 0; } .yp-wide img { width: 100%; border-radius: 14px; }
+.yp-limits { list-style: none; max-width: 44em; } .yp-limits li { padding: 6px 0; }
+@media (max-width: 640px) { .yp-fig svg { min-width: 560px; } .yp-fig { overflow-x: auto; } }
+.yp-trap { background: var(--blush); border-radius: 14px; padding: 26px 28px 14px; margin: 34px 0 22px; } .yp-trap h3 { font-size: 27px; margin-bottom: 18px; } .yp-trap > p { max-width: 44em; }
+.yp-bars p { margin: 0 0 12px; font-size: 16px; } .yp-bars span { display: block; height: 14px; min-width: 4px; background: #008a70; border-radius: 0 4px 4px 0; margin-bottom: 4px; } .yp-bars .low span { background: var(--madder); } .yp-bars b { font: 500 23px var(--display); }
