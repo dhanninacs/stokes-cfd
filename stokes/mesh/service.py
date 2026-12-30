@@ -1596,7 +1596,9 @@ class MeshService:
         """Store the snappy layer table on the result and warn where a wall fell short (M-504).
 
         The table is the parser's `layers` list - per wall, its faces, the mean layer count, the
-        mean thickness and the coverage as a percentage of the wanted thickness. **Stored as
+        mean thickness and the coverage as a percentage of the wanted thickness. A row with
+        `measured` was read off the mesh, and its percentage is the share of the wall that has
+        layers: another figure, so the warning uses other words. **Stored as
         `meta.layers`**, beside `patch_tags` and the other per-mesh records, because it is about
         THIS mesh and not a quality threshold.
 
@@ -1629,7 +1631,12 @@ class MeshService:
             if float(coverage) >= LAYER_COVERAGE_WARN_PCT or row.get("asked") == 0:
                 continue
             shown = "unassigned" if patch == "unassigned" else patch
-            warnings.append(f"walls: layers on {float(coverage):.0f} % of the faces of {shown}")
+            warnings.append(
+                f"walls: layers on {float(coverage):.0f} % of the faces of {shown}"
+                if row.get("measured") is True
+                else f"walls: the layers on {shown} are {float(coverage):.0f} % "
+                "as thick as asked for"
+            )
             named = True
         if named:
             result.meta["warnings"] = warnings
