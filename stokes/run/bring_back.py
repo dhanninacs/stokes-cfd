@@ -5,8 +5,8 @@ What the Results step shows is fetched after every run. The case itself stays on
 cloud machine is destroyed with everything on it, possibly while nobody is looking. With
 ``bring_back`` the export `case.export` makes starts by itself, into ``<project>/brought-back``.
 
-A machine with an export going counts as busy (`stokes.api.rent_host`), so it is not ended as idle
-meanwhile; its time limit still ends it.
+A machine with an export going counts as busy, so it is not ended as idle meanwhile; its
+time limit still ends it.
 
 Headless: the host registry, the export service and the run store.
 """
@@ -76,11 +76,22 @@ def target_for(home: Path, record: RunRecord) -> Path:
     return home / FOLDER / f"{safe}-{record.id}"
 
 
-def after_run(session: Session, store: RunStore, record: RunRecord) -> threading.Thread | None:
-    """Start bringing ``record``'s case home when it asked for that. A study's private runs never
-    do: their cases are the study's own."""
+def begun(session: Session, record: RunRecord) -> dict[str, Any]:  # Any: the record's note
+    """What a run's record says from the moment it ends until its case is home: empty when none
+    comes. Written together with the final state, so nobody sees a finished run whose case is
+    still to be fetched and takes its machine for free. A study's private runs bring nothing:
+    their cases are the study's own."""
     home = session.project_path
     if not record.bring_back or session.private or home is None:
+        return {}
+    path = f"{FOLDER}/{target_for(Path(home), record).name}"
+    return {"times": record.bring_back, "path": path, "state": "running"}
+
+
+def after_run(session: Session, store: RunStore, record: RunRecord) -> threading.Thread | None:
+    """Start bringing ``record``'s case home, when `begun` says it comes."""
+    home = session.project_path
+    if home is None or not begun(session, record):
         return None
     thread = threading.Thread(
         target=_bring, args=(session, store, record, Path(home)), name="stokes-bring-back"
@@ -97,7 +108,6 @@ def _bring(session: Session, store: RunStore, record: RunRecord, home: Path) -> 
 
     target = target_for(home, record)
     note: dict[str, Any] = {"times": record.bring_back, "path": f"{FOLDER}/{target.name}"}
-    store.update(record.id, brought={**note, "state": "running"})
     try:
         source = HostJob(HostRegistry.of(session).runner(record.host), record.job)
         while True:
