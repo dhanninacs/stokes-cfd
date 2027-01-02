@@ -5,7 +5,7 @@
  */
 import { dollars, duration } from "../util/money";
 
-export type MachineState = "starting" | "ready" | "ending" | "ended";
+export type MachineState = "starting" | "ready" | "saving" | "ending" | "ended";
 
 export interface CloudMachine {
   id: string;
@@ -22,12 +22,17 @@ export interface CloudMachine {
   /** Seconds until the service ends it whatever it does. */
   left: number;
   reason: string;
+  /** Why, as a word of the service contract's; "" when it says none. */
+  reasonCode: string;
+  /** Until when its results are kept (Unix time); 0 when they are not. */
+  keptUntil: number;
 }
 
 export interface CloudAccount {
   label: string;
   balance: number;
   reserved: number;
+  /** The last 24 hours, with everything held now. */
   spentToday: number;
   dailyLimit: number;
   /** Why nothing may be started now; "" when something may. */
@@ -53,11 +58,17 @@ export interface CloudOffer {
   price: number;
   country: string;
   available: boolean;
+  /** US$ a machine costs at least, however short it was there. */
+  minimum: number;
+  /** Days its results are kept after it has ended; 0 for not at all. */
+  keepDays: number;
   /** What this project's run would take and cost there, when it can be estimated. */
   run: { seconds: number; cost: number } | null;
 }
 
-const STATES: readonly MachineState[] = ["starting", "ready", "ending", "ended"];
+/** The shortest a machine can be asked for. */
+const SHORTEST_HOURS = 0.25;
+const STATES: readonly MachineState[] = ["starting", "ready", "saving", "ending", "ended"];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -80,6 +91,8 @@ export function readMachine(payload: unknown): CloudMachine | null {
     cost: num(payload.cost),
     left: num(payload.left),
     reason: text(payload.reason),
+    reasonCode: text(payload.reason_code),
+    keptUntil: num(payload.kept_until),
   };
 }
 
@@ -108,6 +121,8 @@ export function readCloudOffers(payload: unknown): CloudOffer[] {
     price: num(o.price),
     country: text(o.country),
     available: o.available === true,
+    minimum: num(o.minimum),
+    keepDays: num(o.keep_days),
     run: isRecord(o.run) ? { seconds: num(o.run.seconds), cost: num(o.run.cost) } : null,
   }));
 }
@@ -115,6 +130,25 @@ export function readCloudOffers(payload: unknown): CloudOffer[] {
 /** What can still be spent: credit that no machine holds. */
 export function free(account: CloudAccount): number {
   return account.balance - account.reserved;
+}
+
+/** The most a machine can cost when it may be there for `hours`. */
+export function most(offer: CloudOffer, hours: number): number {
+  return Math.max(offer.price * hours, offer.minimum);
+}
+
+/** The hours the credit buys on this machine, in whole five minutes; 0 when it is not enough for one. */
+export function hoursFor(offer: CloudOffer, credit: number, longest: number): number {
+  if (offer.price <= 0 || credit < offer.minimum) return 0;
+  const hours = Math.min(longest, Math.floor((credit / offer.price) * 12 + 1e-9) / 12);
+  return hours < SHORTEST_HOURS ? 0 : hours;
+}
+
+/** What becomes of the results when the machine has ended. */
+export function keepLine(offer: CloudOffer): { text: string; why: string } {
+  return offer.keepDays > 0
+    ? { text: `Results are kept for ${offer.keepDays} days.`, why: "Before the machine ends, the run is saved and its cases are copied off. They can be fetched from your account whatever your credit is." }
+    : { text: "Results not brought back are lost.", why: "When the machine ends, everything on it is destroyed, also if this computer is off. Bring back (Run step) fetches the whole case by itself when a run is done." };
 }
 
 export function creditLine(account: CloudAccount): string {
@@ -130,6 +164,8 @@ export function machineLine(machine: CloudMachine): string {
       return `Starting · ${money}`;
     case "ready":
       return `Ready · ${money} · ends within ${duration(machine.left)}`;
+    case "saving":
+      return `Saving the work · ${money}`;
     case "ending":
       return `Ending · ${money}`;
     case "ended":
@@ -140,8 +176,12 @@ export function machineLine(machine: CloudMachine): string {
 export function offerLine(offer: CloudOffer): string {
   const size = `${Math.round(offer.memory / 1e9)} GB`;
   const run = offer.run === null ? "" : ` · this run ${duration(offer.run.seconds)}, about ${dollars(offer.run.cost)}`;
-  return `${offer.card} · ${size}${offer.country === "" ? "" : ` · ${offer.country}`} · ${dollars(offer.price)}/h${run}${offer.available ? "" : " · none free now"}`;
+  const least = offer.minimum > 0 ? `, ${dollars(offer.minimum)} at least` : "";
+  return `${offer.card} · ${size}${offer.country === "" ? "" : ` · ${offer.country}`} · ${dollars(offer.price)}/h${least}${run}${offer.available ? "" : " · none free now"}`;
 }
+
+/** Refusals that can come a moment after the start was asked for. */
+const REFUSED: ReadonlySet<string> = new Set(["not_enough", "daily_limit", "one_machine", "closed", "frozen", "not_available"]);
 
 /** What to say when something changes while the settings are closed; null for nothing. */
 export function cloudNotice(data: unknown): { kind: "ok" | "error"; text: string } | null {
@@ -149,7 +189,10 @@ export function cloudNotice(data: unknown): { kind: "ok" | "error"; text: string
   const problem = text(data.problem);
   if (problem !== "") return { kind: "error", text: problem };
   if (data.signed_in === true) return { kind: "ok", text: "Signed in to Stokes Cloud" };
+  const warning = text(data.warning);
+  if (warning !== "") return { kind: "error", text: `${warning.charAt(0).toUpperCase()}${warning.slice(1)}` };
   const machine = readMachine(data.machine);
+  if (machine?.state === "ended" && REFUSED.has(machine.reasonCode)) return { kind: "error", text: `No cloud machine was started: ${machine.reason || "the service refused it"}` };
   if (machine?.state === "ready") return { kind: "ok", text: `${machine.host} is ready (${machine.card}, ${dollars(machine.price)}/h)` };
   if (machine?.state === "ended") return { kind: "ok", text: `The cloud machine ${machineLine(machine).replace("Ended", "has ended")}` };
   return null;

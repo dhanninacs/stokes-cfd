@@ -37,8 +37,15 @@ elsewhere.
    offers and the credit, use a machine that is there, and end one on which nothing runs.
 8. **Limits are the service's**, and the app's are the user's own: the price an hour that was shown, and
    at most six hours. A machine dearer than agreed is given back.
-9. **Nothing is sent until the user signs in**, and no usage data at all.
-   `STOKES_CLOUD_API=off` removes Stokes Cloud from an installation.
+9. **A run must not lose its work.** When a machine ends, the service saves first and keeps the results
+   for some days. It says with each offer whether it does (`keep_days`). Where it does not, the app says
+   before the start that what was not brought back is lost, and it warns once when the end is near. The
+   user can have the whole case brought back by itself (`bring_back`).
+10. **The price shown is the whole price**: an hour, and the least that a machine costs. What a run will
+    take is an estimate, shown as one, and never what is charged.
+11. **Who signs the user in may be a provider**: authorize, token and revoke are at one issuer address.
+12. **Nothing is sent until the user signs in**, and no usage data at all.
+    `STOKES_CLOUD_API=off` removes Stokes Cloud from an installation.
 
 ## Consequences
 
@@ -57,5 +64,5 @@ elsewhere.
 
 ## Not in this version
 
-Results kept by the service after a machine has ended, several machines at once, and a sign-in for
+Fetching kept results inside the app (the account site has them), more time for a running machine, several machines at once, and a sign-in for
 agents with a limit of their own.

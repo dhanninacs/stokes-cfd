@@ -150,6 +150,7 @@ class Cloud:
         return {
             "account": f"{self.service.account}/",
             "credit": f"{self.service.account}/credit",
+            "results": f"{self.service.account}/results",
         }.get(name, ABOUT)
 
     def open(self, name: str) -> dict[str, Any]:  # Any: JSON

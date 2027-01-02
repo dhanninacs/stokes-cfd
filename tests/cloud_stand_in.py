@@ -37,10 +37,18 @@ class StandInCloud:
         #: The next machine is asked for, made, and the reply is lost.
         self.lose_start = 0
         self.charge = 0
+        self.minimum = 500_000
+        self.keep_days = 0
         self.status: tuple[int, Any] = (200, {"open": True})
 
     def service(self, signers: tuple[str, ...] = (SIGNER,)) -> Service:
-        return Service(api=self.url, account=self.url, hosts="127.0.0.1", authorities=signers)
+        return Service(
+            api=self.url,
+            account=self.url,
+            hosts="127.0.0.1",
+            authorities=signers,
+            issuer=self.url,
+        )
 
     # -- the account site, as a browser would use it
 
@@ -103,6 +111,7 @@ class StandInCloud:
                 "spent_today": 0,
                 "daily_limit": 100_000_000,
                 "held": "",
+                "held_code": "",
             }
         if path == "/v1/offers":
             rows = [("a6000-se", "RTX A6000", 48e9, "Sweden"), ("l4-no", "L4", 24e9, "Norway")]
@@ -115,6 +124,8 @@ class StandInCloud:
                         "price": self.price + 100_000 * n,
                         "country": country,
                         "available": True,
+                        "minimum": self.minimum,
+                        "keep_days": self.keep_days,
                     }
                     for n, (name, card, memory, country) in enumerate(rows)
                 ]
@@ -126,14 +137,16 @@ class StandInCloud:
         if held is None:
             return 404, {"error": "no_machine", "message": "there is no such machine"}
         if method == "DELETE":
-            held.update(state="ended", reason="you ended it", left=0, cost=120_000)
+            held.update(
+                state="ended", reason="you ended it", reason_code="user", left=0, cost=120_000
+            )
         return 200, held
 
     def start(self, body: dict[str, Any], key: str) -> tuple[int, Any]:
         if key in self.by_key:
             return 200, self.machines[self.by_key[key]]
         if self.price * body["seconds"] / 3600 > self.balance:
-            return 402, {"error": "no_credit", "message": "there is not enough credit for 2 hours"}
+            return 402, {"error": "not_enough", "message": "there is not enough credit for 2 hours"}
         name = f"M{len(self.machines) + 1}x"
         self.machines[name] = {
             "id": name,

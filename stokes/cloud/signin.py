@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
-from .config import CLIENT_ID, Service
+from .config import AUTHORIZE, CLIENT_ID, TOKEN, Service
 from .http import call
 from .model import CloudError, CloudRefused, Unreachable, number, plain, record
 
@@ -87,7 +87,7 @@ class SignIn:
             "code_challenge": base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii"),
             "code_challenge_method": "S256",
         }
-        return f"{self._service.account}/oauth/authorize?{urllib.parse.urlencode(query)}"
+        return f"{self._service.issuer}{AUTHORIZE}?{urllib.parse.urlencode(query)}"
 
     def cancel(self) -> None:
         self._answer = {"error": "cancelled"}
@@ -109,9 +109,9 @@ class SignIn:
             raise CloudRefused("the sign-in was cancelled")
         return Tokens.read(
             call(
-                self._service.api,
+                self._service.issuer,
                 "POST",
-                "/oauth/token",
+                TOKEN,
                 form={
                     "grant_type": "authorization_code",
                     "client_id": CLIENT_ID,
@@ -131,7 +131,7 @@ class SignIn:
         # and the real one can still come.
         if self._came.is_set() or not hmac.compare_digest(state, self._state.encode("ascii")):
             return False
-        if one.get("iss") != self._service.account:
+        if one.get("iss") != self._service.issuer:
             return False
         if "error" in one or not one.get("code"):
             self._answer = {"error": "refused"}

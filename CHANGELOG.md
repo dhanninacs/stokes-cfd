@@ -6,7 +6,7 @@ Changelog; versions follow semantic versioning.
 ## Unreleased
 
 ### Added
-- **Stokes Cloud** (Settings > Compute): sign in with your account in the browser, see your credit, start a machine with a large GPU and run on it like on any other computer. Credit is bought on the website; your own computer stays the default, and nothing is sent unless you sign in. The service is not open yet, and until it is the app says so.
+- **Stokes Cloud** (Settings > Compute): sign in with your account in the browser, see your credit, start a machine with a large GPU and run on it like on any other computer. Credit is bought on the website; your own computer stays the default, and nothing is sent unless you sign in. Before a start you see the most it can cost, what your credit buys, and what becomes of the results; you are warned before the machine ends. The service is not open yet, and until it is the app says so.
 - **Import a CGNS mesh** (`.cgns`; File > Import, or `geometry.import` then `mesh.use_zones`): plain elements, polyhedra and regular blocks, in the file's own unit, with its bodies, boundary names and boundary types. Zones the file joins point to point become one mesh.
 - **A CGNS mesh of several bodies keeps them**: `mesh.export` writes which cells are whose and which bodies are solid (with the next StokesMesh), and import reads it.
 - **The whole case can come home from another computer by itself** (Run card > Bring back; `bring_back`): with its last or every saved time, into the project's `brought-back` folder, when the run ends.

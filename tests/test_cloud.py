@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import sys
 import threading
 import time
@@ -320,6 +321,76 @@ def test_from_a_start_to_a_host_and_back(
     assert lent.hosts == {}
     assert (made.describe() or {})["cost"] == 0.12
     until(lambda: [e["machine"]["state"] for e in lent.events][-1] == "ended")
+
+
+def test_a_refusal_can_come_after_the_start(
+    cloud: StandInCloud, tmp_path: Path, store: dict[str, str]
+) -> None:
+    lent = Lent()
+    made = machines(cloud, tmp_path, lent)
+    made.start(**START)
+    cloud.machines["M1x"].update(
+        state="ended", reason="there is not enough credit", reason_code="not_enough", reserved=0
+    )
+    until(lambda: (made.describe() or {})["state"] == "ended")
+    last = made.describe() or {}
+    assert (last["reason_code"], last["cost"]) == ("not_enough", 0)
+    until(lambda: not (tmp_path / "cloud" / "M1x").exists())
+    assert lent.hosts == {}
+
+
+def test_the_end_is_announced_once_and_the_work_is_saved_first(
+    cloud: StandInCloud, tmp_path: Path, store: dict[str, str]
+) -> None:
+    lent = Lent()
+    made = machines(cloud, tmp_path, lent)
+    made.start(**START)
+    cloud.up("M1x")
+    until(lambda: (made.describe() or {})["state"] == "ready")
+    time.sleep(0.2)
+    assert not [e for e in lent.events if "warning" in e]
+    cloud.machines["M1x"]["left"] = 840
+    until(lambda: [e for e in lent.events if "warning" in e])
+    time.sleep(0.2)
+    warned = [e["warning"] for e in lent.events if "warning" in e]
+    assert warned == ["the cloud machine ends in about 14 min"]
+
+    cloud.machines["M1x"]["state"] = "saving"
+    until(lambda: (made.describe() or {})["state"] == "saving")
+    assert lent.hosts  # it is still there
+    cloud.machines["M1x"].update(state="ended", reason_code="time", kept_until=1_800_000_000)
+    until(lambda: (made.describe() or {})["kept_until"] == 1_800_000_000)
+    until(lambda: lent.hosts == {})
+
+
+def test_the_used_part_of_the_credit_warns_too(
+    cloud: StandInCloud, tmp_path: Path, store: dict[str, str]
+) -> None:
+    lent = Lent()
+    made = machines(cloud, tmp_path, lent)
+    made.start(**START)
+    cloud.up("M1x")
+    cloud.machines["M1x"].update(cost=1_600_000, reserved=380_000, left=1500)
+    until(lambda: [e for e in lent.events if "warning" in e])
+
+
+def test_the_sign_in_can_be_somebody_elses(
+    cloud: StandInCloud, tmp_path: Path, store: dict[str, str]
+) -> None:
+    """The issuer has the page and the tokens; the service only takes them."""
+    with serving() as service:
+        where = dataclasses.replace(cloud.service(), api=service.url, account=service.url)
+        client = AccountClient(where, tmp_path)
+        attempt = SignIn(where, wait_s=10)
+        assert attempt.page.startswith(f"{cloud.url}/oauth/authorize?")
+        browser = threading.Thread(target=cloud.browser, args=(attempt.page,))
+        browser.start()
+        client.accept(attempt.wait())
+        browser.join()
+        service.access = cloud.access
+        assert client.call("GET", "/v1/account")["balance"] == 20_000_000
+        client.sign_out()
+        assert cloud.signed_out and not service.signed_out
 
 
 def test_a_lost_reply_starts_one_machine(
