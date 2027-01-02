@@ -8,7 +8,7 @@ import { useStore } from "../../state/store";
 import { copyTableText, saveTextFile } from "../monitorsExport";
 import { csvFileName } from "../monitorsModel";
 import type { RunSummary } from "../runApi";
-import { readingsCsv, readingsText, valueText } from "./monitorApi";
+import { readingsCsv, readingsText, swingText, valueText } from "./monitorApi";
 
 export default function MonitorReadings({ run }: { run: RunSummary | null }) {
   const pushToast = useStore((s) => s.pushToast);
@@ -44,7 +44,7 @@ export default function MonitorReadings({ run }: { run: RunSummary | null }) {
               <th scope="row">{r.name}</th>
               <td className="mesh-q-value">{valueText(r.value, r.unit)}</td>
               <td className="mesh-q-value" title={r.averaged > 1 ? `Over the last ${r.averaged}` : "Read once, on the final fields"}>
-                {r.averaged > 1 ? valueText(r.average, r.unit) : "-"}
+                {r.averaged > 1 ? `${valueText(r.average, r.unit)}${swingText(r)}` : "-"}
               </td>
             </tr>
           ))}

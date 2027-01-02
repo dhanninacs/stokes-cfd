@@ -478,12 +478,27 @@ def _patches(
 
 
 def _solids_not_meshed(project: Any, settings: Any, snap: Any) -> list[dict[str, Any]]:
-    """The simulated bodies the mesher will not touch, as an info finding.
+    """The simulated bodies the mesher will not touch.
 
-    Today every mesher meshes the domain part alone: another simulated body is real geometry the
-    mesh says nothing about, and the honest answer is to name it — the user decides whether it
-    should be a region, a hole, or left out.
+    One in a region (it has a material) is a warning with the way on: the run would leave it out.
+    Another is real geometry the mesh says nothing about, and the honest answer is to name it: the
+    user decides whether it should be a region, a hole, or left out.
     """
+    from stokes.mesh.conjugate import region_bodies
+    from stokes.mesh.left_out import left_out as missing
+    from stokes.mesh.left_out import said
+
+    findings: list[dict[str, Any]] = []
+    held = {str(part.id) for _n, _k, parts, _w in region_bodies(project) for part in parts}
+    if text := said(project, str(getattr(snap, "mesher", "") or "")):
+        findings.append(
+            _finding(
+                "mesh.body_left_out",
+                "warn",
+                text,
+                nodes=[str(part.id) for part in missing(project)],
+            )
+        )
     domain_id = str(getattr(snap, "domain_part", "") or "")
     left_out: list[dict[str, Any]] = []
     nodes: list[str] = []
@@ -492,18 +507,19 @@ def _solids_not_meshed(project: Any, settings: Any, snap: Any) -> list[dict[str,
     for node in project.root.walk():
         if node.type != "part" or str(node.id) == domain_id or str(node.id) in inner:
             continue
-        if node.params.get("simulate", True) is False:
+        if node.params.get("simulate", True) is False or str(node.id) in held:
             continue
         nodes.append(str(node.id))
         left_out.append({"name": str(node.name)})
     if not nodes:
-        return []
+        return findings
     names = ", ".join(item["name"] for item in left_out)
     return [
+        *findings,
         _finding(
             "mesh.solid_not_meshed",
             "info",
             f"{names} will not be meshed: only the domain part's surfaces are followed",
             nodes=nodes,
-        )
+        ),
     ]

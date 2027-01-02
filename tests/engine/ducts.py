@@ -25,3 +25,8 @@ def make_duct(session: Any, folder: Path, length: float, side: float) -> str:
         )
     session.execute("mesh.configure", values={"domain": "part", "domain_part": part})
     return str(part)
+
+
+def check_log(job: Path) -> str:
+    """What a job's mesh check said: the fast check's log, or checkMesh's on older installs."""
+    return next(p for p in (job / "log.check", job / "log.checkMesh") if p.is_file()).read_text()

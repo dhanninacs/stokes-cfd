@@ -53,7 +53,7 @@ _SIZED = {
     "mesh_settings": ("base_size", "surface_size"),
     "part": ("mesh_size",),
     "boundary": ("mesh_size",),
-    "mesh_refinement": ("cell_size",),
+    "mesh_refinement": ("cell_size", "end_size"),
 }
 """Node type -> its parameters that are cell sizes."""
 

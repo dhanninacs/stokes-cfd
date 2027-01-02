@@ -108,7 +108,8 @@ const SOLVER_OPTION_LABELS: Record<string, Record<string, string>> = {
   chemistry_solver: { cpu: "CPU (OpenFOAM's seulex)", gpu: "GPU, experimental (1 core)" },
   composition_basis: { mass: "Mass fractions", mole: "Mole fractions" },
   radiation: { none: "None", P1: "P1 diffusion (absorbing gas)", fvDOM: "Discrete ordinates (any gas)" },
-  initial_fields: { rest: "At rest", inlets: "From the inlets", values: "Values", potential: "Potential flow" },
+  bring_back: { results: "The results", latest: "The case, last time", all: "The case, every time" },
+  initial_fields: { automatic: "Automatic", rest: "At rest", inlets: "From the inlets", values: "Values", potential: "Potential flow", coarse: "A quick coarse run" },
 };
 
 /** The species and combustion engine (ADR-0052): its settings show only when it is chosen. */
@@ -182,7 +183,7 @@ export const SOLVER_SETTINGS_SECTIONS: readonly SettingsSectionSpec[] = [
     defaultOpen: false,
   },
   { id: "solver-output", title: "Output", description: "Choose how often results are saved.", fields: ["write_interval"], defaultOpen: false },
-  { id: "solver-execution", title: "Execution", description: "1 runs serially; larger counts use MPI. gpuSimpleFoam, the coupled GPU engine and the GPU chemistry solver run on 1; the GPU pressure solvers on any count with FoamWin win.17. The coupled engines run several fluid and solid regions with FoamWin win.19.", fields: ["host", "cores", "pressure_solver"], defaultOpen: false },
+  { id: "solver-execution", title: "Execution", description: "1 runs serially; larger counts use MPI. gpuSimpleFoam, the coupled GPU engine and the GPU chemistry solver run on 1; the GPU pressure solvers on any count with FoamWin win.17. The coupled engines run several fluid and solid regions with FoamWin win.19.", fields: ["host", "cores", "pressure_solver", "bring_back"], defaultOpen: false },
   { id: "solver-result", title: "Result slice", description: "Position a cutting plane for inspecting the solution.", fields: ["slice_origin", "slice_normal"], defaultOpen: false },
 ];
 

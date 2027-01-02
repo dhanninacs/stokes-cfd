@@ -30,6 +30,7 @@ from stokes.run.ssh_hosts import (
     check_key,
     check_python,
     read_hosts,
+    ssh_program,
 )
 
 
@@ -168,7 +169,7 @@ def test_the_argv_passes_the_user_with_l_and_the_host_after_a_double_dash() -> N
     assert "-l" in argv and argv[argv.index("-l") + 1] == "tester"
     assert "--" in argv and argv[argv.index("--") + 1] == "10.0.0.5"
     assert not any(a.startswith("tester@") for a in argv), "the combined word is back"
-    assert argv[0] == "ssh"
+    assert argv[0] == ssh_program()
 
 
 def test_no_secret_ever_reaches_an_argv(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { readRunRecord } from "../runApi";
 import { stateLine } from "../runPanelModel";
 import { PAGE_ROW } from "../outlineModel";
-import { draftOf, draftParams, emptyDraft, forcesCsv, monitorWords, quantity, quickMonitors, readForces, readMonitorList, readSeries, readingsCsv, unitText, valueText, type BoundaryRef } from "./monitorApi";
+import { draftOf, draftParams, emptyDraft, forcesCsv, monitorWords, quantity, quickMonitors, readForces, readMonitorList, readSeries, readingsCsv, unitText, valueText, type BoundaryRef, swingText } from "./monitorApi";
 
 const LISTED = {
   monitors: [
@@ -118,7 +118,8 @@ describe("what a run measured", () => {
   })!;
   it("reads the record and says what the run converged on", () => {
     expect(run.userMonitors?.[0]?.value).toBe(12.5);
-    expect(stateLine(run, 500).text).toBe("Finished: converged on drop in 63 iterations");
+    expect(stateLine(run, 500).text).toBe("Finished: drop settled at 63 iterations");
+    expect(stateLine({ ...run, limit: 500 }, 500).text).toBe("Finished: drop settled at 63 of 500 iterations");
     expect(readRunRecord({ id: "r_2", state: "done" })!.userMonitors).toBeUndefined();
   });
   it("exports full numbers with the unit", () => {
@@ -144,4 +145,14 @@ it("has words for every kind, and a page in the Solve outline", () => {
   expect(monitorWords({ ...base, kind: "force" })).toBe("Force · inlet");
   expect(monitorWords({ ...base, kind: "force", part: "viscous" })).toBe("Viscous force · inlet");
   expect(PAGE_ROW["solve-monitors"]).toBe("user-monitors");
+});
+
+describe("how far a number still swings", () => {
+  it("is half its spread beside the average, from a tenth of a per cent on", () => {
+    expect(swingText({ average: 40, spread: 0.56 })).toBe(" ±0.7 %");
+    expect(swingText({ average: -2, spread: 1 })).toBe(" ±25 %");
+    expect(swingText({ average: 40, spread: 0.02 })).toBe("");
+    expect(swingText({ average: 0, spread: 1 })).toBe("");
+    expect(swingText({ average: null, spread: null })).toBe("");
+  });
 });

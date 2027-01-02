@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { NodeSummary } from "../api/types";
 import { readRunEvent, readRunList, readRunRecord, readSolveCheck, type RunState, type RunSummary, type SolveCheck } from "./runApi";
-import { JOB_LOG_CAP, NO_RUN, appendJobLog, applyRunEvent, applyStaleRuns, canResume, findSolverSettings, formatResidual, iterationLimit, markCancelling, markStopped, mergeRecord, noteStart, noticeToast, progressFraction, reduceRunEvent, residualTarget, runButton, runReadout, seedJobLog, setRuns, stateLine, type RunLive, turbulenceOptionsFor } from "./runPanelModel";
+import { JOB_LOG_CAP, NO_RUN, appendJobLog, applyRunEvent, applyStaleRuns, canResume, coarseLine, findSolverSettings, formatResidual, iterationLimit, markCancelling, markStopped, mergeRecord, noteStart, noticeToast, progressFraction, reduceRunEvent, residualTarget, runButton, runReadout, seedJobLog, setRuns, stateLine, type RunLive, turbulenceOptionsFor } from "./runPanelModel";
 
 function run(over: Partial<RunSummary> = {}): RunSummary {
   return { id: "r_1", name: "duct", state: "running", stale: false, iterations: 0, converged: false, seconds: 0, step: "", fraction: null, error: "", host: "local", last: [], monitors: [], ...over };
@@ -223,6 +223,33 @@ describe("runReadout", () => {
     expect(runReadout(run({ state: "interrupted" }), READY)).toMatchObject({ text: "Run · interrupted", state: "interrupted" });
     expect(runReadout(run({ state: "skipped", error: "run.no_host: OpenFOAM is not installed" }), READY)?.text).toBe("Run · skipped: OpenFOAM is not installed");
     expect(runReadout(run({ state: "cancelling" }), READY)?.text).toBe("Run · stopping");
+  });
+});
+
+describe("a coarse start", () => {
+  const ends = (drop: number) => [
+    { patch: "inlet", flowRate: 1, pMean: drop, pKinematic: drop },
+    { patch: "outlet", flowRate: -1, pMean: 0, pKinematic: 0 },
+  ];
+
+  it("says what is being made, also to a page that only polls", () => {
+    for (const state of ["queued", "running"] as const) {
+      expect(stateLine(run({ state, step: "solving coarsely" }), 500)).toEqual({ text: "Making its start: solving coarsely", tone: "busy" });
+    }
+    expect(stateLine(run({ step: "solve", iterations: 3 }), 500).text).toBe("Running: iteration 3 of 500 (solve)");
+  });
+
+  it("sets both answers side by side once both are solved", () => {
+    const coarse = { cells: 48700, iterations: 80, monitors: ends(17.1), error: "" };
+    expect(coarseLine(run({ coarse }))).toBe("Started from 48,700 coarse cells, 80 iterations");
+    expect(coarseLine(run({ coarse, monitors: ends(17.4) }))).toBe("Started from 48,700 coarse cells, 80 iterations. Pressure drop 17.1 Pa there, 17.4 Pa here");
+    expect(coarseLine(run())).toBe("");
+  });
+
+  it("says why it was not used", () => {
+    const record = readRunRecord({ id: "r_1", state: "running", coarse: { error: "the mesher ran out of memory" } });
+    expect(coarseLine(record)).toContain("the mesher ran out of memory");
+    expect(readRunRecord({ id: "r_1", state: "running", coarse: {} })?.coarse).toBeUndefined();
   });
 });
 

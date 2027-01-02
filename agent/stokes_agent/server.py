@@ -19,7 +19,15 @@ from typing import Any
 from stokes.errors import ProtocolError, StokesError
 from stokes.log import fields, get_logger
 from stokes_agent import __version__, protocol, reader_process, reads
-from stokes_agent.jobs import JobBadParams, JobError, JobStore, Step, default_root
+from stokes_agent.jobs import (
+    JobBadParams,
+    JobError,
+    JobStore,
+    Step,
+    default_root,
+    max_file_bytes,
+    max_job_bytes,
+)
 from stokes_agent.probe import probe_host
 
 log = get_logger(__name__)
@@ -55,6 +63,8 @@ def _translate(exc: JobError) -> StokesError:
         "agent.not_found": AgentNotFound,
         "agent.unsupported": AgentUnsupported,
         "agent.busy": AgentBusy,
+        "agent.gpu_busy": AgentGpuBusy,
+        "agent.bad_hash": AgentBadHash,
     }
     cls = by_code.get(exc.code, AgentBadParams)
     return cls(exc.message, details=exc.details)
@@ -130,6 +140,18 @@ class AgentBusy(StokesError):
     code = "agent.busy"
 
 
+class AgentGpuBusy(StokesError):
+    """Every GPU on the host is held by another job; the job stays queued (ADR-0062, M5)."""
+
+    code = "agent.gpu_busy"
+
+
+class AgentBadHash(StokesError):
+    """An uploaded chunk or file is not the one its hash names (ADR-0062, M5)."""
+
+    code = "agent.bad_hash"
+
+
 def _token_bytes(value: object) -> bytes:
     """A token from a message as bytes, **never raising**.
 
@@ -157,6 +179,9 @@ class AgentServer:
         jobs: JobStore | None = None,
         mode: str = "local",
         idle_exit_s: int | None = None,
+        supervised: bool = False,
+        idle_hook: str | None = None,
+        idle_hook_s: int | None = None,
     ) -> None:
         if host not in {"127.0.0.1", "::1", "localhost"}:
             raise ProtocolError("the agent binds to loopback only; use an SSH tunnel for remote")
@@ -200,7 +225,22 @@ class AgentServer:
         #: `None` disables it, which is what the in-process local agent wants: its lifetime is
         #: the app's.
         self._idle_exit_s = idle_exit_s
+        #: Whether a supervisor owns this process (ADR-0062). Reported by `agent.info`; it decides
+        #: nothing here.
+        self.supervised = supervised
+        #: When this server was built, for `agent.info`'s `started` (seconds since the epoch).
+        self._started_wall = time.time()
         self._idle_task: asyncio.Task[None] | None = None
+        #: **The owner's idle hook** (ADR-0062, M7; `watchdog`): a program and how many idle
+        #: seconds before it is run. Both None unless the agent was started with `--idle-hook`;
+        #: nothing on the wire can set either.
+        self._idle_hook = idle_hook
+        self._idle_hook_s = idle_hook_s if idle_hook else None
+        self._hook_task: asyncio.Task[None] | None = None
+        #: When a client last asked anything, on `_now`'s clock; the hook's idea of idle.
+        self._last_request: float | None = None
+        #: How many times the hook has run, for a test and for the log.
+        self.idle_hook_runs = 0
         #: When a client last spoke, so idleness is measured rather than assumed. **Left as None
         #: until `start`**, because the value it is compared against - `time.monotonic()` - is
         #: seconds since BOOT, not since the epoch. Measured on this machine: uptime is 97 hours, so
@@ -235,6 +275,12 @@ class AgentServer:
         # would cancel it the moment its creator closed the window.
         self.register("job.create", self._job_create)
         self.register("job.put", self._job_put)
+        # ADR-0062, M5: the resumable, hashed upload (`uploads`).
+        self.register("job.upload_begin", self._job_upload_begin)
+        self.register("job.upload_chunk", self._job_upload_chunk)
+        self.register("job.upload_end", self._job_upload_end)
+        # ADR-0062, M7: what this host's jobs used (`usage`).
+        self.register("host.usage", self._host_usage)
         self.register("job.start", self._job_start)
         self.register("job.cancel", self._job_cancel)
         self.register("job.stop", self._job_stop)
@@ -249,6 +295,7 @@ class AgentServer:
         self.register("log.tail", self._log_tail)
         self.register("extract.surfaces", self._extract_surfaces)
         self.register("mesh.fidelity", self._mesh_fidelity)
+        self.register("job.les_check", self._job_les_check)
         self.register("extract.fields", self._extract_fields)
         self.register("slice.cut", self._slice_cut)
         self.register("iso.cut", self._iso_cut)
@@ -750,6 +797,36 @@ class AgentServer:
 
         return await asyncio.to_thread(work)
 
+    async def _job_les_check(
+        self, job: str, smallest: float, time: float | None = None
+    ) -> dict[str, Any]:
+        """Whether a finished run's mesh is fine enough for an LES (`stokes_agent.eddies.check`).
+        Read only."""
+        for name, value in (("smallest", smallest), ("time", 0.0 if time is None else time)):
+            if isinstance(value, bool) or not isinstance(value, int | float):
+                raise AgentBadParams(f"{name} is a number")
+        if not (math.isfinite(smallest) and smallest > 0):
+            raise AgentBadParams("smallest is a size above zero, in m")
+
+        def work() -> dict[str, Any]:
+            store = self._job_store()
+            state = store.status(job)
+            if state.get("state") != "done":
+                raise AgentNotReady(
+                    f"the job is {state.get('state')!r}; it can be checked once it is done",
+                    details={"job": job, "state": state.get("state")},
+                )
+            return reader_process.run(
+                "les_check",
+                {
+                    "job_dir": str(store.job_dir(job)),
+                    "time": None if time is None else float(time),
+                    "smallest": float(smallest),
+                },
+            )
+
+        return await asyncio.to_thread(work)
+
     async def _mesh_fidelity(
         self,
         job: str,
@@ -904,20 +981,50 @@ class AgentServer:
 
         return await asyncio.to_thread(host_record, refresh)
 
-    def _agent_info(self) -> dict[str, Any]:
-        """The agent, the protocol, and **every method it has**.
+    async def _agent_info(self, solvers: bool = False) -> dict[str, Any]:
+        """The agent, the protocol, **every method it has**, and the versions beside it.
 
         ``methods`` is what makes protocol changes additive-only in practice: a client asks
-        what this
-        agent can do instead of assuming, so an older agent answers a newer client with a list
-        rather
-        than an error."""
-        return {
+        what this agent can do instead of assuming, so an older agent answers a newer client with
+        a list rather than an error.
+
+        **The version keys are additive** (ADR-0062; `docs/protocol/host-contract.md`): `version`,
+        `python`, `supervised`, `idle_exit` and `started`. A client must treat any of them as
+        possibly absent, because an agent older than this answers without them.
+
+        ``solvers=True`` adds `solvers`: OpenFOAM's version and the GPU and coupled programs this
+        host has (`stokes_agent.solvers`). **Asked for, not always sent**, because finding it
+        sources the install's bashrc - a process launch - and this method is otherwise the cheap
+        call a client makes first. It runs off the event loop and answers with nulls rather than
+        an error on a host with no OpenFOAM.
+        """
+        import platform
+
+        if not isinstance(solvers, bool):
+            raise AgentBadParams("solvers must be a boolean")
+        info: dict[str, Any] = {
             "agent": AGENT_NAME,
+            "version": __version__,
             "protocol": protocol.PROTOCOL_VERSION,
+            "python": platform.python_version(),
             "methods": sorted(self._methods),
             "jobs_root": str(default_root()),
+            "supervised": self.supervised,
+            "idle_exit": self._idle_exit_s,
+            "started": self._started_wall,
+            # The host owner's limits (ADR-0062, M5): a client sizes an upload against these.
+            "limits": {
+                "max_job_bytes": max_job_bytes(),
+                "max_file_bytes": max_file_bytes(),
+                "max_chunk_bytes": MAX_PUT_BYTES,
+            },
+            "idle_hook": self._idle_hook_s,
         }
+        if solvers:
+            from stokes_agent.solvers import solver_versions
+
+            info["solvers"] = await asyncio.to_thread(solver_versions)
+        return info
 
     async def _agent_shutdown(self) -> dict[str, Any]:
         """Stop every job, then stop serving: the owner's close for a child agent.
@@ -1121,6 +1228,69 @@ class AgentServer:
         except JobError as exc:
             raise _translate(exc) from exc
         return {"size": size}
+
+    async def _job_upload_begin(
+        self, job: str, path: str, size: int, sha256: str, restart: bool = False
+    ) -> dict[str, Any]:
+        """Declare a file to upload; the reply says how much of it is already held."""
+        from stokes_agent import uploads
+
+        if not isinstance(restart, bool):
+            raise AgentBadParams("restart must be a boolean")
+        return await self._store_call(
+            lambda: uploads.begin(self._job_store(), job, path, size, sha256, restart)
+        )
+
+    async def _job_upload_chunk(
+        self, job: str, path: str, offset: int, data: bytes, sha256: str, packed: bool = False
+    ) -> dict[str, Any]:
+        """Append one chunk, packed or plain, if its hash and offset are right."""
+        from stokes_agent import uploads
+
+        if not isinstance(packed, bool):
+            raise AgentBadParams("packed must be a boolean")
+        if not isinstance(data, (bytes, bytearray)):
+            raise AgentBadParams("data must be bytes")
+        if len(data) > MAX_PUT_BYTES:
+            raise AgentTooLarge(
+                f"one chunk is at most {MAX_PUT_BYTES} bytes; got {len(data)}",
+                details={"bytes": len(data)},
+            )
+        return await self._store_call(
+            lambda: uploads.chunk(self._job_store(), job, path, offset, bytes(data), sha256, packed)
+        )
+
+    async def _job_upload_end(self, job: str, path: str) -> dict[str, Any]:
+        """Check the whole file's size and hash, then name it and lint it."""
+        from stokes_agent import uploads
+
+        return await self._store_call(lambda: uploads.end(self._job_store(), job, path))
+
+    async def _store_call(self, work: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+        """Run file work off the event loop, with the store's errors as the wire's."""
+        try:
+            return await asyncio.to_thread(work)
+        except JobError as exc:
+            raise _translate(exc) from exc
+
+    async def _host_usage(self, since: float | None = None) -> dict[str, Any]:
+        """Wall time and GPU time of the jobs that ended on this host (`usage.summary`).
+
+        ``since`` is seconds since the epoch, or null for everything the ledger holds. The reply
+        also says which cards are held now.
+        """
+        from stokes_agent import gpu_lock, usage
+
+        if since is not None and (isinstance(since, bool) or not isinstance(since, int | float)):
+            raise AgentBadParams("since must be seconds since the epoch, or null")
+        store = self._job_store()
+
+        def work() -> dict[str, Any]:
+            found = usage.summary(store.root, float(since) if since is not None else None)
+            found["gpus_held"] = gpu_lock.holders(store.root, store.gpus())
+            return found
+
+        return await asyncio.to_thread(work)
 
     async def _job_start(self, job: str) -> dict[str, Any]:
         """Start the job. **It does not wait for it.**"""
@@ -1450,6 +1620,8 @@ class AgentServer:
         # is cancelled in `stop` for the same reason.
         if self._idle_exit_s is not None and self._idle_task is None:
             self._idle_task = asyncio.create_task(self._exit_when_idle())
+        if self._idle_hook and self._idle_hook_s and self._hook_task is None:
+            self._hook_task = asyncio.create_task(self._run_hook_when_idle())
         await self._stop.wait()
         await self.stop()
 
@@ -1501,6 +1673,38 @@ class AgentServer:
                 self._stop.set()
                 return
 
+    async def _run_hook_when_idle(self) -> None:
+        """Run the owner's idle hook once per idle period (`watchdog`).
+
+        Idle here is **no job running and no request for `idle_hook_s`**; a connected client that
+        says nothing does not count. After the hook has run it is not run again until something
+        happens: a request or a job re-arms it.
+        """
+        from stokes_agent import watchdog
+
+        span = float(self._idle_hook_s or 60)
+        interval = max(0.05, min(60.0, span / 60.0))
+        quiet_since = self._now()
+        fired = False
+        seen = self._last_request
+        while not self._stop.is_set():
+            try:
+                await asyncio.wait_for(self._stop.wait(), timeout=interval)
+                return
+            except TimeoutError:
+                pass
+            now = self._now()
+            if self._jobs_running() or self._last_request != seen:
+                seen = self._last_request
+                quiet_since = now
+                fired = False
+                continue
+            if fired or now - quiet_since < span or not self._idle_hook:
+                continue
+            fired = True
+            self.idle_hook_runs += 1
+            await asyncio.to_thread(watchdog.run_hook, self._idle_hook, now - quiet_since)
+
     def _jobs_running(self) -> bool:
         """Whether any job this agent supervises is still going.
 
@@ -1536,6 +1740,11 @@ class AgentServer:
             with contextlib.suppress(asyncio.CancelledError):
                 await self._idle_task
             self._idle_task = None
+        if self._hook_task is not None:
+            self._hook_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._hook_task
+            self._hook_task = None
         if self._heartbeat is not None:
             self._heartbeat.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -1703,6 +1912,8 @@ class AgentServer:
         request_id = str(message.get("id", ""))
         method = str(message.get("method", ""))
         params = message.get("params") or {}
+        # Any request is activity, for the owner's idle hook.
+        self._last_request = self._now()
         handler = self._methods.get(method)
         if handler is None:
             await self._send(

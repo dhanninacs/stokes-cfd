@@ -49,6 +49,7 @@ def solution_control(
         "share": region["share"],
         "smallest": float(region["size"]),
         "base": base,
+        **({"coarsen": True} if region.get("coarsen") else {}),
     }
 
 

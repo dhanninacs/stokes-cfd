@@ -327,6 +327,13 @@ def test_threads_only_for_cfmesh_and_set_for_that_process(store: Any) -> None:
     # **One thread is set explicitly**, so the runtime cannot take every core.
     assert _step_env(env, Step("vol", ("pMesh",)))["OMP_NUM_THREADS"] == "1"
     assert "OMP_NUM_THREADS" not in _step_env(env, Step("bm", ("blockMesh",)))
+    # Waiting threads soon sleep, unless the host says how its threads wait.
+    assert _step_env(env, Step("vol", ("pMesh",), threads=4))["GOMP_SPINCOUNT"] == "3000"
+    assert "GOMP_SPINCOUNT" not in _step_env(env, Step("bm", ("blockMesh",)))
+    chosen = {"PATH": "x", "OMP_WAIT_POLICY": "active"}
+    assert "GOMP_SPINCOUNT" not in _step_env(chosen, Step("vol", ("pMesh",)))
+    spins = {"PATH": "x", "GOMP_SPINCOUNT": "1000"}
+    assert _step_env(spins, Step("vol", ("pMesh",)))["GOMP_SPINCOUNT"] == "1000"
     assert env == {"PATH": "x"}, "the captured environment is not modified"
 
 

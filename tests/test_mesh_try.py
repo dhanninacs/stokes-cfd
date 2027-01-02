@@ -58,7 +58,7 @@ def meshed(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, float]]:
 
 
 def test_every_setting_has_one_section() -> None:
-    names = [p.name for p in registry.get("mesh_settings").params]
+    names = [p.name for p in registry.get("mesh_settings").params if not p.hidden]
     placed = [name for section in guide.SECTIONS.values() for name in section]
     assert sorted(placed) == sorted(names)
     known = set(names)
@@ -77,7 +77,8 @@ def test_a_mesher_is_shown_what_it_reads() -> None:
     assert "layer_fit" not in named("filled") and "stop_after" in named("filled")
     assert "along_size" in named("structured") and "along_size" not in named("cfmesh")
     every = guide.explain({}, "blockmesh", everything=True)
-    assert len(every) == len(registry.get("mesh_settings").params)
+    shown = [p for p in registry.get("mesh_settings").params if not p.hidden]
+    assert len(every) == len(shown)
     assert not next(r for r in every if r["name"] == "layers")["read"]
 
 
@@ -184,6 +185,23 @@ def test_variants_are_meshed_on_copies_and_one_is_taken(duct: Session, meshed: l
     assert duct.require_project().get("/mesh/settings").params["base_size"].value == 0.004
     with pytest.raises(MeshInvalid, match="it has as_set, finer"):
         duct.execute("mesh.try_use", variant="coarser")
+
+
+def test_a_trial_is_removed_with_its_copies(duct: Session, meshed: list[Any]) -> None:
+    """What was taken from it stays in the project."""
+    made = duct.execute("mesh.try", variants=[{"name": "finer", "scale": 0.5}], wait=True)
+    duct.execute("mesh.try_use", variant="finer")
+    folder = MeshTrials.of(duct).folder(made["id"])
+    assert folder.is_dir()
+    assert duct.execute("mesh.try_remove", trial=made["id"]) == {
+        "removed": made["id"],
+        "jobs_left": [],
+    }
+    assert not folder.exists()
+    settings = duct.require_project().get("/mesh/settings").params
+    assert settings["base_size"].value == pytest.approx(0.002)
+    with pytest.raises(StokesError):
+        duct.execute("mesh.trials")
 
 
 def test_a_variant_may_make_other_calls_but_only_a_few(duct: Session, meshed: list[Any]) -> None:

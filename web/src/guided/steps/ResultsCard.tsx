@@ -48,7 +48,9 @@ import RunCompare from "../../panels/RunCompare";
 import HeatBalanceSummary from "../../panels/HeatBalanceSummary";
 import StreamsSummary from "../../panels/StreamsSummary";
 import ForcesReadout from "../../panels/monitors/ForcesReadout";
+import LesReadout from "../../panels/monitors/LesReadout";
 import MonitorReadings from "../../panels/monitors/MonitorReadings";
+import RunStability from "../../panels/RunStability";
 import FieldPicker from "../../panels/FieldPicker";
 import ColormapPicker from "../../panels/ColormapPicker";
 import TimeBlock from "../TimeBlock";
@@ -496,7 +498,9 @@ export default function ResultsCard({ step }: { step: GuidedStep }) {
           <StreamsSummary run={run} variant="tiles" />
           <HeatBalanceSummary run={run} />
           <MonitorReadings run={shownRecord} />
+          <RunStability run={shownRecord} />
           <ForcesReadout run={shownRecord} />
+          <LesReadout run={shownRecord} />
 
           <div className="results-tools" role="toolbar" aria-label="Results tools" data-ws="guided-tools">
             <Tooltip label="Click the model to read the field at that point" side="top">

@@ -17,6 +17,8 @@ from typing import Any
 
 import pytest
 
+from tests.engine.ducts import check_log
+
 pytestmark = [pytest.mark.engine, pytest.mark.slow]
 
 CASES: dict[str, tuple[str, dict[str, Any], list[str]]] = {
@@ -165,7 +167,7 @@ def test_a_duct_is_swept(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     node = session.require_project().find(status["path"])
     assert node is not None and node.params["ok"] is True, status
     kinds = {k: n for k, n in node.params["quality"]["cell_types"].items() if n}
-    said = (tmp_path / "agent/jobs" / str(node.params["job"]) / "log.checkMesh").read_text()
+    said = check_log(tmp_path / "agent/jobs" / str(node.params["job"]))
     volume = float(re.findall(r"Total volume = ([0-9.e-]+[0-9])", said)[0])
     assert volume == pytest.approx(20e-3 * 10e-3 * 60e-3, rel=1e-6), "its corners are cut off"
     assert set(kinds) == {"hex"} and kinds["hex"] % 24 == 0
@@ -210,9 +212,11 @@ def test_a_tiny_step_is_pinched_out(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     job = tmp_path / "agent/jobs" / str(node.params["job"])
     said = (job / "log.pinchSurface").read_text()
     print(said)
-    assert ", 0 left" in said and "0 short edges and 0 narrow" not in said
+    # The second wording is that of FoamWin win.26 and later.
+    none_left = ", 0 left" in said or "still: 0 edges, 0 narrow faces" in said
+    assert none_left and "0 short edges and 0 narrow" not in said
     assert "Surface fitting: 3 passes, step 0.4, 8 rounds" in (job / "log.tetMesh").read_text()
-    volume = re.findall(r"Total volume = ([0-9.e-]+[0-9])", (job / "log.checkMesh").read_text())
+    volume = re.findall(r"Total volume = ([0-9.e-]+[0-9])", check_log(job))
     assert float(volume[0]) == pytest.approx(2e-6, rel=6e-3)
 
 
@@ -253,7 +257,7 @@ def test_a_tilted_duct_is_cut_into_cubes(tmp_path: Path, monkeypatch: pytest.Mon
         assert status["state"] == "done", status
         node = session.require_project().find(status["path"])
         assert node is not None
-        said = (tmp_path / "agent/jobs" / str(node.params["job"]) / "log.checkMesh").read_text()
+        said = check_log(tmp_path / "agent/jobs" / str(node.params["job"]))
         volume = float(re.findall(r"Total volume = ([0-9.e-]+[0-9])", said)[0])
         assert volume == pytest.approx(20e-3 * 10e-3 * 40e-3, rel=1e-3)
         found[way] = float(re.findall(r"non-orthogonality Max: \S+ average: ([0-9.]+)", said)[0])
@@ -724,7 +728,7 @@ def test_two_domains_in_2d(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
     assert status["state"] == "done", (status, session.execute("mesh.log", lines=60))
     node = session.require_project().find(status["path"])
     assert node is not None and node.meta["two_d"]["thickness"] == pytest.approx(5e-3)
-    said = (tmp_path / "agent/jobs" / str(node.params["job"]) / "log.checkMesh").read_text()
+    said = check_log(tmp_path / "agent/jobs" / str(node.params["job"]))
     assert "Mesh has 2 geometric (non-empty/wedge) directions" in said
     session.execute(
         "solve.configure",

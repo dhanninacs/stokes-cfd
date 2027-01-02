@@ -20,7 +20,7 @@ from stokes.errors import PersistenceError
 from stokes.model.project import Project
 from stokes.model.schema import NODE_TYPE_ALIASES, NodeTypeRegistry
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 PROJECT_FILE = "project.json"
 MAX_PROJECT_BYTES = 64 * 1024 * 1024
 SUBDIRS = ("geometry", "runs", "cache")
@@ -114,6 +114,41 @@ def _from_version_2(data: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
+_LENGTHS_TO_VECTORS = {"primitive": ("size", "position"), "extract_fluid": ("seed",)}
+
+
+def _from_version_3(data: dict[str, Any]) -> dict[str, Any]:
+    """Version 3 to 4: three plain lengths become three quantities (``size`` to ``size.x`` ...).
+
+    A box's ``size`` and ``position`` and the seed point of a fluid volume were lists of numbers in
+    metres, which no expression could drive. The numbers are kept. A list that is not three
+    numbers is left as it is, for the node's own check to refuse.
+    """
+    root = data.get("root")
+    if not isinstance(root, dict):
+        return data  # Project.from_json reports the malformed file
+    pending: list[Any] = [root]
+    while pending:
+        node = pending.pop()
+        if not isinstance(node, dict):
+            continue
+        pending.extend(_children(node))
+        params = node.get("params")
+        if not isinstance(params, dict):
+            continue
+        for name in _LENGTHS_TO_VECTORS.get(str(node.get("type")), ()):
+            stored = params.get(name)
+            if (
+                isinstance(stored, list)
+                and len(stored) == 3
+                and all(isinstance(v, int | float) and not isinstance(v, bool) for v in stored)
+            ):
+                del params[name]
+                for axis, value in zip("xyz", stored, strict=True):
+                    params[f"{name}.{axis}"] = {"value": float(value), "unit": "m"}
+    return data
+
+
 def _current_type(node_type: str) -> str:
     """``node_type`` through the alias table, following a type renamed again later."""
     seen = {node_type}
@@ -137,7 +172,11 @@ def _child(node: dict[str, Any], name: str) -> dict[str, Any] | None:
     return None
 
 
-MIGRATIONS: dict[int, Migration] = {1: _from_version_1, 2: _from_version_2}
+MIGRATIONS: dict[int, Migration] = {
+    1: _from_version_1,
+    2: _from_version_2,
+    3: _from_version_3,
+}
 """Maps a schema version to the function that upgrades data to the next version."""
 
 

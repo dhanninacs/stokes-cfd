@@ -1399,6 +1399,7 @@ select.field {
 }
 .mesh-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 .mesh-hint {

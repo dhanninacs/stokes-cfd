@@ -311,3 +311,135 @@ corners, a cube into eight, up to three times over. It is mesh multiplication (H
 - **A mesh too large for one computer** is made with the tool itself, not in a Stokes job: `decomposePar`, then
   `stokesmesh multiply` on the case, which does one piece at a time. Stokes keeps a mesh in one piece until the solver
   starts, and its results are put together again at the end, so a job is still bound by one computer's memory.
+
+## Addendum, 2027-01-02: the wake behind a body
+
+`mesh.refine_add` takes `wake`: the boundary of a body, the way the flow goes, how many body widths behind it the small cells
+reach, how fast the region widens, and the size at its far end.
+
+- **The node holds the intent, the mesh gets volumes.** `stokes/mesh/wakes.py` turns it into a row of boxes, or of cylinders when the
+  flow is not along x, y or z, each time a mesh is made. So every mesher that takes volumes takes it without a word of its own, and
+  it follows a body whose size is a parameter.
+- **The direction is read from the largest inlet when the region is added, and kept.** A mesh that turned stale because an inlet was
+  turned later would surprise; `mesh.refine_set` changes it.
+- **A body's width is the smaller of its two sizes across the flow, leaving out one that fills the part:** a cylinder in a 2D slab is
+  as wide as its diameter, however thin the slab. Found on the first real case, where the wake came out a fifth as long as meant.
+- **Measured on a 1 m ball in 0.4 m cells, 0.1 m asked for in the wake:** 0.099 to 0.102 m with snappyHexMesh, cfMesh and the fill, along x
+  and for a flow given as (1, 0.3, 0).
+
+### The same day: cells fit for an LES
+
+- **Two fields say whether a mesh is fine enough** (`agent/stokes_agent/eddies.py`). From a steady run, `eddyCells = k^1.5 / (epsilon D)`, `D` the
+  cube root of a cell's volume: 5 is enough. From an LES, `resolvedShare = k_res / (k_res + k_sgs)`, 0.8 is enough (Pope, 2000). A model without
+  a `k` of its own gets `k_sgs = (nut / (0.094 D))^2`, the one-equation model's relation.
+- **An LES's own `k` is never taken for the steady kind**: it is only the part the model adds. The case's `momentumTransport` decides.
+- **`mesh.adapt` takes `eddies` for a field**: every cell larger than a fifth of the eddies there is asked for at that size, no smaller than
+  `smallest`. `share` has no say, for the sizes are known and nothing has to be chosen.
+- **The cost is told first**: `cells_needed` counts the cells the mesh would have. Measured on a 10 mm duct at 20 m/s: 74,000 foretold, 80,000 made.
+- **Not checked:** an LES run long enough for its averages to settle. That is for a larger computer.
+
+## Addendum, 2027-01-02: a mesh from a Nastran file
+
+`stokes/mesh/nastran_file.py` reads the solid and shell elements of a bulk data file from the published description of its entries, and
+`stokes/mesh/element_mesh.py` finds the faces between the cells. From there on it is the Fluent import above: bodies, `mesh.use_zones`,
+the mesher `file`. The next format written as elements needs only its own reader.
+
+- **Names.** Nastran has none. Four programs write them in comments (ANSA, HyperMesh, Femap, Patran), and those are read.
+- **Kinds are not guessed beyond the name.** `inlet`, `outlet`, `symm` and `wall` in a boundary's name decide its type; any other is left for the
+  person. A body is solid only when the file marks others as fluid (`PFLUID`, `MAT10`).
+- **Shells inside one flow are a wall on both sides.** Fluid bodies with no shells between them are one flow, as for Fluent, with the same note.
+- **Refused by name:** `INCLUDE`, points in a coordinate system of their own, cells with a point twice or no volume, surface meshes.
+
+**Checked:** one pipe and plenum written by Gmsh in its four field formats: 17,240 cells, the number Gmsh wrote, and the same volume each time.
+A duct of 4,000 cells gives 64.1568 Pa, and blockMesh's the same. **Not checked:** a file from any of the four programs. The comments they write names in
+are read as they are commonly known to look; a file that differs comes in with numbers for names, and its cells are right all the same.
+CGNS is the addendum below.
+
+## Addendum, 2027-01-02: refined in rounds until the answer stands still
+
+`mesh.adapt_rounds` meshes, solves, refines by that run and goes round again, until every watched number moves less than `tolerance`
+(1 %) from one mesh to the next, the rounds are used up, or a mesh would be over the cell budget. `mesh.adapt_result` is read at any
+time; `mesh.adapt_use` puts the last mesh's refinement and its runs in the project. `stokes/api/mesh_rounds.py` is a study of meshes as
+the independence study is, each level made from the one before.
+
+- **What to refine by has names** (`agent/stokes_agent/criteria.py`): `wakes` (the total pressure, lost in shear), `shocks` (the speed over
+  the root of the temperature), `heat` and `free_surface`; or any field, `U` unless told.
+- **Calm cells may grow back** (`coarsen`): a cell whose jump is under a quarter of the smallest marked one goes to twice its size, never
+  above the base size.
+- **Each round starts from the last one's flow.**
+- **A solve or a mesh that fails ends the rounds** and keeps what was reached; `mesh.adapt_resume` goes on from there.
+- **Numbers that do not slow down are told as such.** A uniform speed at an inlet that touches a wall has no settled pressure drop: each
+  halving of the cells adds the same amount (17.97, 19.40, 21.38, 23.17 Pa). `inlet_profile: developed` has one.
+
+**Measured** on a duct that doubles in width, Re 50, cfMesh from 2 mm cells, share 0.5. The reference is a quarter of it in regular cubes of
+1, 0.5 and 0.25 mm: 13.918, 14.083, 14.138 Pa, which go to 14.165 (observed order 1.6).
+
+| Cells | Pressure drop, Pa | Off |
+|---|---|---|
+| even: 1,572 / 10,020 / 80,040 / 303,552 | 13.757 / 14.149 / 14.248 / 14.151 | -2.9 / -0.1 / +0.6 / -0.1 % |
+| by `wakes`: 5,289 / 27,705 / 170,303 / 281,580 | 13.920 / 14.014 / 14.061 / 14.221 | -1.7 / -1.1 / -0.7 / +0.4 % |
+| by `U`: 5,824 / 30,705 / 166,486 | 13.978 / 14.190 / 14.295 | -1.3 / +0.2 / +0.9 % |
+| by `U`, no growing back: 5,824 / 31,817 | 13.978 / 14.224 | -1.3 / +0.4 % |
+
+- **At 1 % it stops on `wakes` at 27,705 cells, 1.1 % off, and on `U` at 166,486, 0.9 % off.** A settled answer is about as far from the truth as the
+  tolerance, no nearer.
+- **Here the rounds beat no even mesh.** The flow has shear all over, and no small place to refine. What they save is trying sizes by hand.
+  A body in a large space is where refining should pay; that is not measured yet.
+- **`U` stays the default**: every run has it, and one duct is too little to prefer another.
+- **Growing back saves little in a steady flow that starts coarse** (30,705 cells against 31,817). It is for a mesh refined for another flow.
+
+**Corrected on the way:** every cell at a boundary of a cfMesh mesh was compared with the mesh's last cell, because those meshes write -1 as
+the neighbour of an outside face. Refining by a run put small cells at every wall: 8,438 in the first round above, in place of 5,824.
+
+## Addendum, 2027-01-02: words of the mesher's own dictionary
+
+A mesher reads more words than Stokes has settings for. One of them is set as a recorded override (`stokes/mesh/entries.py`), in the
+form an imported case's edits already have: `{file, path, value}`, kept in the mesh settings' `entries`.
+
+- **A value is a typed token, never text**, so it cannot bring in a directive, a variable or code; the host's own check still reads
+  the file that comes out.
+- **Applied after the driver has written the file**, so it wins over the setting that writes the same word. It is in the mesh's basis;
+  a project without entries keeps the basis it had.
+- **Only files a mesher reads**: `meshDict`, `snappyHexMeshDict`, `surfaceFeaturesDict`, `blockMeshDict`. Not `controlDict`, and not for
+  StokesMesh's own programs, which take no dictionary.
+- **An entry of another mesher is kept and not used**, so changing the mesher and back loses nothing.
+- **Not for several bodies meshed one by one**: each has its own dictionary, and the entry would not say which.
+- **A word the mesher does not know is not noticed.** Stokes has no list of every word, and the meshers ignore what they do not read.
+  The mesh's warnings name the entries it was made with.
+
+## Addendum, 2027-01-02: what is placed about a tilted part, and several bodies
+
+- **Refined volumes and sizes at points are turned with the part** (`stokes/mesh/turned.py`). StokesMesh turns a surface that is alone;
+  where something is placed by coordinates Stokes works the turn out, stages the surface, the volumes and the sizes turned, and hands the
+  program the turn to take back. A box is written as a tapered box that does not taper, the one shape with a direction of its own.
+- **Bodies meshed apart each have a boundary of their own to follow.** They are then meshed in turn and not side by side.
+- **Measured:** a duct tilted by 25 and 15 degrees with a refined box has 3.1 degrees between a face and the line across it on average,
+  against 7.4 left free; a tilted block with a channel twisted by 30 degrees 3.7 in the metal and 3.5 in the water, against 9.2 and 8.9.
+- **Still refused:** shared faces (one grid), volumes together with several bodies, a surface that is cleaned or wrapped first together with
+  volumes, cells thin one way in a box (that word has no direction), cells sized by a run, and 2D.
+
+**Corrected on the way:** sizes taken from the exact shape's bends were not turned, so with a tilted boundary small cells came out in the
+wrong places.
+
+## Addendum, 2027-01-02: a mesh from a CGNS file
+
+`stokes/mesh/cgns_file.py` reads a CGNS file from the published standard, and from there on it is the Fluent import above. CGNS files are
+HDF5 files, and nothing in the standard library reads those: **h5py is a new dependency**, with the owner's consent (BSD-3-Clause; its wheels
+hold HDF5 and zlib). VTK's own CGNS reader was the other way, and it leaves out the names of the boundaries.
+
+- **Read:** zones of plain elements (any order, by their corners), of polyhedra (`NGON_n` with `NFACE_n` or `ParentElements`) and of regular
+  blocks, with lists as CGNS 4 and as older versions write them. The signs of a polyhedron's faces are checked against its volume, for
+  programs differ.
+- **Names.** A boundary has its family's name, or its own, and the type its `BCType` says. CGNS has no word for a solid: a body is one only when
+  its name has `solid` in it, or a `Descriptor_t` called `Kind` says so, which StokesMesh writes. The bodies within one zone are its `ZoneSubRegion_t` sets of cells, which StokesMesh writes, or the volumes Gmsh lists
+  among its boundaries.
+- **Joined where the file says so**, point to point, and where the two points are at one place. A periodic pair stays two boundaries.
+- **The unit** is the person's, else the file's, else metres with a note. The app therefore does not ask.
+- **The file cannot lead out of itself** (`stokes/mesh/cgns_tree.py`): links to other files, values kept in them, and filters HDF5 would load a
+  plug-in for are refused, and what the datasets say they hold is added up before any is read.
+- **Refused by name:** 2D meshes, ghost points, zones that overlap or meet without sharing faces, polyhedra beside plain elements, and the
+  older ADF form, for which the message names the tool that turns it into HDF5.
+
+**Checked** on files from the two writers at hand: Gmsh (tetrahedra of both orders, hexahedra, regular blocks) and StokesMesh (187,123
+polyhedra), each with the cells, volume and boundaries of the mesh it was written from. **Not checked:** a file from Pointwise, ICEM or
+STAR-CCM+, which are read by the standard alone.

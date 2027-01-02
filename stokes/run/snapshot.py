@@ -75,6 +75,7 @@ from stokes.run.flow_conditions import (
     mean_outlet_pressure,
     outlet_shares,
     reference_speed,
+    with_automatic_start,
 )
 from stokes.run.profiles import apply_profiles, boundary_profiles, refuse_steady_only
 from stokes.run.radiation import with_radiation
@@ -139,6 +140,7 @@ def build_solve_snapshot(
     from stokes.run.phase_volume import with_phase_monitors
 
     snap = zones.attach(session, snap, merged)
+    snap = with_automatic_start(snap, settings.params)
     return with_phase_monitors(build(session, settings, snap, merged))
 
 
@@ -1317,7 +1319,7 @@ def solve_basis(snap: SolveSnapshot, mesh_basis: str, mesh_job: str, engine_stri
     energy writer (ADR-0027), so its `WRITER_VERSION` is the one that marks its runs stale.
     """
     from stokes.compile.coupled import simple as coupled_writer
-    from stokes.compile.of14 import WRITER_VERSION, multi_region
+    from stokes.compile.of14 import GPU_WRITER_VERSION, WRITER_VERSION, multi_region
     from stokes.compile.of14 import fluid as fluid_writer
     from stokes.compile.of14 import species as species_writer
     from stokes.compile.of14 import vof as free_surface_writer
@@ -1330,6 +1332,8 @@ def solve_basis(snap: SolveSnapshot, mesh_basis: str, mesh_job: str, engine_stri
         free_surface_writer.ENGINE: free_surface_writer.WRITER_VERSION,
         # ADR-0062 M4: the GPU twins are written by the same two writers (the engine id is in
         # the basis besides, so a twin's run is never taken for its CPU engine's).
+        "gpu.simple": GPU_WRITER_VERSION,
+        "gpu.pimple": GPU_WRITER_VERSION,
         "gpu.fluid": fluid_writer.WRITER_VERSION,
         "gpu.vof": free_surface_writer.WRITER_VERSION,
         # ADR-0062 M4b: the same for the species twin; the adjoint twin keeps the default, as
@@ -1417,6 +1421,8 @@ def _prune_start_and_regions(snap: SolveSnapshot, body: dict[str, Any]) -> None:
     """Leave the starting fields and the regions out of the basis where there are none."""
     if snap.initial is None:  # at rest: how every run before the setting started
         body.pop("initial", None)
+    elif not snap.initial.start_up:  # a given start from before the thicker fluid's was there
+        body["initial"].pop("start_up", None)
     if snap.radiation is None:
         body.pop("radiation", None)
     _prune_two_phase(body)

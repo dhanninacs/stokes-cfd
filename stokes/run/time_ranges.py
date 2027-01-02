@@ -148,7 +148,7 @@ def _work(store: RunStore, run_id: str, times: list[float]) -> None:
 
 
 def _measure(store: RunStore, run_id: str, times: list[float]) -> dict[str, Any] | None:
-    from stokes.run.artifacts import fetch_artifact
+    from stokes.run.artifacts import extract_fields, fetch_artifact
     from stokes.run.hosts import HostRegistry
     from stokes.run.store import EXTRACT_FIELDS_TIMEOUT_S
 
@@ -168,10 +168,9 @@ def _measure(store: RunStore, run_id: str, times: list[float]) -> dict[str, Any]
     scratch.parent.mkdir(parents=True, exist_ok=True)
     for time in times:
         with store.extract_lock:
-            summary = runner.call(
-                "extract.fields",
-                job=record.job,
-                surfaces_job=record.mesh_job or record.job,
+            summary = extract_fields(
+                runner,
+                record,
                 slice=store.slice_plane(),
                 time=float(time),
                 timeout=EXTRACT_FIELDS_TIMEOUT_S,

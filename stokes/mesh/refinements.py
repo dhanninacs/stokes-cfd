@@ -25,7 +25,7 @@ from typing import Any
 
 from stokes.mesh.errors import MeshInvalid
 from stokes.mesh.levels import level_for
-from stokes.mesh.model import GMSH_MESHERS, REFINEMENTS_PATH
+from stokes.mesh.model import FILL_MESHERS, GMSH_MESHERS, REFINEMENTS_PATH
 
 #: The code of every refusal that names a mesher and a region it cannot make.
 UNSUPPORTED = "mesh.refinement_unsupported"
@@ -81,6 +81,7 @@ def shape_of(node: Any) -> dict[str, Any]:  # noqa: PLR0911 - one return per sha
             "run": str(node.params.get("run") or ""),
             "field": str(node.params.get("field") or "U"),
             "share": _positive(node, "share"),
+            **({"coarsen": True} if node.params.get("coarsen") else {}),
         }
     if shape == "edges":
         return {
@@ -92,6 +93,25 @@ def shape_of(node: Any) -> dict[str, Any]:  # noqa: PLR0911 - one return per sha
         }
     if shape == "body":
         return {"shape": shape, "body": str(node.params.get("body") or "")}
+    if shape == "wake":
+        way = _vector(node, "direction")
+        if math.hypot(*way) == 0.0:
+            raise MeshInvalid(
+                f"the wake {node.name!r} has no direction: give the way the flow goes",
+                details={
+                    "code": "mesh.invalid",
+                    "refinement": str(node.id),
+                    "parameter": "direction",
+                },
+            )
+        return {
+            "shape": shape,
+            "tag": str(node.params.get("tag") or ""),
+            "direction": way,
+            "lengths": _positive(node, "lengths"),
+            "spread": max(0.0, _si(node, "spread")),
+            "end_size": max(0.0, _si(node, "end_size")),
+        }
     centre = _vector(node, "centre")
     if shape == "slab":
         return {
@@ -203,6 +223,12 @@ def region_records(
                 )
             record["surface"] = str(tag.name)
         else:
+            if record["shape"] == "wake" and project.find(record["tag"] or "") is None:
+                raise MeshInvalid(
+                    f"the refinement {node.name!r} names no boundary; choose the body whose wake "
+                    "gets the smaller cells",
+                    details={"code": "mesh.invalid", "refinement": str(node.id)},
+                )
             if record["shape"] == "body" and project.find(record["body"] or "") is None:
                 raise MeshInvalid(
                     f"the refinement {node.name!r} names no body; choose the part whose inside "
@@ -242,12 +268,14 @@ def refuse_for(project: Any, mesher: str) -> None:
     Gmsh has box, ball and cylinder size fields, but the agent admits only the statements Stokes
     writes today (`stokes_agent.geo_lint`), and widening that grammar is a change of its own.
     """
+    if mesher in FILL_MESHERS:
+        return  # shape by shape, in `refuse_shapes`
     for node in refinement_nodes(project):
         near = str(node.params.get("shape")) == "near"
         if mesher in GMSH_MESHERS and near:
             continue
         what = "refine near a boundary" if near else "refine inside a volume"
-        label = {"gmsh": "Gmsh", "filled": "Filling from the surface mesh"}.get(mesher, "blockMesh")
+        label = {"gmsh": "Gmsh"}.get(mesher, "blockMesh")
         raise MeshInvalid(
             f"{label} cannot {what} ({node.name!r}): choose snappyHexMesh or a cfMesh type, or "
             "remove the refinement",
@@ -255,8 +283,8 @@ def refuse_for(project: Any, mesher: str) -> None:
         )
 
 
-#: What snappyHexMesh has no word for, as a refusal says it.
-_NOT_SNAPPY = {
+#: What snappyHexMesh and the fill from a surface mesh have no word for, as a refusal says it.
+_CFMESH_ONLY = {
     "taper": "a tapered box",
     "slab": "thin cells at a plane",
     "directional": "cells made thin one way in a box",
@@ -266,18 +294,22 @@ _NOT_SNAPPY = {
 
 
 def refuse_shapes(records: tuple[dict[str, Any], ...], mesher: str) -> None:
-    """Refuse a shape snappyHexMesh has no word for (ADR-0070): a tapered box, a slab."""
-    if mesher != "snappy":
+    """Refuse a shape the mesher has no word for (ADR-0070): a tapered box, a slab."""
+    if mesher != "snappy" and mesher not in FILL_MESHERS:
         return
+    snappy = mesher == "snappy"
+    label = "snappyHexMesh" if snappy else "Filling from the surface mesh"
     for record in records:
-        what = _NOT_SNAPPY.get(record["shape"], "")
+        what = _CFMESH_ONLY.get(record["shape"], "")
         if "inner" in record:
             what = "a hollow cylinder"
-        elif record["shape"] == "cylinder" and not record["radius"]:
+        elif record["shape"] == "body" and not snappy:
+            what = "small cells inside another body"
+        elif snappy and record["shape"] == "cylinder" and not record["radius"]:
             what = "small cells along a line"
         if what:
             raise MeshInvalid(
-                f"snappyHexMesh cannot make {what}; choose hex-dominant, tetrahedral or polyhedral "
+                f"{label} cannot make {what}; choose hex-dominant, tetrahedral or polyhedral "
                 "(cfMesh), or another shape",
                 details={
                     "code": UNSUPPORTED,
@@ -310,7 +342,14 @@ def bounds_of(record: dict[str, Any]) -> Box:
         reach = [radius] * 3
     else:
         low, high = record["point1"], record["point2"]
-        reach = [0.0 if low[i] != high[i] else radius for i in range(3)]
+        length = math.dist(low, high)
+        # A disc across a unit direction n reaches sqrt(1 - n_i^2) of its radius along axis i
+        share = [1.0 - ((high[i] - low[i]) / length) ** 2 if length else 1.0 for i in range(3)]
+        reach = [radius * math.sqrt(max(0.0, a)) for a in share]
+        low, high = (
+            [min(a, b) for a, b in zip(low, high, strict=True)],
+            [max(a, b) for a, b in zip(low, high, strict=True)],
+        )
     return (
         low[0] - reach[0],
         low[1] - reach[1],

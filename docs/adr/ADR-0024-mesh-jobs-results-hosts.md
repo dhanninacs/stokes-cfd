@@ -202,7 +202,7 @@ instance of that user** (1.5); `jobs_root/.agents/` holds the instance lock file
 Within a job, steps run in order; each step has `state` `queued | running | done | failed |
 skipped`, `rc`, `started`, `ended`, `pid`, `pgid`, `start_ticks`; the first failure ends the job
 and marks the rest `skipped`. A step fails on a non-zero exit, on `agent.timeout`, on
-`agent.log_limit`, or on a `FOAM FATAL ERROR` / `FOAM FATAL IO ERROR` line if T-144a's
+`agent.log_limit`, on `agent.diverged` (addendum 2027-01-02), or on a `FOAM FATAL ERROR` / `FOAM FATAL IO ERROR` line if T-144a's
 verification shows a utility can exit 0 after printing one. `state.json` is written atomically
 after every change and carries `agent`, `protocol`, `agent_instance` and `agent_uid` so a later
 agent can read it and apply 1.5.
@@ -804,3 +804,17 @@ folder itself (decision 5, ADR-0005) stands for every host, the local one includ
   on both ends. The desktop treats the zip as untrusted: an absolute or climbing name stops the export.
 - A case may be packed from a failed or cancelled job; a mesh or fields need `done`. An agent without
   the methods answers `unknown method`, which the desktop reports as `export.agent_old`.
+
+## Addendum 2027-01-02: a run whose numbers are lost is stopped
+
+A solver prints `nan` and goes on. Flow round a ball lost its pressure at iteration 223 and then took 1,000
+pressure sweeps in every iteration, to the end of the run; on a cloud machine that is paid for.
+
+The supervisor reads every step's log for residuals that are not numbers (`stokes_agent.lost_numbers`, beside the
+step's parser, so steps without one are watched too). At the second such line it ends the process group and the
+step fails with `agent.diverged`, naming the field, the iteration and the time. One line alone is not enough: it may
+have been cut short. A step that ended by itself on such numbers fails as well, where it used to be `done`. What the
+run wrote before stays, and `run.diagnose` explains it as any divergence.
+
+Measured: a box heated at its side at a Rayleigh number of 1e5, started at rest, ends at iteration 21 of 3,000 (26 on
+two cores).

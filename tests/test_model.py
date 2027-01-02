@@ -361,7 +361,7 @@ def test_persistence_roundtrip(tmp_path: Path) -> None:
     assert folder.name == "demo.stokes"
     assert (folder / "project.json").is_file()
     stored = json.loads((folder / "project.json").read_text(encoding="utf-8"))
-    assert stored["schema_version"] == SCHEMA_VERSION == 3
+    assert stored["schema_version"] == SCHEMA_VERSION == 4
     loaded = load_project(folder)
     assert [n.id for n in loaded.nodes()] == [n.id for n in p.nodes()]
     dp = loaded.get(f"{PARAMS}/dp")

@@ -174,6 +174,39 @@ def test_a_host_that_cannot_split_says_what_it_takes(duct: Session) -> None:
     assert service._case_for(_snap(duct), "of14", host)
 
 
+def test_an_older_host_says_it_cannot_choose_the_filler(duct: Session) -> None:
+    from stokes.mesh.service import MeshService
+
+    duct.execute("mesh.configure", mesher="filled", values={"filler": "own"})
+    host = {"default_install_id": "a", "installs": [{"id": "a", "mesh_fill": True}]}
+    service = MeshService.of(duct)
+    with pytest.raises(StokesError, match=r"win\.30 or later"):
+        service._case_for(_snap(duct), "of14", host)
+    host["installs"][0]["mesh_filler"] = True  # type: ignore[index]
+    steps = service._case_for(_snap(duct), "of14", host)[2]
+    fill = next(s["argv"] for s in steps if s["name"] == "fillVolume")
+    assert fill[-2:] == ["--filler", "own"]
+
+
+def test_an_older_host_says_it_cannot_fill_finer_in_one_place(duct: Session) -> None:
+    from stokes.mesh.service import MeshService
+
+    duct.execute("mesh.configure", mesher="filled")
+    duct.execute("mesh.refine_add", shape="box")
+    duct.execute("mesh.refine_add", shape="near", tag="walls", distance="1 [mm]")
+    host = {"default_install_id": "a", "installs": [{"id": "a", "mesh_fill": True}]}
+    service = MeshService.of(duct)
+    with pytest.raises(StokesError, match=r"win\.26 or later"):
+        service._case_for(_snap(duct), "of14", host)
+    host["installs"][0]["mesh_finer"] = True  # type: ignore[index]
+    steps = service._case_for(_snap(duct), "of14", host)[2]
+    fill = next(s["argv"] for s in steps if s["name"] == "fillVolume")
+    assert fill.count("--finer") == 2
+    duct.execute("mesh.refine_add", shape="slab", axis="x", distance="1 [mm]")
+    with pytest.raises(StokesError, match="surface mesh cannot make thin cells at a plane"):
+        _snap(duct)
+
+
 def test_a_recipe_names_both_boundaries_of_a_reassignment(duct: Session) -> None:
     from stokes.mesh.recipe import recipe_of
 

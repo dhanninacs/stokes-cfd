@@ -244,7 +244,7 @@ def test_a_version_1_project_loads_with_its_selections_as_tags(tmp_path: Path) -
     assert project.get("/geometry/parts").id == "g_00000002"
     saved = save_project(project, folder)
     stored = json.loads((saved / "project.json").read_text(encoding="utf-8"))
-    assert stored["schema_version"] == SCHEMA_VERSION == 3
+    assert stored["schema_version"] == SCHEMA_VERSION == 4
     assert load_project(saved).root.to_json() == project.root.to_json()
 
 
@@ -298,7 +298,7 @@ def test_the_migration_renames_nothing_over_another_node() -> None:
     """Only a group named ``named_selections`` directly under ``/geometry`` moves, and never onto
     a ``tags`` node that is not a group; node types are renamed wherever they are."""
     not_a_group = migrate(project_data(1, node("n_00000031", "part", "named_selections")))
-    assert not_a_group["schema_version"] == 3
+    assert not_a_group["schema_version"] == 4
     assert not_a_group["root"]["children"][0]["children"][0]["name"] == "named_selections"
     blocked = migrate(
         project_data(
@@ -406,7 +406,7 @@ def test_the_first_save_over_a_version_1_file_keeps_it(tmp_path: Path) -> None:
     assert not (folder / "project.v1.json").exists()  # loading alone changes nothing on disk
     save_project(project, folder)
     assert (folder / "project.v1.json").read_bytes() == original
-    assert json.loads((folder / "project.json").read_text(encoding="utf-8"))["schema_version"] == 3
+    assert json.loads((folder / "project.json").read_text(encoding="utf-8"))["schema_version"] == 4
     (folder / "project.v1.json").write_bytes(b"the first copy")  # a later save keeps the first copy
     save_project(project, folder)
     assert (folder / "project.v1.json").read_bytes() == b"the first copy"

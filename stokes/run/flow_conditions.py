@@ -20,10 +20,11 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
-from stokes.compile.snapshot import InitialFields, PatchCondition
+from stokes.compile.of14.start_up import natural_convection
+from stokes.compile.snapshot import InitialFields, PatchCondition, SolveSnapshot
 from stokes.run.errors import SolveInvalid
 
 #: The share of a pressure inlet's loss-free speed its iterations start from. **A pressure inlet
@@ -257,7 +258,7 @@ def initial_fields(
 ) -> InitialFields | None:
     """The starting fields, or None for a start at rest at the writer's own temperature (the
     snapshot every run had before the setting existed)."""
-    choice = str(params.get("initial_fields") or "rest")
+    choice = str(params.get("initial_fields") or "automatic")
     velocity: Vector = (0.0, 0.0, 0.0)
     pressure = 0.0
     temperature: float | None = None
@@ -290,6 +291,38 @@ def initial_fields(
         potential=choice == "potential",
     )
     return None if found == InitialFields() else found
+
+
+def with_automatic_start(snap: SolveSnapshot, params: Any) -> SolveSnapshot:  # Any: node params
+    """``snap`` with the start `automatic` picks for it (ADR-0022 addendum 2027-01-01).
+
+    Each rule is a measurement: potential flow settled a ball's drag to 1 % in 94 iterations
+    against 220 from rest, and never blew up as the inlets' mean velocity did in a duct with a
+    corner. Steady natural convection from rest went to `nan` from Ra 1e5 up. A run in time starts
+    at rest, because its start is part of the question asked. Anything not measured does too.
+    """
+    # `coarse` starts as `automatic` does when its coarse run fails (`stokes.api.coarse_start`).
+    if str(params.get("initial_fields") or "automatic") not in ("automatic", "coarse"):
+        return snap
+    if snap.transient or snap.regions or snap.zones or snap.species or snap.two_phase:
+        return snap
+    start = snap.initial or InitialFields()
+    if snap.engine == "of14.incompressibleFluid" and _flows_through(snap.patches):
+        return replace(snap, initial=replace(start, potential=True))
+    if snap.engine == "of14.fluid" and natural_convection(snap):
+        return replace(snap, initial=replace(start, start_up=True))
+    return snap
+
+
+def _flows_through(patches: Sequence[PatchCondition]) -> bool:
+    """A given flow in and a pressure outlet. Not a pressure inlet: potential flow takes the same
+    potential at every pressure opening, which is no flow between them."""
+    kinds = {p.kind for p in patches}
+    return (
+        bool(kinds & {"velocity_inlet", "mass_flow_inlet"})
+        and "pressure_outlet" in kinds
+        and "pressure_inlet" not in kinds
+    )
 
 
 def _inlet_temperature(

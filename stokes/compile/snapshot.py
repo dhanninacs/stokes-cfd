@@ -362,6 +362,9 @@ class InitialFields:
     temperature: float | None = None
     #: Run `potentialFoam` first; `velocity` is then what it starts from.
     potential: bool = False
+    #: Solve a few iterations of a thicker fluid first and start from them
+    #: (`stokes.compile.of14.start_up`): natural convection in a closed space.
+    start_up: bool = False
 
 
 @dataclass(frozen=True)
@@ -592,13 +595,39 @@ def gradient_schemes(snap: SolveSnapshot, *, rebuilt: bool = False) -> tuple[tup
 
     A poor mesh keeps the limited gradient it is known to be stable with: the elbow's tetrahedra at
     79.8 degrees diverged with less.
+
+    The GPU programs read `Gauss linear` only, which gpuSimpleFoam and gpuPimpleFoam can limit.
     """
     if snap.non_orthogonal:
         return (("default", "Gauss linear"), ("grad(U)", "cellLimited Gauss linear 1"))
+    if snap.tetrahedral and snap.engine.startswith("gpu."):
+        plain = ("default", "Gauss linear")
+        return (plain,) if rebuilt else (plain, ("grad(U)", "cellLimited Gauss linear 1"))
     if snap.tetrahedral:
         rest = "Gauss linear" if rebuilt else "Gauss pointLinear"
-        return (("default", rest), ("grad(U)", "leastSquares"))
+        return (
+            ("default", rest),
+            ("grad(U)", "leastSquares"),
+            (CONVECTED, "cellLimited leastSquares 1"),
+        )
     return (("default", "Gauss linear"),)
+
+
+#: The name the velocity's gradient has in `gradSchemes` where only its convection limits it.
+CONVECTED = "limitedGrad(U)"
+
+
+def convected_gradient(snap: SolveSnapshot) -> str:
+    """The gradient `linearUpwind` carries the velocity to a face with.
+
+    On tetrahedra it is limited, so the face's value stays between the neighbours': flow round a
+    ball at Re 100 on 97,000 of them blew up after 220 iterations without, from rest and from a
+    potential flow alike, and also with softer relaxation or more pressure corrections. Limited
+    here it settles, with a drag coefficient of 1.101 (published: 1.08 to 1.09); limited
+    everywhere, 1.107 (2027-01-01). The walls' friction keeps the unlimited gradient.
+    """
+    own = snap.tetrahedral and not snap.non_orthogonal and not snap.engine.startswith("gpu.")
+    return CONVECTED if own else "grad(U)"
 
 
 def laplacian_scheme(snap: SolveSnapshot) -> str:

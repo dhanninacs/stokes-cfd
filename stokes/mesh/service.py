@@ -55,6 +55,7 @@ from typing import TYPE_CHECKING, Any
 from stokes.compile.time_limits import for_cells
 from stokes.errors import StokesError
 from stokes.log import fields, get_logger
+from stokes.mesh import entries, left_out
 from stokes.mesh.basis import changed_tasks, mesh_basis, mesh_basis_parts
 from stokes.mesh.controls import CHECK_STEP, with_check, with_finish
 from stokes.mesh.drivers import driver_for
@@ -269,6 +270,8 @@ def snapshot_warnings(snap: Any) -> list[str]:  # Any: MeshSnapshot
                 f"the {asked} boundary layer{'s' if asked != 1 else ''} requested were not made: "
                 f"{mesher(str(snap.mesher)).layers_why}"
             )
+    if said := entries.said((getattr(snap, "controls", None) or {}).get("entries")):
+        warnings.append(said)
     from stokes.mesh.snapshot import inner_faces_message
 
     for tag, count in sorted((getattr(snap, "inner_faces", None) or {}).items()):
@@ -694,6 +697,7 @@ class MeshService:
                     prep, bytes_sent=sent, bytes_total=size
                 ),
                 cancelled=prep.cancel.is_set,
+                reconnect=getattr(runner, "reconnect", None),
             )
         except staging.StagingCancelled as exc:
             raise _PrepareCancelled from exc
@@ -894,7 +898,8 @@ class MeshService:
             mesh_basis_parts(snap, driver_for(str(snap.mesher)).DRIVER_VERSION, engine)
         )
         result.meta["derives_from"] = derives
-        result.meta["warnings"] = snapshot_warnings(snap)
+        bodies = left_out.said(project, str(snap.mesher))
+        result.meta["warnings"] = [*snapshot_warnings(snap), *([bodies] if bodies else [])]
         # **The patch names, tag ids and types the driver will write** (T-207 amendment 3):
         # T-210 serves
         # them to the viewport and T-214 reads them for the solve snapshot.
@@ -1058,11 +1063,26 @@ class MeshService:
                 "win.25 or later, or StokesMesh's own repository for Linux",
                 details={"code": "mesh.program_missing", "settings": ["split"]},
             )
+        fill = (getattr(snap, "controls", None) or {}).get("fill") or {}
+        refined = bool(getattr(snap, "refinement_regions", ()))
+        if str(snap.mesher) == "filled" and refined and not _host_says(says, "mesh_finer"):
+            raise MeshInvalid(
+                "this host's StokesMesh cannot fill with smaller cells in one place yet. That "
+                "takes FoamWin win.26 or later, or StokesMesh's own repository for Linux",
+                details={"code": "mesh.program_missing", "settings": ["refinements"]},
+            )
+        if fill.get("filler") and not _host_says(says, "mesh_filler"):
+            raise MeshInvalid(
+                "this host's StokesMesh has no choice of what makes the tetrahedra yet: it uses "
+                "Gmsh. That takes FoamWin win.30 or later, or StokesMesh's own repository for "
+                "Linux",
+                details={"code": "mesh.program_missing", "settings": ["filler"]},
+            )
         if getattr(snap, "outer_box", ()) and not _host_says(says, "mesh_fill_square"):
             snap = changed(snap, outer_box=())  # made the longer way, as a surface like any other
         driver = driver_for(str(snap.mesher))
         basis = mesh_basis(snap, driver.DRIVER_VERSION, engine)
-        files = driver.write(snap)
+        files = entries.apply(driver.write(snap), snap)
         steps = with_finish(driver.steps(snap), snap)
         # The user's cap is the most cells there can be; raising it for a large mesh gives it time
         return basis, files, for_cells(steps, int(getattr(snap, "max_cells", 0) or 0))
@@ -1095,7 +1115,7 @@ class MeshService:
             self._total = 0
             self._done_steps = 0
             self._engine = engine
-            self._warnings = tuple(snapshot_warnings(snap))
+            self._warnings = tuple(result.meta.get("warnings") or snapshot_warnings(snap))
             # `_finished` is REPLACED by `_new_job_event`, not cleared here: clearing a shared event
             # would also release a `wait()` that belongs to the job being replaced.
             self._cancel.clear()
@@ -2151,6 +2171,10 @@ class MeshService:
             # a user
             # looks for after pressing Mesh.
             "cells": int(result.params.get("cells") or 0) if result is not None else 0,
+            # **Where the mesh is** (ADR-0060): a solve on another host relays it from here.
+            "host": (str(result.params.get("host") or "local") or "local")
+            if result is not None
+            else "",
             "ok": bool(result.params.get("ok")) if result is not None else False,
             "nodes": self._node_counts(result),
             "surfaces": self._surfaces_state(result),

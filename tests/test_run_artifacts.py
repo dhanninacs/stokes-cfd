@@ -11,7 +11,9 @@ from typing import Any
 
 import pytest
 
-from stokes.run.artifacts import ArtifactError, fetch_artifact
+from stokes.errors import StokesError
+from stokes.run.artifacts import ArtifactError, extract_fields, fetch_artifact
+from stokes.run.records import RunRecord
 from tests.mesh_surface_support import digest
 
 DATA = bytes(range(256)) * 5  # 1280 bytes, so a chunk of 300 takes five calls
@@ -28,7 +30,9 @@ class Served:
     def call(self, method: str, timeout: float = 60.0, **params: Any) -> Any:
         assert method == "artifact.get"
         self.calls.append(params)
-        if self.faults.get("raise_at") == len(self.calls):
+        if self.faults.get("raise_at") == len(self.calls) or (
+            self.faults.get("always_from", 0) and len(self.calls) >= self.faults["always_from"]
+        ):
             raise ConnectionError("the host went away")
         offset, length = params["offset"], params["length"]
         chunk = self.data[offset : offset + length]
@@ -99,8 +103,54 @@ def test_a_failed_fetch_does_not_touch_the_file_already_there(tmp_path: Path) ->
 
 def test_an_error_from_the_runner_removes_the_part_and_is_not_hidden(tmp_path: Path) -> None:
     with pytest.raises(ConnectionError):
-        fetch_artifact(Served(raise_at=3), "j", "n", tmp_path / "a.bin", None, None, chunk=300)
+        fetch_artifact(
+            Served(raise_at=3), "j", "n", tmp_path / "a.bin", None, None, chunk=300, retries=0
+        )
     assert left(tmp_path) == []
+
+
+class Reconnecting(Served):
+    """A runner whose connection can be rebuilt, counting how often it was."""
+
+    def __init__(self, **faults: Any) -> None:
+        super().__init__(**faults)
+        self.reconnects = 0
+
+    def reconnect(self) -> None:
+        self.reconnects += 1
+
+
+def test_a_dropped_connection_is_resumed_from_the_byte_it_reached(tmp_path: Path) -> None:
+    served = Reconnecting(raise_at=3)
+    target = tmp_path / "a.bin"
+    fetch_artifact(served, "j", "n", target, digest(DATA), len(DATA), chunk=300, pause=0)
+    assert target.read_bytes() == DATA
+    assert [c["offset"] for c in served.calls] == [0, 300, 600, 600, 900, 1200], (
+        "the failed chunk is asked for again, nothing before it"
+    )
+    assert served.reconnects == 1
+    assert left(tmp_path) == ["a.bin"]
+
+
+def test_a_runner_without_reconnect_is_simply_asked_again(tmp_path: Path) -> None:
+    served = Served(raise_at=2)
+    fetch_artifact(served, "j", "n", tmp_path / "a.bin", None, None, chunk=300, pause=0)
+    assert (tmp_path / "a.bin").read_bytes() == DATA
+
+
+def test_a_connection_that_stays_down_gives_up_and_leaves_nothing(tmp_path: Path) -> None:
+    served = Reconnecting(always_from=2)
+    with pytest.raises(ConnectionError):
+        fetch_artifact(served, "j", "n", tmp_path / "a.bin", None, None, chunk=300, pause=0)
+    assert served.reconnects == 4, "bounded by RETRIES"
+    assert left(tmp_path) == []
+
+
+def test_a_wrong_answer_is_not_retried(tmp_path: Path) -> None:
+    served = Reconnecting(offset_shift=1)
+    with pytest.raises(ArtifactError):
+        fetch_artifact(served, "j", "n", tmp_path / "a.bin", None, None, chunk=300, pause=0)
+    assert len(served.calls) == 1 and served.reconnects == 0
 
 
 def test_a_stale_part_from_a_crash_is_replaced(tmp_path: Path) -> None:
@@ -113,3 +163,37 @@ def test_a_size_over_the_limit_is_refused_before_anything_is_written(tmp_path: P
     with pytest.raises(ArtifactError):
         fetch_artifact(Served(size_shift=3 * 2**30), "j", "n", tmp_path / "a.bin", None, None)
     assert left(tmp_path) == []
+
+
+class Host:
+    """A solving host that has only the jobs named."""
+
+    def __init__(self, *jobs: str) -> None:
+        self.jobs = jobs
+        self.asked: list[str] = []
+
+    def call(self, method: str, timeout: float = 60.0, **params: Any) -> Any:
+        assert method == "extract.fields"
+        self.asked.append(params["surfaces_job"])
+        for job in (params["job"], params["surfaces_job"]):
+            if job not in self.jobs:
+                raise StokesError(f"no job {job}", code="agent.not_found")
+        return {"slice": params["slice"]}
+
+
+def test_the_patches_come_from_the_mesh_job_where_the_host_has_it() -> None:
+    host = Host("solve", "mesh")
+    extract_fields(host, RunRecord(id="r", job="solve", mesh_job="mesh"), slice=None)
+    assert host.asked == ["mesh"]
+
+
+def test_a_mesh_made_on_another_host_is_read_from_the_solve() -> None:
+    host = Host("solve")
+    record = RunRecord(id="r", job="solve", mesh_job="mesh")
+    assert extract_fields(host, record, slice="a plane") == {"slice": "a plane"}
+    assert host.asked == ["mesh", "solve"]
+
+
+def test_a_solve_that_is_gone_is_an_error() -> None:
+    with pytest.raises(StokesError, match="no job solve"):
+        extract_fields(Host(), RunRecord(id="r", job="solve", mesh_job="mesh"), slice=None)

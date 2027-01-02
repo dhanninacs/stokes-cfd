@@ -693,3 +693,25 @@ def test_a_reciprocal_pair_replays_from_the_journal(tmp_path: Path) -> None:
     put_mesh(second, a, part(cube(0.01)))
     replay(second, records[parts_end:])
     assert {**snapshot(second), "name": "first"} == expected
+
+
+def test_faces_a_boundary_already_has_are_that_boundary(cubes: tuple[Session, str, str]) -> None:
+    """A project whose faces were named before its conditions: picking them again is not a second
+    boundary over the same faces, which the set-up check then asks the person to sort out."""
+    session, a, b = cubes
+    tag = session.execute("tag.create", name="in", members=pick(a, 0), kind="boundary")["id"]
+    session.execute("tag.create", name="sides", members=pick(a, 2, 3) + pick(b, 1), kind="boundary")
+    made = assign(session, pick(a, 0), "velocity_inlet")
+    assert made["tag"]["id"] == tag and made["boundary"]["name"] == "in"
+    sides = assign(session, pick(b, 1) + pick(a, 3, 2), "wall")  # picked in another order
+    assert sides["tag"]["name"] == "sides"
+    assert assign(session, pick(a, 2), "wall")["tag"]["name"] != "sides", "one face is not them all"
+    tags = session.require_project().get(TAGS_PATH).children
+    assert sum(1 for tag in tags if tag.params["kind"] == "boundary") == 3
+
+
+def test_a_journal_that_made_a_second_one_still_does(cubes: tuple[Session, str, str]) -> None:
+    session, a, _ = cubes
+    session.execute("tag.create", name="in", members=pick(a, 0), kind="boundary")
+    made = assign(session, pick(a, 0), "velocity_inlet", tag_node_id="n_0123abcd")
+    assert made["tag"]["id"] == "n_0123abcd"

@@ -997,3 +997,88 @@ flow, conjugate cooling, room ventilation, natural convection.
 Davis (ADR-0027 addendum) and conjugate cooling by its heat balance (ADR-0042 addendum). Pipe flow is
 solved by the GUI walk. **Room ventilation has not been solved.** The rules of thumb in the reasons (a
 Reynolds number of 2300, a Rayleigh number of 1e8, cells across) are to be checked by a person.
+
+## Addendum (2027-01-01): what a run starts from by itself
+
+**Gap.** Every run started at rest unless the user changed it. Natural convection in a closed box blew up
+that way from a Rayleigh number of 1e5, and steady flow past a body took longer than it needed.
+
+**Decision.** `initial_fields` gains `automatic`, the new default (`with_automatic_start`):
+
+1. **Potential flow** for a steady `of14.incompressibleFluid` run with a velocity or mass-flow inlet, a
+   pressure outlet and no pressure inlet (potential flow puts one potential on every pressure opening,
+   so nothing would flow between two).
+2. **A thicker fluid first** for steady, laminar, Boussinesq flow in a closed space that only buoyancy
+   drives: 50 iterations with 100 times the viscosity and conductivity (the same Prandtl number), then the
+   real fluid from there. The case carries both files; the agent's `start_up` action swaps them and takes
+   the fields, so the real run still counts from 0. It names no path. Before the decomposition, on one core.
+3. **The same case is relaxed more gently**: U 0.3 and p_rgh 0.7, on a mesh that is not strongly
+   non-orthogonal.
+4. **At rest** for everything else: a run in time, because its start is part of the question; the energy
+   solver with openings; zones, species, two fluids, several regions; the GPU and coupled solvers.
+5. `start_from` and a resumed run take their fields from a run, so they skip both.
+
+**Measured** on FoamWin 14, one core. Iterations until the ball's drag stays within 1 % and 0.1 % of its end
+value; for the others, iterations to the residual target.
+
+| Case | Rest | Inlets | Potential |
+|---|---|---|---|
+| Ball in a tunnel, Re 1e5, k-omega SST, 23,384 cells | 220 / 341 | 78 / 197 | 94 / 206 |
+| The same, with `applyBoundaryLayer` after it | | | 186 / 282 |
+| Cylinder in a channel, Re 20, 9,194 cells, to 1e-7 | 190 | 164 | 145 |
+| Square duct with a corner, Re 1e5, 44,000 cells | runs, unsteady | blows up | runs, unsteady |
+| Straight laminar duct, 200 x 20 cells, to 1e-6 | 102 | 98 | 98 |
+| Heated cylinder, `of14.fluid`, drag within 1 % | 44 | 39 | 34 |
+
+The 2026-12-15 measurement had potential flow cost a straight duct 201 iterations more than rest. That was the
+linear solvers stopping at a fixed tolerance near the target; with `linear_tolerance` it is no slower.
+
+The inlets' mean velocity was quicker round the ball and blew up in the corner, so it is not picked. Writing
+the potential flow's pressure as well changed nothing. In the heated case the temperature decides when the
+run ends (671 iterations to 1e-4 from every start), so nothing is gained there.
+
+| Closed box, 40 x 40 cells, Pr 0.71 | From rest | Thicker fluid first, gentler factors |
+|---|---|---|
+| Ra 1e4 | | 763 |
+| Ra 1e5 | `nan` | 749 |
+| Ra 1e6 | `nan` | 1,477 |
+| Ra 1e7 | `nan` | `nan`: the mesh is too coarse for it |
+
+What did not save Ra 1e5: other relaxation alone, upwind, no momentum predictor, a linear starting
+temperature, gravity raised in steps, and 20 iterations instead of 50. Ten times the viscosity was enough up
+to Ra 1e6 and not at 1e7.
+
+## Addendum, 2027-01-02: a quick mapping onto another mesh
+
+`mapFieldsPar` weighs the overlap of the cells by default, on one core, and that took longer than the solve it saved. A steady run started
+on a mesh of 50,000 cells or more now takes the nearest cell's value from another mesh's (`-mapMethod nearest`). A run in time keeps the
+overlap, since its start is part of its answer, and so does a small mesh, where it costs a second or two and is the better start (a straight
+duct of a few thousand cells: 66 iterations, against 83).
+
+| A duct that widens, laminar, 48,700 cells onto 351,352 | Mapping | Iterations to 1e-5 |
+|---|---|---|
+| Overlap of the cells | 192 s | 121 |
+| Nearest cell | 8 s | 118 |
+| No other run (potential flow) | none | 168 |
+
+On a turbulent one (13,668 cells onto 111,328) the mapping takes 1.7 s in place of 33 s. That flow does not become steady: from every start
+its pressure drop goes on swinging by about 4 %, over the same range.
+
+## Addendum, 2027-01-02: a run that makes its own coarse start
+
+`initial_fields: coarse` ("A quick coarse run" under Start from) meshes the case with every size doubled, solves it loosely on the same
+host and starts the run from those fields (`stokes/api/coarse_start.py`).
+
+- **Off by default, because it depends on the shape and not only on the size.** On a duct that widens (351,352 cells, laminar) it took the
+  solver from 168 iterations to 118. On a straight duct (390,625 cells, laminar) it was worse: 54 iterations against 38, and 97 s in all
+  against 69, since the potential flow is already close there. Two million cells and more are still to be measured, and `automatic` is not
+  to choose it before three such cases gain.
+- **Loosely** is 500 iterations at most, to ten times the run's residual target and no tighter than 1e-3.
+- **The run is never lost to its start.** When the coarse mesh or solve fails, the run begins as `automatic` does and its record says why.
+- **The record keeps both answers** (`coarse`): the coarse run's cells, iterations and monitors. Their difference is a first look at how much
+  the mesh matters; it is no mesh study.
+- **The run's basis does not change**, since a steady run reaches the same answer from any start.
+- **Refused**: a run in time, several regions, a free surface, and a mesh that came from a file.
+- k, omega and nut are mapped with U and p. Mapping U and p alone was not compared.
+
+The coarse run's copy of the project and its jobs are deleted once the run has ended.

@@ -7,7 +7,7 @@ vi.mock("../state/store", () => ({
   STAGES: ["Geometry", "Mesh", "Physics", "Solve", "Results", "Explore"],
   useStore: Object.assign((select: (current: Record<string, unknown>) => unknown) => select(state), { getState: () => state }),
 }));
-vi.mock("./meshRun", () => ({ useMeshContext: (select: (current: { busy: boolean }) => unknown) => select({ busy: false }) }));
+vi.mock("./meshRun", () => ({ useMeshContext: (select: (current: Record<string, unknown>) => unknown) => select({ busy: false, meshers: [] }) }));
 
 import SizingPage from "./meshTaskPages/SizingPage";
 import SurfacePage from "./meshTaskPages/SurfacePage";

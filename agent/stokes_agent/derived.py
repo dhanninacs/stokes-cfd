@@ -6,7 +6,9 @@ solved case, computes:
 
 * **on the internal mesh** (so every slice and cut plane carries them): `vorticity` (the curl of
   `U`, 1/s), its magnitude `vorticity_mag`, and the **Q-criterion** `Q = ½(|Ω|² − |S|²)` (1/s²),
-  from one velocity-gradient pass over the cell-to-point `U` (`stokes_agent.gradient`);
+  from one velocity-gradient pass over the cell-to-point `U` (`stokes_agent.gradient`); and with a
+  turbulence model that has what they need, `eddyCells` or `resolvedShare`, which say whether the
+  mesh is fine enough for an LES (`stokes_agent.eddies`);
 * **on every wall patch**: the **wall shear stress** `wallShearStress` (vector and `_mag`) and
   **y+** (`yPlus`); with the energy equation, the **wall heat flux** `wallHeatFlux` (W/m²,
   positive into the fluid): `q = −(k + c·α_t) ∂T/∂n` with `n` into the fluid, `k = c·μ/Pr` from the
@@ -52,7 +54,7 @@ from stokes.log import get_logger
 log = get_logger(__name__)
 
 #: The derived fields, in the order an artifact stores them after the solver's.
-VOLUME_FIELDS: tuple[str, ...] = ("vorticity", "Q")
+VOLUME_FIELDS: tuple[str, ...] = ("vorticity", "Q", "eddyCells", "resolvedShare")
 WALL_FIELDS: tuple[str, ...] = ("wallShearStress", "yPlus", "wallHeatFlux", "radiativeHeatFlux")
 #: A radiating case's flux into each patch (ADR-0058), as the solver writes it: W/m², positive into
 #: the surface. It means nothing inside the volume, where the solver leaves it zero, so only the
@@ -66,6 +68,8 @@ DERIVED_UNITS: dict[str, str] = {
     "vorticity": "1/s",
     "vorticity_mag": "1/s",
     "Q": "1/s2",
+    "eddyCells": "1",
+    "resolvedShare": "1",
     "wallShearStress": "m2/s2",
     "wallShearStress_mag": "m2/s2",
     "yPlus": "1",
@@ -78,6 +82,8 @@ DERIVED_COMPONENTS: dict[str, int] = {
     "vorticity": 3,
     "vorticity_mag": 1,
     "Q": 1,
+    "eddyCells": 1,
+    "resolvedShare": 1,
     "wallShearStress": 3,
     "wallShearStress_mag": 1,
     "yPlus": 1,
@@ -105,7 +111,8 @@ def read_viscosity(case_dir: Path) -> tuple[float | None, float | None]:
     """`(nu, rho)` from `constant/physicalProperties`: the kinematic viscosity (m²/s), and the
     constant density (kg/m³) when the case states one. Either is None when the file does not say.
 
-    `nu` is read directly, or as `mu / rho` with a constant `rho`. **Read as text, never through a
+    `nu` is read directly, or as `mu / rho` with a constant `rho`, or the `rho0` of a Boussinesq
+    fluid, whose density is that but for its weight. **Read as text, never through a
     link**, and at most `MAX_PROPERTIES_BYTES`.
     """
     path = Path(case_dir) / "constant" / "physicalProperties"
@@ -117,7 +124,7 @@ def read_viscosity(case_dir: Path) -> tuple[float | None, float | None]:
     except OSError:
         return None, None
     text = re.sub(r"//[^\n]*", "", text)
-    rho = _entry(text, "rho")
+    rho = _entry(text, "rho") or _entry(text, "rho0")
     nu = _entry(text, "nu")
     if nu is None:
         mu = _entry(text, "mu")

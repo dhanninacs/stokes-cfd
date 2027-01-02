@@ -21,7 +21,7 @@ The owner asked for all four fills, on several cores or a GPU.
    `stop_after: surface` to look at it: it is written as a mesh of one cell, which the viewer shows like any other.
 4. **A boundary's size is the length of its triangles, the base size the largest cube.** No new sizes to learn.
 5. **Polyhedra by default.** See the table.
-6. **What it cannot do is refused by name**: refined volumes, different layer counts, cell sizes by gap.
+6. **What it cannot do is refused by name**: refined volumes (taken since the addendum of 2027-01-02), different layer counts, cell sizes by gap.
 7. **A host whose StokesMesh is too old is told before anything starts.** The agent asks the program for its commands.
 
 ## What was measured
@@ -118,6 +118,11 @@ other gradients (`gradient_schemes`). Wall friction of the laminar pipe, against
 - A mesh over 70 degrees keeps the limited gradient it is known to be stable with. The coupled, GPU and adjoint solvers keep
   theirs: not measured.
 - `solve.precheck` says what is left (`solve.tetrahedra`). Polyhedra stay the default: within 0.1 %.
+- **Convection limits its own gradient (2027-01-01).** Flow round a ball at Re 100 on 97,000 tetrahedra blew up after about 220
+  iterations with the schemes above, from rest or potential flow, and with softer relaxation or two more pressure corrections.
+  With `div(phi,U)` using `limitedGrad(U)` (`cellLimited leastSquares 1`) it settles at a drag coefficient of 1.101 (published:
+  1.08 to 1.09); limiting `grad(U)` everywhere gives 1.107. The friction's gradient stays as in the table.
+- The GPU programs read only `Gauss linear` and its limited form, so they get those on tetrahedra. Not run on an NVIDIA card.
 - Not measured: turbulent flow.
 
 ## Addendum: a square outer box (2026-12-27)
@@ -140,3 +145,40 @@ layers that end on them. In the tool alone, 3.9 million cells take 24 s (`hexcor
 - **Not in the basis:** it follows from the geometry, which is, and an older host makes the same volume without it.
 - **Not for** a body that stands on a side of the box, such as a car on the ground (StokesMesh issue 52), several bodies, or a
   surface that is wrapped or cleaned first.
+
+## Addendum: a second way to make the tetrahedra (2027-01-01)
+
+Every fill begins as tetrahedra, which came from Gmsh alone: where it failed on a shape there was no mesh. StokesMesh has its own
+now (its pull request 86), and uses it when Gmsh is missing or fails.
+
+- **`filler: automatic`** is the default and passes nothing, so the tool decides, and an older host makes the mesh it always made.
+- **`gmsh` and `own`** pass `--filler`. They are refused on a host whose tool does not know it (`mesh_filler` in the host record).
+- **A host still needs Gmsh to be offered this mesher** (`mesher_needs`): releases before win.30 cannot do without it.
+
+| The tool alone: a ball in a tunnel, 3 layers, four cores | Cells | Time | Worst non-orthogonality |
+|---|---|---|---|
+| `poly_hexcore`, Gmsh | 23,384 | 1.1 s | 44.8 |
+| `poly_hexcore`, own | 24,606 | 1.3 s | 45.2 |
+| `tetrahedra`, Gmsh | 96,870 | 0.9 s | 64.4 |
+| `tetrahedra`, own | 161,096 | 1.4 s | 54.7 |
+
+## Addendum 2027-01-02: smaller cells in one place
+
+`mesh.refine_add` works with this mesher for a box, a sphere, a cylinder (or a line) and `near` a boundary. The tool has
+taken such places since FoamWin win.26 (`--finer`); an older one is refused by name (`mesh_finer` in the host record).
+Each goes to the surface mesh and to the fill, so the triangles inside a place are as small as its cells, and sizes grow
+away from it at `fill_growth`. The other shapes, and any refinement of `hexahedra`, whose squares have one size, are refused.
+
+Measured on a ball at a Reynolds number of 100 in a tunnel, poly-hexcore, three layers; the wake behind it is 0.88 to 0.89
+diameters long in the literature. cfMesh takes the next halving below a size, so it had 0.031 on the ball and 0.0625 in the box.
+
+| Cells on the ball, in the wake's box | Cells | Wake | Drag coefficient |
+|---|---:|---:|---:|
+| 0.05, none | 23,384 | 0.583 | 1.096 |
+| 0.05, 0.1 | 82,398 | 0.754 | 1.084 |
+| 0.05, 0.0625 | 166,576 | 0.816 | 1.084 |
+| 0.031, 0.08 | 145,324 | 0.822 | 1.091 |
+| 0.031, 0.0625 | 187,123 | 0.841 | 1.092 |
+| cfMesh, 0.05 and 0.1 asked for | 118,508 | 0.861 | 1.099 |
+
+So the wake needed the box, and comes within 4 to 5 % with it, but takes more cells than cfMesh's for it.

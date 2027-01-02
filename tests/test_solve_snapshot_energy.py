@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import asdict, fields
+from dataclasses import asdict, fields, replace
 from pathlib import Path
 from typing import Any
 
@@ -22,11 +22,17 @@ from stokes.compile.snapshot import (
     PROFILE_FIELDS,
     THERMAL_FIELDS,
     TURBULENCE_FIELDS,
+    InitialFields,
     PatchCondition,
     SolveSnapshot,
 )
 from stokes.run.errors import SolveInvalid
-from stokes.run.snapshot import _rounded, build_solve_snapshot, solve_basis
+from stokes.run.snapshot import (
+    _prune_start_and_regions,
+    _rounded,
+    build_solve_snapshot,
+    solve_basis,
+)
 from tests.selection_support import add_part, cube, new_session, part
 
 SETTINGS = "/solver/settings"
@@ -135,14 +141,29 @@ def legacy_basis(snap: SolveSnapshot) -> str:
 
 def test_energy_off_keeps_every_default_and_the_old_basis(tmp_path: Path) -> None:
     """**A flow-only project is unchanged**: the new fields are the dataclass defaults, the
-    patches carry no thermal condition, and the basis hashes exactly as before step 2."""
-    snap = snapshot(set_up(tmp_path))
+    patches carry no thermal condition, and the basis hashes exactly as before step 2. At rest:
+    the automatic start is another case, so it has another basis (ADR-0022 addendum 2027-01-01)."""
+    session = set_up(tmp_path)
+    session.execute("solve.configure", values={"initial_fields": "rest"})
+    snap = snapshot(session)
+    assert snap.initial is None
     defaults = {item.name: item.default for item in fields(SolveSnapshot)}
     for name in ENERGY_FIELDS:
         assert getattr(snap, name) == defaults[name], name
     for patch in snap.patches:
         assert (patch.thermal, patch.temperature, patch.heat_flux) == (None, None, None)
     assert solve_basis(snap, "mb", "mj", "e") == legacy_basis(snap)
+
+
+def test_a_given_start_keeps_the_basis_it_had_and_a_thicker_fluid_moves_it(tmp_path: Path) -> None:
+    """`start_up` is in the basis only while it is on, so a run from given values stays fresh."""
+    given = InitialFields(velocity=(1.0, 0.0, 0.0))
+    snap = replace(snapshot(set_up(tmp_path)), initial=given)
+    body = asdict(snap)
+    _prune_start_and_regions(snap, body)
+    assert set(body["initial"]) == {"velocity", "pressure", "temperature", "potential"}
+    thicker = replace(snap, initial=replace(given, start_up=True))
+    assert solve_basis(thicker, "mb", "mj", "e") != solve_basis(snap, "mb", "mj", "e")
 
 
 def test_energy_on_fills_the_material_and_the_settings(tmp_path: Path) -> None:

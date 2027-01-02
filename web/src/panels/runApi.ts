@@ -124,6 +124,19 @@ function readPace(raw: unknown): RunPace | null {
   return { rate, remaining: basis === null ? null : num(raw.remaining), basis };
 }
 
+/** A coarse start's figures; `cells` is 0 before its mesh is made, and `error` says why it was not used. */
+export interface CoarseStart {
+  cells: number;
+  iterations: number;
+  monitors: MonitorValue[];
+  error: string;
+}
+
+function readCoarse(raw: unknown): { coarse?: CoarseStart } {
+  if (!isRecord(raw) || Object.keys(raw).length === 0) return {};
+  return { coarse: { cells: num(raw.cells) ?? 0, iterations: num(raw.iterations) ?? 0, monitors: readMonitors(raw.monitors), error: text(raw.error) } };
+}
+
 /** What a run record says, trimmed to what the panels show. */
 export interface RunSummary {
   id: string;
@@ -151,6 +164,8 @@ export interface RunSummary {
   resumedFrom?: string;
   /** The run whose last fields this one started from (`run.start`'s `start_from`), or "". */
   startedFrom?: string;
+  /** The quick run on a coarse mesh this one started from (the `coarse` starting fields); absent for none. */
+  coarse?: CoarseStart;
   /** `mesh` for an imported case's mesh-only run (the Mesh step's Generate); otherwise a simulation. */
   kind?: string;
   /** A transient run: its iterations are time steps and it ends at `endTime` seconds (ADR-0022 addendum 2026-11-24). */
@@ -168,6 +183,8 @@ export interface RunSummary {
   userMonitors?: MonitorReading[];
   /** The monitors whose criterion ended the run; absent when the residual target did, or nothing. */
   convergedOn?: string[];
+  /** The most iterations the run was started with; absent when unknown. */
+  limit?: number;
 }
 
 /** A record of an imported case's mesh-only run, which builds the mesh and solves nothing. */
@@ -217,6 +234,7 @@ export function readRunRecord(raw: unknown): RunSummary | null {
     stopped: raw.stopped === true,
     resumedFrom: text(raw.resumed_from),
     startedFrom: text(raw.started_from),
+    ...readCoarse(raw.coarse),
     kind: text(raw.kind) || "simulation",
     transient: raw.transient === true,
     endTime: num(raw.end_time) ?? 0,
@@ -226,6 +244,7 @@ export function readRunRecord(raw: unknown): RunSummary | null {
     diverged: raw.diverged === true,
     ...(Array.isArray(raw.user_monitors) && raw.user_monitors.length > 0 ? { userMonitors: readReadings(raw.user_monitors) } : {}),
     ...(strings(raw.converged_on).length > 0 ? { convergedOn: strings(raw.converged_on) } : {}),
+    ...((num(raw.limit) ?? 0) > 0 ? { limit: Math.round(num(raw.limit) ?? 0) } : {}),
   };
 }
 

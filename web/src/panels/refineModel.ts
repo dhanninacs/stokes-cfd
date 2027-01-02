@@ -2,7 +2,7 @@
  * The refinement regions as the pages show them: `mesh.refine_list`'s reply read into rows, the lines that outline
  * a volume in the view, and the words of a row. Pure; the sizes, the levels and the shapes are the server's.
  */
-export type RefineShape = "box" | "sphere" | "cylinder" | "near" | "taper" | "body" | "slab" | "edges" | "solution" | "directional";
+export type RefineShape = "box" | "sphere" | "cylinder" | "near" | "taper" | "body" | "slab" | "edges" | "solution" | "directional" | "wake";
 
 export interface Refinement {
   id: string;
@@ -20,7 +20,7 @@ export interface Refinement {
   outline: number[];
 }
 
-export const SHAPE_LABELS: Record<RefineShape, string> = { box: "Box", sphere: "Sphere", cylinder: "Cylinder", near: "Near a boundary", taper: "Tapered box", body: "Inside a part", slab: "Thin cells at a plane", edges: "Along edges", solution: "Where a run changes most", directional: "Box, thin one way" };
+export const SHAPE_LABELS: Record<RefineShape, string> = { box: "Box", sphere: "Sphere", cylinder: "Cylinder", near: "Near a boundary", taper: "Tapered box", body: "Inside a part", slab: "Thin cells at a plane", edges: "Along edges", solution: "Where a run changes most", directional: "Box, thin one way", wake: "Wake behind a body" };
 
 /** Segments per drawn circle. */
 const CIRCLE = 48;
@@ -60,6 +60,7 @@ function boxEdges(min: Vec, max: Vec): number[] {
 
 /** The lines that outline a listed region, from the shape the server worked out. */
 export function outlineOf(entry: Record<string, unknown>): number[] {
+  if (entry.shape === "wake") return Array.isArray(entry.pieces) ? entry.pieces.flatMap((piece) => (isRecord(piece) && piece.shape !== "wake" ? outlineOf(piece) : [])) : [];
   const radius = typeof entry.radius === "number" ? entry.radius : 0;
   if (entry.shape === "box" || entry.shape === "directional") {
     const min = vec(entry.min);
@@ -141,7 +142,7 @@ export function shapeRefusal(mesher: string, shape: RefineShape): string {
   if (mesher === "blockmesh") return "blockMesh has one cell size; choose snappyHexMesh or a cfMesh type";
   if (mesher === "snappy" && (shape === "taper" || shape === "slab" || shape === "edges" || shape === "solution" || shape === "directional")) return "snappyHexMesh cannot make this one; choose a cfMesh type";
   if (mesher === "swept" && shape !== "near" && shape !== "slab" && shape !== "directional") return "A swept mesh is the same all the way through; refine near a boundary";
-  if (mesher === "filled") return "Cells follow the boundaries' own sizes; give one a smaller size";
+  if (mesher === "filled" && !["box", "sphere", "cylinder", "near", "wake"].includes(shape)) return "The fill from a surface mesh cannot make this one; choose a cfMesh type";
   if (mesher === "gmsh" && shape !== "near") return "Gmsh refines near boundaries only; choose snappyHexMesh or a cfMesh type";
   return "";
 }

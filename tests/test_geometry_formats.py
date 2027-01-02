@@ -77,8 +77,10 @@ def cad(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
 
 
 def test_the_format_table() -> None:
-    assert " ".join(f.id for f in formats.FORMATS) == "step iges brep stl obj 3mf fluent"
-    assert [f.family for f in formats.FORMATS] == ["brep"] * 3 + ["mesh"] * 4
+    assert (
+        " ".join(f.id for f in formats.FORMATS) == "step iges brep stl obj 3mf fluent nastran cgns"
+    )
+    assert [f.family for f in formats.FORMATS] == ["brep"] * 3 + ["mesh"] * 6
     assert [f.units for f in formats.FORMATS] == [
         "file",
         "file",
@@ -87,6 +89,8 @@ def test_the_format_table() -> None:
         "param",
         "file",
         "param",
+        "param",
+        "either",
     ]
     step, iges, brep = formats.FORMATS[:3]
     assert step.suffixes == (".step", ".stp") and iges.suffixes == (".iges", ".igs")
@@ -459,4 +463,4 @@ def test_the_formats_reply_carries_the_upload_cap_and_it_is_the_enforced_one() -
         "accepts would be refused on upload, or one it refuses was acceptable"
     )
     # And the formats themselves are still there, since this is the same reply.
-    assert len(reply["formats"]) == 8, "seven importers and the drawing reader"
+    assert len(reply["formats"]) == 10, "nine importers and the drawing reader"

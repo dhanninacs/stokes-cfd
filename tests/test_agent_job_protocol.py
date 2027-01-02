@@ -24,7 +24,7 @@ import pytest
 
 from stokes.errors import StokesError
 from stokes_agent import jobs
-from stokes_agent.client import AgentClient
+from stokes_agent.client import AgentClient, AgentError
 from stokes_agent.jobs import JobStore
 from stokes_agent.server import AgentServer
 
@@ -186,7 +186,10 @@ def test_cancel_over_the_wire_kills_the_group(tmp_path: Path, env: None) -> None
             child = None
             deadline = time.monotonic() + 10
             while time.monotonic() < deadline and child is None:
-                tail = await client.call("log.tail", job=job, step="mesh")
+                try:
+                    tail = await client.call("log.tail", job=job, step="mesh")
+                except AgentError:  # the step has not opened its log yet (a busy computer)
+                    tail = {"lines": []}
                 for line in tail["lines"]:
                     if line.startswith("CHILD "):
                         child = int(line.split()[1])

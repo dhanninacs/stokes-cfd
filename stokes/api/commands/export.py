@@ -129,14 +129,6 @@ def _finished_run(ctx: CommandContext, run: str | None) -> tuple[HostJob, Any]: 
     return HostJob(runner, record.job), record
 
 
-def _windows_flags(utility: str, folder: Path) -> list[str]:
-    """The `-libs` the agent adds when it launches this utility here (FoamWin only), so the
-    README's line is the one that ran; the unquoted form, which every shell passes on."""
-    from stokes_agent.jobs import _launch_libs, _mpi_libs
-
-    return _mpi_libs(_launch_libs(utility, folder))
-
-
 # ------------------------------------------------------------------------------------------- case
 
 
@@ -204,7 +196,7 @@ def _export_setup(ctx: CommandContext, target: Path) -> Export:
     """The set-up as it is now: the case `run.start` would stage, beside the current mesh."""
     from stokes.api.commands.run import _mesh_status, _settings
     from stokes.run.executors import case_for
-    from stokes.run.export_case import fetch, readme, write_files, write_readme
+    from stokes.run.export_case import fetch, readme, windows_flags, write_files, write_readme
     from stokes.run.exporter import ExportService
     from stokes.run.snapshot import build_solve_snapshot
 
@@ -221,7 +213,7 @@ def _export_setup(ctx: CommandContext, target: Path) -> Export:
         fetch(export, source, ["mesh"], "none", 0.85)
         write_files(export, files)
         write_readme(
-            export, readme(f"{name}: OpenFOAM case", facts, steps, export.folder, _windows_flags)
+            export, readme(f"{name}: OpenFOAM case", facts, steps, export.folder, windows_flags)
         )
 
     return ExportService.of(ctx.session).start("case", "OpenFOAM case", target, work)
@@ -229,34 +221,17 @@ def _export_setup(ctx: CommandContext, target: Path) -> Export:
 
 def _export_run_case(ctx: CommandContext, run: str, times: str, target: Path) -> Export:
     """A finished run's own case, as its host holds it."""
-    from stokes.run.export_case import fetch, readme, write_readme
-    from stokes.run.exporter import ExportService
+    from stokes.run.bring_back import export_run_case
 
     source, record = _finished_run(ctx, run)
-    name = ctx.session.require_project().name
-    facts = [
-        f"Written by Stokes from {record.name or record.id} ({record.state}, "
-        f"{record.iterations} {'time steps' if record.transient else 'iterations'}).",
-        f"Engine: {record.engine}. Written times taken along: {times}. Units: SI, as OpenFOAM "
-        "reads.",
-        "The mesh is in constant/polyMesh: a step below that makes a mesh has already been done.",
-    ]
-
-    def work(export: Export) -> None:
-        steps = source.runner.call("job.status", job=source.job, timeout=60.0).get("steps") or []
-        fetch(export, source, ["case"], times, 0.9)
-        write_readme(
-            export, readme(f"{name}: OpenFOAM case", facts, steps, export.folder, _windows_flags)
-        )
-
-    return ExportService.of(ctx.session).start("case", "OpenFOAM case", target, work)
+    return export_run_case(ctx.session, source, record, times, target)
 
 
 def _export_imported_case(ctx: CommandContext, case: str, target: Path) -> Export:
     """An imported case with its edits, as a run would stage it: nothing comes from a host."""
     from stokes.api.commands.case import _case_node, _project_folder
     from stokes.api.commands.run import _case_cores
-    from stokes.run.export_case import readme, write_files, write_readme
+    from stokes.run.export_case import readme, windows_flags, write_files, write_readme
     from stokes.run.exporter import ExportService
     from stokes.run.external import plan_case
 
@@ -269,7 +244,7 @@ def _export_imported_case(ctx: CommandContext, case: str, target: Path) -> Expor
         facts = ["Written by Stokes from an imported case, with the edits made in Stokes."]
         write_readme(
             export,
-            readme(f"{node.name}: OpenFOAM case", facts, plan.steps, export.folder, _windows_flags),
+            readme(f"{node.name}: OpenFOAM case", facts, plan.steps, export.folder, windows_flags),
         )
 
     return ExportService.of(ctx.session).start("case", "OpenFOAM case", target, work)
@@ -332,13 +307,16 @@ def mesh_export(
     if "vtk" in wanted:
         facts.append("Open VTK/results.pvd in ParaView.")
     if "cgns" in wanted:
-        facts.append("mesh.cgns holds polyhedral cells (NGON_n, NFACE_n), CGNS 4.0 on HDF5.")
+        facts.append(
+            "mesh.cgns holds polyhedral cells (NGON_n, NFACE_n), CGNS 4.0 on HDF5. Each body is a "
+            "ZoneSubRegion_t of its one zone, and its Descriptor_t 'Kind' says solid or fluid."
+        )
     if "su2" in wanted:
         facts.append("mesh.su2: any polyhedra were cut into tetrahedra and pyramids for SU2.")
     if "fire" in wanted:
         facts.append("mesh.fpma is for AVL FIRE: every boundary is a named selection.")
     name = ctx.session.require_project().name
-    zones = fluent_zones(ctx.session, status) if "fluent" in wanted else None
+    zones = fluent_zones(ctx.session, status) if {"fluent", "cgns"} & set(wanted) else None
     include = [{"polymesh": "mesh"}.get(item, item) for item in wanted if item != "stl"]
 
     def work(export: Export) -> None:

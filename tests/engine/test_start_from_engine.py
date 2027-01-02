@@ -59,7 +59,7 @@ def test_a_run_starts_from_another(tmp_path: Path) -> None:
     # The default target. Below about 2e-4 this duct's cross-stream velocities, which tend to zero,
     # hold their own normalised residual up in a warm start (970 iterations to 1e-5 against 74 from
     # rest, for the same pressure drop to seven digits).
-    values = {"iterations": 1000, "residual_target": 1e-3, "write_interval": 100}
+    values = {"iterations": 1000, "residual_target": 1e-3, "initial_fields": "rest"}
     session.execute("solve.configure", values=values)
     first, _ = _solve(session)
 

@@ -40,6 +40,9 @@ export interface StudyResult {
 }
 
 const STATES: readonly string[] = ["running", "done", "failed", "cancelled", "interrupted"];
+/** What the server answers when nothing was made yet, or the project was never saved: no error to show. */
+export const NOTHING_YET: readonly string[] = ["mesh.study_not_found", "mesh.study_unsaved"];
+
 export const RESUMABLE: readonly StudyState[] = ["failed", "cancelled", "interrupted"];
 const STEP_WORDS: Record<string, string> = { mesh: "meshing", solve: "solving", results: "reading results" };
 

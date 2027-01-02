@@ -16,11 +16,13 @@
  */
 
 import type { NodeSummary } from "../api/types";
+import { PRESSURE_UNITS, monitorPressureUnits, pressureDrop } from "./monitorsModel";
 import { EMPTY_SERIES, appendResidual, latestValues, type ResidualSeries } from "../state/residualSeries";
 import {
   SOLVER_SETTINGS_PATH,
   SOLVER_SETTINGS_TYPE,
   isRunActive,
+  type MonitorValue,
   type RunEvent,
   type RunStartReply,
   type RunState,
@@ -75,10 +77,16 @@ export function transientEnd(run: Pick<RunSummary, "transient" | "endTime" | "si
   return reached > 0 ? `${simSeconds(reached)} simulated in ${steps}` : `${steps} taken`;
 }
 
-/** " on pressure_drop" when a monitor's criterion ended the run (ADR-0023 addendum 2026-12-15), else "". */
-export function onMonitors(run: Pick<RunSummary, "convergedOn">): string {
+/**
+ * How a converged steady run ended: "converged in 63 iterations", or, when its monitors ended it, what it saved:
+ * "pressure_drop settled at 1140 of 3000 iterations" (ADR-0023 addendum 2027-01-02).
+ */
+export function convergedWords(run: Pick<RunSummary, "convergedOn" | "iterations" | "limit">): string {
   const names = run.convergedOn ?? [];
-  return names.length === 0 ? "" : ` on ${names.length > 2 ? `${names[0]} and ${names.length - 1} more` : names.join(" and ")}`;
+  if (names.length === 0) return `converged in ${plural(run.iterations, "iteration")}`;
+  const who = names.length > 2 ? `${names[0]} and ${names.length - 1} more` : names.join(" and ");
+  const limit = run.limit ?? 0;
+  return `${who} settled at ${limit > run.iterations ? `${run.iterations} of ${plural(limit, "iteration")}` : plural(run.iterations, "iteration")}`;
 }
 
 // ---------------------------------------------------------------------------------------------- the live state
@@ -412,7 +420,7 @@ export function runReadout(run: RunSummary | null, check: SolveCheck | null, lat
           ? { text: `Run · ${simSeconds(run.simTime || run.endTime || 0)} · finished`, state: "done", detail: `Finished: ${timed}.` }
           : { text: `Run · ${simSeconds(run.simTime ?? 0)} of ${simSeconds(run.endTime ?? 0)}`, state: "unconverged", detail: `Ended before its end time: ${timed}.` };
       }
-      if (run.state === "done") return { text: `Run · ${it} · converged`, state: "done", detail: `Converged${onMonitors(run)} in ${plural(run.iterations, "iteration")}.` };
+      if (run.state === "done") return { text: `Run · ${it} · converged`, state: "done", detail: `Finished: ${convergedWords(run)}.` };
       return run.stopped === true
         ? { text: `Run · ${it} · stopped`, state: "unconverged", detail: `Stopped at ${plural(run.iterations, "iteration")}; that iteration was saved, so its fields can be shown and the run resumed.` }
         : { text: `Run · ${it} · not converged`, state: "unconverged", detail: `Finished at ${plural(run.iterations, "iteration")} without reaching the target. The residuals may still be falling.` };
@@ -433,6 +441,24 @@ export function runReadout(run: RunSummary | null, check: SolveCheck | null, lat
 // ---------------------------------------------------------------------------------------------- the panel's state line
 export type Tone = "neutral" | "busy" | "ok" | "warn" | "bad";
 
+/** A run whose coarse start is being made, by the step the host names ("meshing coarsely"). */
+export function makingStart(run: RunSummary): string {
+  return run.iterations === 0 && run.step.endsWith(" coarsely") ? `Making its start: ${run.step}` : "";
+}
+
+/** The quick coarse run a run started from: its size and, once both are solved, both pressure drops. "" for none. */
+export function coarseLine(run: RunSummary | null): string {
+  const coarse = run?.coarse;
+  if (run === null || coarse === undefined) return "";
+  if (coarse.error !== "") return `Started as Automatic does, because the coarse run failed: ${coarse.error}`;
+  if (coarse.iterations === 0) return "";
+  const said = `Started from ${coarse.cells.toLocaleString("en-US")} coarse cells, ${plural(coarse.iterations, "iteration")}`;
+  const drop = (monitors: readonly MonitorValue[]) => pressureDrop(monitors, monitorPressureUnits(monitors, PRESSURE_UNITS));
+  const before = drop(coarse.monitors);
+  const now = drop(run.monitors);
+  return before === null || now === null ? said : `${said}. Pressure drop ${before.text} there, ${now.text} here`;
+}
+
 /** The one-line state under the buttons and the tone its icon takes. */
 export function stateLine(run: RunSummary | null, limit: number | null): { text: string; tone: Tone } {
   if (run === null) return { text: "No run yet", tone: "neutral" };
@@ -445,8 +471,10 @@ export function stateLine(run: RunSummary | null, limit: number | null): { text:
   }
   switch (run.state) {
     case "queued":
-      return { text: "Waiting to start", tone: "busy" };
+      return { text: makingStart(run) || "Waiting to start", tone: "busy" };
     case "running": {
+      const making = makingStart(run);
+      if (making !== "") return { text: making, tone: "busy" };
       const unit = run.transient === true ? "step" : "iteration";
       if (run.stopped === true) return { text: `Stopping at ${unit} ${run.iterations}: saving it`, tone: "busy" };
       const of = limit !== null && limit > 0 ? ` of ${limit}` : "";
@@ -457,8 +485,8 @@ export function stateLine(run: RunSummary | null, limit: number | null): { text:
     case "done":
       if (run.transient === true) return { text: `Finished: ${transientEnd(run)}${inTime}${run.stale ? ". Out of date" : ""}`, tone: run.stale ? "warn" : "ok" };
       return run.stale
-        ? { text: `Finished: converged${onMonitors(run)} in ${plural(run.iterations, "iteration")}${inTime}. Out of date`, tone: "warn" }
-        : { text: `Finished: converged${onMonitors(run)} in ${plural(run.iterations, "iteration")}${inTime}`, tone: "ok" };
+        ? { text: `Finished: ${convergedWords(run)}${inTime}. Out of date`, tone: "warn" }
+        : { text: `Finished: ${convergedWords(run)}${inTime}`, tone: "ok" };
     case "done_unconverged":
       if (run.stopped === true) return { text: `Stopped and saved at ${run.transient === true ? "step" : "iteration"} ${run.iterations}: results can be shown, or Resume${run.stale ? ". Out of date" : ""}`, tone: "warn" };
       if (run.transient === true) return { text: `Ended before its end time (${simSeconds(run.endTime ?? 0)}): ${transientEnd(run)}${inTime}${run.stale ? ". Out of date" : ""}`, tone: "warn" };

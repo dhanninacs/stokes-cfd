@@ -14,6 +14,8 @@ from typing import Any
 
 import pytest
 
+from tests.engine.ducts import check_log
+
 pytestmark = [pytest.mark.engine, pytest.mark.slow]
 
 FILLS = {
@@ -142,8 +144,7 @@ def test_the_shape_of_a_part_with_corners_is_kept(session: Any, tmp_path: Path) 
     )
     values = {"domain_part": built["bodies"][-1]["id"], "accept_unassigned": True}
     node = meshed(session, base_size="1 [mm]", layers=3, volume_fill="poly_hexcore", **values)
-    log = tmp_path / "agent/jobs" / str(node.params["job"])
-    said = next(p for p in (log / "log.check", log / "log.checkMesh") if p.is_file()).read_text()
+    said = check_log(tmp_path / "agent/jobs" / str(node.params["job"]))
     volume = float(re.findall(r"Total volume = ([0-9.e-]+[0-9])", said)[0])
     print(f"cells: {node.params['cells']}, volume {volume:.6e}")
     assert volume == pytest.approx(10e-3 * (20e-3**2 - 8e-3**2), rel=1e-6)

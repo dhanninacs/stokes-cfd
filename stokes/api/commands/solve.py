@@ -60,7 +60,7 @@ def solve_engines(ctx: CommandContext) -> dict[str, Any]:
     **`missing` is what this computer's probe found absent** among `needs`, so an assistant
     picks an engine the host can run without starting a job to find out. It is None when no
     probe ran in this session (nothing is contacted here), and says nothing about other hosts:
-    `host.probe` asks one of those.
+    `host.check` asks one of those.
     """
     programs = local_programs(record) if (record := local_record(ctx)) is not None else None
 
@@ -626,7 +626,10 @@ def _model_findings(settings: Any) -> list[dict[str, Any]]:  # Any: model node
         ):
             message = "Boussinesq buoyancy requires the fluid engine and energy equation"
         elif spec.id in THERMAL_ENGINES and not params.get("energy"):
-            message = "The fluid engine requires the energy equation"
+            message = (
+                "This solver needs heat transfer: switch it on, or choose a solver for flow only "
+                "(OpenFOAM 14 · Incompressible flow)"
+            )
         elif spec.id in FREE_SURFACE_ENGINES and not params.get("transient", False):
             message = "A free surface needs a transient simulation; enable Transient simulation"
         elif spec.id == GPU_FLUID_ENGINE and not params.get("transient", False):

@@ -76,8 +76,8 @@ def test_the_study_finds_the_analytic_pressure_drop(
     assert found["cautions"] == []
     half, whole = found["outputs"]
     print(half, whole, sep="\n")
-    rho, mu = _evaluate(session, project, _domain_part(project))
-    exact = F_RE * (mu / rho) * SPEED * 0.5 * LENGTH / SIDE**2
+    _rho, mu = _evaluate(session, project, _domain_part(project))
+    exact = F_RE * mu * SPEED * 0.5 * LENGTH / SIDE**2
     errors = [value / exact - 1.0 for value in half["values"]]
     print("exact", exact, "errors", errors, "extrapolated", half["extrapolated"] / exact - 1.0)
     assert abs(errors[0]) > abs(errors[1]) > abs(errors[2])

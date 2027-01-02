@@ -128,9 +128,19 @@ COMBUSTION_MODELS: tuple[str, ...] = ("laminar", "EDC")
 #: Where the species engine integrates each cell's chemistry (ADR-0053).
 CHEMISTRY_SOLVERS: tuple[str, ...] = ("cpu", "gpu")
 COMPOSITION_BASES: tuple[str, ...] = ("mass", "mole")
-#: What a solve starts from (ADR-0022 addendum 2026-12-15); the first is what every run before the
-#: setting started from.
-INITIAL_FIELDS: tuple[str, ...] = ("rest", "inlets", "values", "potential")
+#: What a solve starts from (ADR-0022 addenda 2026-12-15 and 2027-01-01); `rest` is what every run
+#: before the setting started from.
+BRING_BACK: tuple[str, ...] = ("results", "latest", "all")
+"""What comes home from another computer after a run (`stokes.run.bring_back`)."""
+
+INITIAL_FIELDS: tuple[str, ...] = (
+    "automatic",
+    "rest",
+    "inlets",
+    "values",
+    "potential",
+    "coarse",
+)
 #: A species name as mechanisms spell them (CH2(S), C2H5+), and a composition's characters; the
 #: grammar itself is checked against the mechanism (stokes.physics.species.composition).
 SPECIES_NAME_PATTERN = r"[A-Za-z][A-Za-z0-9()\-+*_]{0,31}"
@@ -477,14 +487,23 @@ def solver_specs() -> tuple[NodeSpec, ...]:
                     "initial_fields",
                     "enum",
                     label="Starting fields",
-                    default="rest",
+                    default="automatic",
                     choices=INITIAL_FIELDS,
-                    doc="What the solve starts from. rest: no flow, zero gauge pressure. inlets: "
-                    "the inlets' mean velocity and temperature and the outlets' mean pressure, "
-                    "everywhere. values: the start_velocity_*, start_pressure and "
+                    doc="What the solve starts from. automatic: the start measured best for the "
+                    "case: potential flow for a steady of14.incompressibleFluid run with a given "
+                    "flow in and a pressure outlet; for steady natural convection in a closed "
+                    "space (of14.fluid, Boussinesq) 50 iterations of a fluid 100 times as viscous "
+                    "first, without which it can blow up; at rest otherwise. rest: no flow, zero "
+                    "gauge pressure. inlets: the inlets' mean velocity and temperature and the "
+                    "outlets' mean pressure, everywhere, which can blow up in a duct that turns. "
+                    "values: the start_velocity_*, start_pressure and "
                     "initial_temperature given here. potential: the frictionless flow through the "
                     "openings, solved first with OpenFOAM's potentialFoam "
-                    "(of14.incompressibleFluid only). A steady run reaches the same answer from "
+                    "(of14.incompressibleFluid only). coarse: the fields of a quick run that "
+                    "Stokes makes first with cells twice as large; can save time on a large "
+                    "steady run whose flow turns or separates, and costs time on a straight "
+                    "duct. A steady run reaches "
+                    "the same answer from "
                     "any of them; a closer one may help a hard case settle. run.start's "
                     "start_from starts from a finished run instead.",
                 ),
@@ -584,11 +603,13 @@ def solver_specs() -> tuple[NodeSpec, ...]:
                     "enum",
                     label="Stop when",
                     default="any",
-                    choices=("any", "all"),
+                    choices=("any", "all", "watched"),
                     hidden=True,
                     doc="With monitors that may stop the run: any ends it at the residual target "
-                    "or at the first monitor that settles, all waits for the residual target and "
-                    "every one of them. Without such a monitor it changes nothing.",
+                    "or at the first monitor that settles, watched at the residual target or when "
+                    "every one of them has settled and the residuals stand still, all waits for "
+                    "the residual target and every one of them. Without such a monitor it changes "
+                    "nothing.",
                 ),
                 ParamSpec(
                     "relax_pressure",
@@ -645,13 +666,9 @@ def solver_specs() -> tuple[NodeSpec, ...]:
                     "later they run on any number of cores (the ranks gather to one GPU) and read "
                     "cyclic patches, older installs run AmgX on one core without cyclic patches. "
                     "They pay on meshes of about a million cells and up: at 1-1.7M cells gpuAMG "
-                    "was 7-34% faster per step than AmgX and twice GAMG on one core. For "
-                    "gpu.simple (gpuSimpleFoam) and gpu.pimple (gpuPimpleFoam) gpu means AmgX and "
-                    "gpu_amg gpuAMG; gpu.fluid, gpu.vof, gpu.species and gpu.adjoint solve the "
-                    "pressure on the GPU whatever "
-                    "is chosen, with gpuAMG (several times faster a step in their transient "
-                    "runs) unless gpu asks for AmgX. The coupled "
-                    "engines ignore it.",
+                    "was 7-34% faster per step than AmgX and twice GAMG on one core. The gpu.* "
+                    "engines solve the pressure on the GPU whatever is chosen: with gpuAMG, "
+                    "unless gpu asks for AmgX. The coupled engines ignore it.",
                 ),
                 ParamSpec(
                     "cores",
@@ -661,6 +678,18 @@ def solver_specs() -> tuple[NodeSpec, ...]:
                     validate=validate_core_count,
                     doc="MPI processes (1 to 256). One runs serially; larger counts require MPI "
                     "on the selected host.",
+                ),
+                ParamSpec(
+                    "bring_back",
+                    "enum",
+                    label="Bring back",
+                    default="results",
+                    choices=BRING_BACK,
+                    doc="What comes home when a run on another computer has ended. results: what "
+                    "Results shows, and the case stays there. latest or all: the whole OpenFOAM "
+                    "case too, with its last or every saved time, into the project's "
+                    "brought-back folder; a cloud machine is destroyed with what was not "
+                    "fetched. A run on this computer ignores it.",
                 ),
                 ParamSpec(
                     "adjoint_objective",
@@ -748,6 +777,7 @@ def settings_summary(node: Any) -> dict[str, Any]:
             *RELAXATION_PARAMS,
             "pressure_solver",
             "cores",
+            "bring_back",
             "adjoint_objective",
             "adjoint_outlets",
             "slice_origin",

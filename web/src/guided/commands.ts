@@ -289,13 +289,22 @@ export const ENERGY_ENGINES: readonly string[] = ["of14.fluid", "gpu.fluid", "co
 /**
  * Heat transfer on or off. Turning it on keeps an engine that already solves a temperature
  * (`ENERGY_ENGINES`) and otherwise picks the thermal solver in the same call (the Solve settings page
- * refuses energy on the others); off leaves the engine as it is.
+ * refuses energy on the others). Off takes an engine that cannot run without one back to the flow solver, and a
+ * density that follows the temperature back to a constant one; any other engine stays.
  */
 export async function setHeatTransfer(on: boolean): Promise<void> {
   await ensureSolverSettings();
-  const engine = findSolverSettings(useStore.getState().tree)?.params.engine;
+  const params = findSolverSettings(useStore.getState().tree)?.params;
+  const engine = params?.engine;
   const keeps = typeof engine === "string" && ENERGY_ENGINES.includes(engine);
-  const values = !on ? { energy: false } : keeps ? { energy: true } : { engine: "of14.fluid", energy: true };
+  const thermalOnly = engine === "of14.fluid" || engine === "gpu.fluid";
+  const density = params?.density_model;
+  const off = {
+    energy: false,
+    ...(thermalOnly ? { engine: "of14.incompressibleFluid" } : {}),
+    ...(typeof density === "string" && density !== "constant" ? { density_model: "constant" } : {}),
+  };
+  const values = !on ? off : keeps ? { energy: true } : { engine: "of14.fluid", energy: true };
   await refreshed(await configureSolve({ values }));
 }
 

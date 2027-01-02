@@ -51,6 +51,9 @@ def _isolated_stokes_home(tmp_path_factory: pytest.TempPathFactory) -> Path:
     # guard working. One line here keeps every test in its temp root, and it is the same argument as
     # the comment above: a guard that depends on each test remembering is not a guard.
     os.environ["STOKES_USER_HOME"] = str(folder / "user")
+    # Stokes Cloud is off: a test must never open the developer's browser at a sign-in page, read
+    # their credential store or call the real service. Its own tests name a stand-in instead.
+    os.environ["STOKES_CLOUD_API"] = "off"
     return folder
 
 

@@ -62,6 +62,26 @@ def global_known_hosts() -> str:
     return "NUL" if os.name == "nt" else "/dev/null"
 
 
+def ssh_program() -> str:
+    """The ssh client to run: **Windows' own OpenSSH on Windows**, else `ssh` on `PATH`.
+
+    ADR-0062, the SSH run. On Windows an argv reaches the client as ONE command line
+    (`subprocess.list2cmdline`), and each client splits it again by its own rules. Windows' ssh
+    uses the Microsoft rules `list2cmdline` writes for; Git for Windows' ssh (OpenSSH on the MSYS
+    runtime, first on `PATH` in Git Bash and for anyone who put Git's Unix tools on `PATH`) does
+    not, and misreads any word with a `"` and no space. Measured: with it every remote command
+    that names `"$HOME"/.stokes/agent` failed ("unexpected EOF while looking for matching `\"'"),
+    so `host.check` reported an agent that was running as one that never started. Absent the
+    built-in client (it is an optional Windows feature) the one on `PATH` is used as before.
+    """
+    if os.name == "nt":
+        root = os.environ.get("SYSTEMROOT") or r"C:\Windows"  # case-blind on Windows
+        builtin = Path(root) / "System32" / "OpenSSH" / "ssh.exe"
+        if builtin.is_file():
+            return str(builtin)
+    return "ssh"
+
+
 def strict_options(known_hosts: Path, identity: Path | None) -> list[str]:
     """The `-o`/`-i` arguments every ssh call must carry. Pure, so the tests can read them.
 
@@ -373,8 +393,19 @@ def known_hosts_option(known_hosts: Path) -> str:
     ssh accepts a quoted value here, which is what makes a Windows user name with a space
     workable - measured against a real sshd. Only the double quotes are added, which is how ssh
     spells a path containing spaces.
+
+    **Quoted ONLY when the path has whitespace** (ADR-0062, the SSH run). On Windows the argv
+    reaches ssh as one command line (`subprocess.list2cmdline`): a word without a space is passed
+    bare with its quotes escaped as `\\"`, and Git for Windows' ssh (OpenSSH 10 on the MSYS
+    runtime, often first on `PATH`) reads that back as unbalanced quotes - measured: every login
+    failed with "command-line line 0: invalid quotes", while Windows' own ssh accepted it. A word
+    WITH a space is wrapped whole and both clients read it, and an unquoted path without one is
+    read by every ssh the same way.
     """
-    return f'UserKnownHostsFile="{known_hosts}"'
+    text = str(known_hosts)
+    if any(char.isspace() for char in text):
+        return f'UserKnownHostsFile="{text}"'
+    return f"UserKnownHostsFile={text}"
 
 
 def check_name(name: str) -> str:

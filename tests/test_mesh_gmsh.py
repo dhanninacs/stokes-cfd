@@ -226,7 +226,7 @@ def test_layers_grow_inwards_on_the_walls_with_the_final_ratio_heights() -> None
     assert "walls() = {tag_2()};" in text
     assert 'Printf("stokes layers %g", 3);' in text
     # The openings are rebuilt as planes inside the layers; their patch includes the layers' sides.
-    assert text.count("Plane Surface(ps) = {cl};") == 2
+    assert text.count("Plane Surface(ps) = {loops()};") == 2
     assert 'Physical Surface("inlet") = {side_0()};' in text
     assert 'Physical Surface("outlet") = {side_1()};' in text
     assert 'Physical Surface("walls") = {tag_2()};' in text
@@ -299,6 +299,40 @@ def test_a_bent_opening_is_refused_under_layers_only() -> None:
     assert "'inlet' is not planar" in str(caught.value)
     # Without layers a bent opening is meshed like any surface.
     assert gmsh.GEO_FILE in gmsh.write(snap(0, stl_files=files))
+
+
+def _with_ball() -> SnappySnapshot:
+    """The duct as a tunnel with a small tetrahedron in it: no opening meets a wall."""
+    record = snap(3)
+    tip = [(0.01, 0.005, 0.005), (0.012, 0.005, 0.005), (0.01, 0.007, 0.005), (0.01, 0.005, 0.007)]
+    faces = [(tip[a], tip[b], tip[c]) for a, b, c in ((0, 1, 2), (0, 3, 1), (0, 2, 3), (1, 3, 2))]
+    files = {
+        **record.stl_files,
+        "constant/geometry/sides.stl": stl("sides", FACES["walls"]),
+        "constant/geometry/walls.stl": stl("walls", faces),
+    }
+    sides_of = Surface("sides", "sides.stl", "sides", "symmetry", requested=0.0015)
+    return snap(3, stl_files=files, surfaces=(*record.surfaces, sides_of))
+
+
+def test_an_opening_no_layers_end_on_need_not_be_planar() -> None:
+    """A tunnel's four sides, one boundary, with the layers on the body inside."""
+    text = script(_with_ball())
+    assert "caps() += tag_3(q);" in text and "side_3() += tag_3(q);" in text
+    assert "meets no layered wall" not in text
+
+
+def test_triangles_far_larger_than_the_cells_are_not_kept() -> None:
+    """A fine body has the small median edge, and its tunnel two triangles a side."""
+    fine = [
+        tuple((0.01 + 1e-4 * (x + i), 0.005 + 1e-4 * y, 0.005) for x, y in ((0, 0), (1, 0), (0, 1)))
+        for i in range(60)
+    ]
+    record = snap(0)
+    files = {**record.stl_files, "constant/geometry/walls.stl": stl("walls", fine)}
+    assert not gmsh.uses_tessellation(snap(0, stl_files=files))
+    small = {name: stl(Path(name).stem, fine) for name in files}
+    assert gmsh.uses_tessellation(snap(0, stl_files=small))
 
 
 @pytest.mark.parametrize(

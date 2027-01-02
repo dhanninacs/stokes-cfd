@@ -12,6 +12,8 @@ from typing import Any
 
 import pytest
 
+from tests.engine.ducts import check_log
+
 pytestmark = [pytest.mark.engine, pytest.mark.slow]
 
 
@@ -334,7 +336,7 @@ def test_an_orifice_is_one_structured_mesh(tmp_path: Path, monkeypatch: pytest.M
     kinds = {k: n for k, n in node.params["quality"]["cell_types"].items() if n}
     print(f"cells: {kinds}, worst angle {node.params['quality']['max_non_ortho']}")
     assert set(kinds) == {"hex"}
-    said = (tmp_path / "agent/jobs" / str(node.params["job"]) / "log.checkMesh").read_text()
+    said = check_log(tmp_path / "agent/jobs" / str(node.params["job"]))
     volume = float(re.findall(r"Total volume = ([0-9.e-]+[0-9])", said)[0])
     exact = math.pi * 1e-9 * (100 * 70 + 25 * 5)
     assert volume == pytest.approx(exact, rel=0.01)

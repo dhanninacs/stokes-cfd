@@ -735,7 +735,7 @@ class GeometryStore:
         # Only a format that does not declare its unit takes one: a STEP reader refuses it.
         units = None
         with suppress(GeometryError):
-            if formats.format_for(path).units == "param":
+            if formats.format_for(path).units != "file":
                 units = node.params.get("units")
         self.reimport(
             path, {solid_index(node): node.id}, units=units if isinstance(units, str) else None
@@ -755,7 +755,7 @@ class GeometryStore:
             return
         units = None
         try:
-            if formats.format_for(path).units == "param":
+            if formats.format_for(path).units != "file":
                 units = next(
                     (
                         n.params["units"]
@@ -789,10 +789,19 @@ class GeometryStore:
 
     def close(self) -> None:
         """Cancel every import and stop following the session's project (the hooks do nothing
-        from now on; the store stays in ``session.extensions`` and answers queries)."""
+        from now on; the store stays in ``session.extensions`` and answers queries).
+
+        **The project's mesh pack is let go**: a private session that is done with its copy of a
+        project closes its store, and an open file cannot be deleted on Windows, so the copy's
+        folder would stay on the disk. Whoever else reads the same pack opens it again."""
+        from stokes.geometry.cache import forget_packs
+
         with self._lock:
             self._closed = True
+            folder = self._session.project_path
         self.cancel(reason="closed")
+        if folder is not None:
+            forget_packs(folder)
 
     # ------------------------------------------------------------------ the session's project
     def project_opened(self, project: Project, path: Path | None) -> None:

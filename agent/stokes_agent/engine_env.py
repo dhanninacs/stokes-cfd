@@ -562,6 +562,16 @@ def has_mesh_fill_square(env: EngineEnv) -> bool:
     return {"fill", "--square"} <= stokesmesh_commands(env)
 
 
+def has_mesh_finer(env: EngineEnv) -> bool:
+    """Whether its fill takes places with smaller cells (`fill --finer`)."""
+    return {"fill", "--finer"} <= stokesmesh_commands(env)
+
+
+def has_mesh_filler(env: EngineEnv) -> bool:
+    """Whether it makes the tetrahedra itself where Gmsh cannot (`fill --filler`)."""
+    return {"fill", "--filler"} <= stokesmesh_commands(env)
+
+
 def resolve_utility(env: EngineEnv, name: str) -> str | None:
     """Native tools come only from the captured install, never the job's directory; a bundled
     program (ADR-0041) falls back to Stokes' own folder for it."""
@@ -912,6 +922,8 @@ def _install_record(bashrc: Path, refresh: bool) -> dict[str, Any]:
         "mesh_fill": has_mesh_fill(env),
         "mesh_fill_bodies": has_mesh_fill_bodies(env),
         "mesh_fill_square": has_mesh_fill_square(env),
+        "mesh_finer": has_mesh_finer(env),
+        "mesh_filler": has_mesh_filler(env),
         "mesh_insert": has_mesh_insert(env),
         "mesh_split": has_mesh_split(env),
         # What the install can run (ADR-0029, T-304): solver modules, applications, libraries and

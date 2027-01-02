@@ -9,19 +9,30 @@ instead of generating one. ``stokes-agent --probe`` prints the host probe.
 directory rather than printing one, `setsid`s away from the ssh session, records itself in
 `session.json`, and exits after twelve idle hours. A client starts it over ssh and then reads the
 files - which is why no secret is ever an argument here. See `stokes_agent.daemon`.
+
+**``--no-idle-exit`` with ``--state-dir`` makes it a SUPERVISED agent** (ADR-0062): the same serve
+mode, secret file and session record, but it stays in the foreground for systemd (or any
+supervisor) to own, never exits for being idle, and stops cleanly on SIGTERM. A client attaches to
+it exactly as it attaches to a detached agent it started earlier.
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import json
 import os
+import signal
 import sys
 import time
+from typing import TYPE_CHECKING
 
 from stokes_agent.probe import probe_host
 from stokes_agent.protocol import PROTOCOL_VERSION
+
+if TYPE_CHECKING:  # pragma: no cover - typing only, so `--probe` does not load the server
+    from stokes_agent.server import AgentServer
 
 
 def _idle_exit_default() -> int:
@@ -64,7 +75,54 @@ def main(argv: list[str] | None = None) -> None:
         default=None,
         help="exit after this many idle seconds (default: twelve hours)",
     )
+    # **The supervised agent** (ADR-0062): a service a supervisor starts at boot and restarts. An
+    # idle exit there is a restart loop at best and a host that looks dead at worst, so it is
+    # switched off by name rather than by a very large `--idle-exit`, which would still detach.
+    parser.add_argument(
+        "--no-idle-exit",
+        action="store_true",
+        help="run under a supervisor (systemd): stay in the foreground and never exit when idle; "
+        "needs --state-dir",
+    )
+    # **The owner's idle hook** (ADR-0062, M7; `watchdog`): off unless both the program and the
+    # agent's state directory are given here. Nothing over the protocol can set it.
+    parser.add_argument(
+        "--idle-hook",
+        default=None,
+        help="an absolute path to a program of yours to run once the host has been idle "
+        "(no job, no request) for --idle-hook-after minutes; needs --state-dir. Off by default",
+    )
+    parser.add_argument(
+        "--idle-hook-after",
+        type=int,
+        default=None,
+        help="idle minutes before --idle-hook runs (default: 30)",
+    )
     args = parser.parse_args(argv)
+    hook: str | None = None
+    hook_s: int | None = None
+    if args.idle_hook_after is not None and args.idle_hook is None:
+        parser.error("--idle-hook-after needs --idle-hook")
+    if args.idle_hook is not None:
+        from stokes_agent import watchdog
+
+        if args.state_dir is None:
+            parser.error("--idle-hook needs --state-dir (it is for an agent on a host)")
+        try:
+            hook = watchdog.check_hook(args.idle_hook)
+            minutes = args.idle_hook_after
+            hook_s = 60 * watchdog.check_minutes(
+                watchdog.DEFAULT_MINUTES if minutes is None else minutes
+            )
+        except ValueError as exc:
+            parser.error(str(exc))
+    if args.no_idle_exit and args.idle_exit is not None:
+        parser.error("--no-idle-exit and --idle-exit cannot be given together")
+    if args.no_idle_exit and args.state_dir is None:
+        # Without a state directory this is the local agent, which prints its token to a pipe and
+        # has no idle exit to switch off: a supervisor asking for it has left out the half that
+        # lets a client find the agent.
+        parser.error("--no-idle-exit needs --state-dir (a supervised agent keeps its state there)")
     if args.host:
         from stokes_agent.engine_env import host_record
 
@@ -75,7 +133,16 @@ def main(argv: list[str] | None = None) -> None:
         return
     _require_wire_codec()
     if args.state_dir is not None:
-        asyncio.run(_serve_detached(args.port, args.state_dir, args.idle_exit))
+        asyncio.run(
+            _serve_detached(
+                args.port,
+                args.state_dir,
+                args.idle_exit,
+                supervised=args.no_idle_exit,
+                idle_hook=hook,
+                idle_hook_s=hook_s,
+            )
+        )
         return
     asyncio.run(_serve(args.port))
 
@@ -110,8 +177,22 @@ async def _serve(port: int) -> None:
     await server.serve_forever()
 
 
-async def _serve_detached(port: int, state_dir_argument: str, idle_exit: int | None = None) -> None:
+async def _serve_detached(
+    port: int,
+    state_dir_argument: str,
+    idle_exit: int | None = None,
+    *,
+    supervised: bool = False,
+    idle_hook: str | None = None,
+    idle_hook_s: int | None = None,
+) -> None:
     """A detached agent: own secret, session record, idle exit (T-159a).
+
+    **``supervised`` is the same agent owned by a supervisor** (ADR-0062): it does not detach (the
+    supervisor tracks this very process), it has no idle exit, SIGTERM stops its jobs and then the
+    server, and it removes its session record on the way out. Everything a client relies on - the
+    serve mode, the 0600 secret, `session.json` - is unchanged, which is what lets a client that
+    did not start it attach.
 
     **No token is printed.** The local `_serve` prints one because its launcher reads the pipe; this
     one is started by `ssh`, whose stdout a client would have to hold open for as long as the agent
@@ -136,14 +217,24 @@ async def _serve_detached(port: int, state_dir_argument: str, idle_exit: int | N
     # **`idle_exit_s` is passed, and that is the whole of finding 3.** Without it the serve loop
     # never created the idle task, so a detached agent ran for ever however the code above was
     # written. `None` keeps the agent's own default, which is the twelve hours in `daemon`.
+    if supervised:
+        idle_exit_s: int | None = None
+    else:
+        idle_exit_s = idle_exit if idle_exit is not None else _idle_exit_default()
     server = AgentServer(
         port=port,
         token=secret,
         mode="serve",
-        idle_exit_s=idle_exit if idle_exit is not None else _idle_exit_default(),
+        idle_exit_s=idle_exit_s,
+        supervised=supervised,
+        idle_hook=idle_hook,
+        idle_hook_s=idle_hook_s,
     )
     host, bound = await server.start()
-    daemon.detach()
+    if supervised:
+        _stop_on_sigterm(server)
+    else:
+        daemon.detach()
     daemon.write_session(
         folder,
         daemon.Session(
@@ -151,13 +242,44 @@ async def _serve_detached(port: int, state_dir_argument: str, idle_exit: int | N
             port=bound,
             started=time.time(),
             protocol=PROTOCOL_VERSION,
+            supervised=supervised,
         ),
     )
     # **One line, and it carries no secret**: whoever is reading this pipe learns where to look, not
     # how to authenticate.
     sys.stdout.write(json.dumps({"host": host, "port": bound, "state_dir": str(folder)}) + "\n")
     sys.stdout.flush()
-    await server.serve_forever()
+    try:
+        await server.serve_forever()
+    finally:
+        if supervised:
+            # **Only its own record, and only the supervised agent's**: the detached agent leaves
+            # its record behind as it always has, and a client treats a dead pid as "none".
+            daemon.clear_session(folder, os.getpid())
+
+
+def _stop_on_sigterm(server: AgentServer) -> None:
+    """Make SIGTERM (a supervisor's stop) end the jobs and then the server, in that order.
+
+    **Jobs first**, as `agent.shutdown` does it: a job never outlives the agent that started it
+    (ADR-0024), and an unhandled SIGTERM would leave them `running` on disk for the next agent's
+    `recover` to find. Windows' event loop has no signal handlers; the supervised agent is a
+    Linux service, and elsewhere the default action stands.
+    """
+    loop = asyncio.get_running_loop()
+    pending: set[asyncio.Task[None]] = set()
+
+    async def stop() -> None:
+        await server.shutdown_jobs()
+        server.request_stop()
+
+    def on_signal() -> None:
+        task = loop.create_task(stop())
+        pending.add(task)
+        task.add_done_callback(pending.discard)
+
+    with contextlib.suppress(NotImplementedError, ValueError, RuntimeError):
+        loop.add_signal_handler(signal.SIGTERM, on_signal)
 
 
 if __name__ == "__main__":

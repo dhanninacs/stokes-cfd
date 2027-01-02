@@ -12,7 +12,9 @@
 import { isImportedMesh } from "../mesherKinds";
 import { useEffect, useMemo, useState } from "react";
 import { CircleAlert } from "lucide-react";
+import MeshRounds from "../MeshRounds";
 import MeshStudy from "../MeshStudy";
+import MeshTrials from "../MeshTrials";
 import RefineRegions from "../RefineRegions";
 import SchemaFields from "../SchemaFields.tsx";
 import { useStore } from "../../state/store";
@@ -163,6 +165,10 @@ export default function SizingPage() {
           {estimate.over && ` — ${OVER_LIMIT_ADVICE}`}
         </p>
       )}
+      <div className="section-title">Compare meshes</div>
+      <MeshTrials mesher={mesher} disabled={locked} />
+      <div className="section-title">Refine by the results</div>
+      <MeshRounds disabled={locked} />
       <div className="section-title">Mesh independence</div>
       <MeshStudy disabled={locked} />
       {/* The achieved levels the estimate resolved, as the read-only columns feed from. */}

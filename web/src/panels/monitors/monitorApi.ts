@@ -44,7 +44,7 @@ export interface UserMonitor {
 export interface MonitorList {
   monitors: UserMonitor[];
   fields: { name: string; unit: string }[];
-  stopRule: "any" | "all";
+  stopRule: "any" | "watched" | "all";
   /** False for an engine whose monitors are read on the final fields only. */
   duringRun: boolean;
   canStop: boolean;
@@ -102,7 +102,7 @@ export function readMonitorList(raw: unknown): MonitorList {
         problem: text(m.problem),
       })),
     fields: list(r.fields).map((f) => ({ name: text(record(f).name), unit: text(record(f).unit) })),
-    stopRule: r.stop_rule === "all" ? "all" : "any",
+    stopRule: r.stop_rule === "all" || r.stop_rule === "watched" ? r.stop_rule : "any",
     duringRun: r.during_run !== false,
     canStop: r.can_stop === true,
   };
@@ -347,6 +347,12 @@ export function readSeries(raw: unknown): MonitorSeries | null {
 }
 
 /** "0.01067 Pa", or "-" for a monitor that has no value. */
+/** " ±0.7 %": how far a number still swings about its average, from a tenth of a per cent on; else "". */
+export function swingText(r: { average: number | null; spread: number | null }): string {
+  const half = r.average === null || r.average === 0 ? 0 : (50 * (r.spread ?? 0)) / Math.abs(r.average);
+  return half < 0.1 ? "" : ` ±${half < 10 ? half.toFixed(1) : Math.round(half)} %`;
+}
+
 export function valueText(value: number | null, unit: string): string {
   const shown = formatMonitor(value);
   return value === null || unit === "" ? shown : `${shown} ${unitText(unit)}`;

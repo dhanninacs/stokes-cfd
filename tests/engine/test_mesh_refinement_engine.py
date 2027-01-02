@@ -83,6 +83,98 @@ def test_each_shape_adds_the_cells_its_volume_holds(
     assert 0.6 * 7 * volume_mm3 < added < 4.0 * 7 * volume_mm3
 
 
+@pytest.mark.parametrize("fill", ["poly_hexcore", "polyhedra", "hexcore", "tetrahedra"])
+def test_every_fill_from_a_surface_mesh_is_finer_there(project: Any, fill: str) -> None:
+    """Inside the ball no cell is larger than the size asked for, whatever its shape: at
+    most a cube of it, a tetrahedron with such edges far less. Skipped on an install whose
+    StokesMesh takes no places (before FoamWin win.26)."""
+    from stokes.errors import StokesError
+
+    project.execute("mesh.configure", mesher="filled", values={"volume_fill": fill})
+    made = project.execute(
+        "mesh.refine_add", shape="sphere", centre=CENTRE, radius="2.5 [mm]", cell_size="0.5 [mm]"
+    )
+    try:
+        fine = _inside(project, 2.5e-3)
+    except (AssertionError, StokesError) as error:
+        if "win.26 or later" in str(error) or "no StokesMesh that fills" in str(error):
+            pytest.skip("this install's StokesMesh cannot refine a fill in one place")
+        raise
+    finally:
+        project.execute("mesh.refine_remove", refinement=made["id"])
+    plain = _inside(project, 2.5e-3)
+    each = 4.0 / 3.0 * np.pi * 2.5**3 / fine  # mm³, and the count is some 5 % out at the edge
+    print(f"filled {fill}: {plain} cells in the ball before, {fine} after, {each:.4f} mm³ each")
+    assert fine > 3 * plain
+    assert 0.3 * 0.5**3 / (6.0 * 2**0.5) < each < 1.15 * 0.5**3
+
+
+@pytest.mark.parametrize("direction", [None, [1.0, 0.3, 0.0]])
+@pytest.mark.parametrize("mesher", ["snappy", "cfmesh", "filled"])
+def test_the_wake_of_a_ball_has_the_cells_asked_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mesher: str, direction: list[float] | None
+) -> None:
+    """Along the inlet's flow and along one given, the cells a body width behind the ball and
+    near the wake's end are no larger than asked, and those ahead of it stay larger."""
+    from tests.engine.test_mesh_gmsh_engine import _round_body
+
+    session, part = _round_body(tmp_path, monkeypatch, "tunnel")
+    tag = next(n for n in session.require_project().nodes() if n.type == "tag" and n.name == "body")
+    session.execute(
+        "mesh.configure",
+        mesher=mesher,
+        values={
+            "domain": "part",
+            "domain_part": part,
+            "base_size": "0.4 [m]",
+            "surface_size": "0.1 [m]",
+            "layers": 0,
+        },
+    )
+    way = {} if direction is None else {"direction": direction}
+    session.execute(
+        "mesh.refine_add", shape="wake", tag=str(tag.id), lengths=2, cell_size="0.1 [m]", **way
+    )
+    middles = _middles(session, mesher)
+    along = np.array(direction or [1.0, 0.0, 0.0])
+    along /= np.linalg.norm(along)
+    found = {
+        name: int((np.linalg.norm(middles - at, axis=1) < 0.4).sum())
+        for name, at in (
+            ("near", 1.0 * along),
+            ("far", 2.0 * along),
+            ("ahead", -2.3 * along),
+        )
+    }
+    each = {name: (4.0 / 3.0 * np.pi * 0.4**3 / max(n, 1)) ** (1 / 3) for name, n in found.items()}
+    sizes = {name: round(float(size), 3) for name, size in each.items()}
+    print(f"\n{mesher} wake, {direction}: {len(middles)} cells; sizes {sizes}")
+    assert each["near"] < 0.115 and each["far"] < 0.115
+    assert each["ahead"] > 0.2
+
+
+def _inside(project: Any, radius: float) -> int:
+    """The cells of a new mesh whose middle is within ``radius`` of the duct's."""
+    away = np.linalg.norm(_middles(project, "filled") - [0.010, 0.005, 0.005], axis=1)
+    return int((away < radius).sum())
+
+
+def _middles(project: Any, mesher: str) -> Any:
+    """The middle of every cell of a new mesh, metres."""
+    from stokes_agent.foamascii import read_mesh
+
+    _cells(project, mesher)
+    node = project.require_project().find(project.execute("mesh.status")["path"])
+    mesh = read_mesh(Path(os.environ["STOKES_AGENT_HOME"]) / "jobs" / str(node.params["job"]))
+    total = np.zeros((int(max(np.max(mesh.owner), np.max(mesh.neighbour))) + 1, 3))
+    count = np.zeros(len(total))
+    middles = np.array([mesh.points[list(f)].mean(axis=0) for f in mesh.faces])
+    for cells in (np.asarray(mesh.owner), np.asarray(mesh.neighbour)):
+        np.add.at(total, cells, middles[: len(cells)])
+        np.add.at(count, cells, 1)
+    return total / count[:, None]
+
+
 def test_a_hollow_cylinder_and_a_line(project: Any) -> None:
     """A ring adds cells by its own volume, a line by the row of cells it goes through."""
     plain = _cells(project, "cfmesh")

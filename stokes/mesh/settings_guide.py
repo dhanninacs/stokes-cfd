@@ -14,7 +14,7 @@ from stokes.mesh.errors import MeshInvalid
 
 #: Which part of the mesh a setting is about, in the order the work is done.
 SECTIONS: dict[str, tuple[str, ...]] = {
-    "mesher": ("mesher", "volume_fill", "host", "cores", "speed", "max_cells"),
+    "mesher": ("mesher", "volume_fill", "filler", "host", "cores", "speed", "max_cells"),
     "domain": ("domain", "domain_part", "box", "margin", "accept_unassigned"),
     "sizes": (
         *("base_size", "surface_size", "fill_growth", "outer_box", "core_rows", "size_rows"),

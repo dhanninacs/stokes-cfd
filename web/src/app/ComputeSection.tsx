@@ -5,6 +5,7 @@ import { useStore } from "../state/store";
 import { Button, Switch } from "../components/ui";
 import FoamWinCard from "./FoamWinCard";
 import ConfirmGpuSection from "./ConfirmGpuSection";
+import HostReadiness from "./HostReadiness";
 
 /**
  * Where OpenFOAM runs, and which install to use - the first section of Settings.
@@ -287,6 +288,12 @@ export default function ComputeSection() {
           })}
           {hosts.length === 0 && <li className="muted text-[12px]">No hosts are configured yet.</li>}
         </ul>
+        {defaultHost && (
+          <div className="mt-2 border-t pt-2" style={{ borderColor: "var(--border)" }}>
+            <p className="muted text-[11.5px]">Default host: {defaultHost === "local" ? "this computer" : defaultHost}</p>
+            <HostReadiness key={defaultHost} host={defaultHost} label={defaultHost === "local" ? "Check this computer" : `Check ${defaultHost}`} />
+          </div>
+        )}
       </section>
 
       {/* ---------------------------------------------------------------- install */}

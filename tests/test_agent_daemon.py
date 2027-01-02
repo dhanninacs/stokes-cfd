@@ -40,7 +40,7 @@ def test_the_secret_is_not_in_the_session_record(tmp_path: Path) -> None:
     daemon.write_session(tmp_path, daemon.Session(pid=1, port=2, started=3.0, protocol=2))
     text = (tmp_path / daemon.SESSION_FILE).read_text()
     assert secret not in text
-    assert set(json.loads(text)) == {"pid", "port", "started", "protocol"}
+    assert set(json.loads(text)) == {"pid", "port", "started", "protocol", "supervised"}
 
 
 def test_a_session_round_trips(tmp_path: Path) -> None:

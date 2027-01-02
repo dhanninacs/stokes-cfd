@@ -454,3 +454,21 @@ def test_bytes_carrying_a_DIFFERENT_basis_are_stale(tmp_path: Path) -> None:
     build_pack(folder, {PART: _payload(0.1, stamp, basis="inch")})
     part = PartMesh((), "m", stamp, "mm")
     assert read_cache(folder, PART, source, part.basis) is None
+
+
+def test_a_closed_store_lets_go_of_its_projects_pack(tmp_path: Path) -> None:
+    """A private session's copy of a project is deleted after use; on Windows an open pack stayed
+    there with its folders. Another reader of the same project opens it again."""
+    from stokes.api import Session
+
+    session = Session()
+    folder = tmp_path / "copy.stokes"
+    session.execute("project.new", name="copy")
+    session.execute("project.save", path=str(folder))
+    build_pack(folder, {PART: _payload(0.1)})
+    store = GeometryStore.of(session)
+    assert pack_reader(folder).read(PART) is not None
+    assert cache_mod._readers._packs
+    store.close()
+    assert not cache_mod._readers._packs
+    pack_file(folder).unlink()

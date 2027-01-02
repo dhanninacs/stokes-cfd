@@ -44,7 +44,7 @@ def test_the_case_is_the_transient_writers() -> None:
 
 def test_the_pressure_solver_is_named_gamg_and_gpu_amg_is_asked_for() -> None:
     # in p and in pFinal, and always written: the program's own default is gpuAMG in newer builds
-    for chosen, written in (("gpu", "no"), (None, "no"), ("gpu_amg", "yes")):
+    for chosen, written in (("gpu", "no"), (None, "yes"), ("gpu_amg", "yes")):
         fv = write(_gpu(pressure_solver=chosen))["system/fvSolution"]
         assert "AmgX" not in fv and "solver          GAMG;" in fv
         assert fv.count("gpuAMG") == 2 and fv.count(f"gpuAMG          {written};") == 2

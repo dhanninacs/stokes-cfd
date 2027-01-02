@@ -6,14 +6,13 @@ from __future__ import annotations
 
 import dataclasses
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
 from stokes.api import Session
 from stokes.run.errors import SolveInvalid
 from stokes.run.store import RunStore
-from stokes_agent.flags import PINNED_ARGV
 from stokes_agent.foamascii import FoamReadError
 from stokes_agent.jobs import JobBadParams, JobStore, Step
 from stokes_agent.start_fields import SOURCE, take_fields
@@ -124,13 +123,32 @@ def test_another_mesh_is_staged_with_plain_fields(cases: tuple[Path, Path]) -> N
     assert "uniform (0 0 0)" in (new / "0/U").read_text()  # mapFieldsPar writes it, not this
 
 
-def test_the_mapping_reads_the_staged_folder_only() -> None:
-    assert PINNED_ARGV["mapFieldsPar"][0] == SOURCE
+def test_only_a_large_steady_run_is_mapped_by_the_nearest_cell() -> None:
+    from types import SimpleNamespace
+
+    from stokes.run.executors import maps_quickly
+
+    def said(cells: int, transient: bool) -> bool:
+        return maps_quickly(cast("Any", SimpleNamespace(cells=cells, transient=transient)))
+
+    assert said(50_000, False)
+    assert not said(49_999, False) and not said(5_000_000, True) and not said(0, False)
+
+
+@pytest.mark.parametrize("quick", [False, True])
+def test_the_mapping_reads_the_staged_folder_only(tmp_path: Path, quick: bool) -> None:
     from stokes.run.executors import start_steps
 
     files: dict[str, str] = {}
-    steps = start_steps(files, "j_aaaaaaaaaaaa", "map")
-    assert tuple(steps[1]["argv"][1:]) == PINNED_ARGV["mapFieldsPar"]
+    steps = start_steps(files, "j_aaaaaaaaaaaa", "map", quick=quick)
+    argv = tuple(steps[1]["argv"])
+    assert argv[:2] == ("mapFieldsPar", SOURCE)
+    assert ("nearest" in argv) is quick
+    store = JobStore(tmp_path / "jobs")
+    store._check_flags(Step("mapFields", argv))
+    for bad in (("mapFieldsPar", "../x", *argv[2:]), (*argv, "-case", "/etc"), argv[:3]):
+        with pytest.raises(JobBadParams):
+            store._check_flags(Step("mapFields", bad))
     assert "patchMap" in files["system/mapFieldsDict"]
     assert len(start_steps({}, "j_aaaaaaaaaaaa", "same")) == 1
 

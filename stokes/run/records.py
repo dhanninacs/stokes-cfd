@@ -118,6 +118,8 @@ class RunRecord:
     #: A free-surface run's fluids by name and the direction against gravity (ADR-0059):
     #: `{heavier, lighter, up}`; empty for every other run.
     two_fluids: dict[str, Any] = field(default_factory=dict)
+    #: Whether the mesh is fine enough for an LES, by the smallest size asked (`results.les_check`).
+    les_check: dict[str, Any] = field(default_factory=dict)
     #: The forces on each wall, read on demand from the finished case (`results.forces`).
     forces: dict[str, Any] = field(default_factory=dict)
     fields: list[str] = field(default_factory=list)
@@ -133,6 +135,16 @@ class RunRecord:
     resumed_from: str = ""
     #: The run whose last fields this one started from (``run.start``'s ``start_from``), or "".
     started_from: str = ""
+    #: The quick run on a coarse mesh this one started from (`stokes.api.coarse_start`): its
+    #: ``cells``, ``iterations``, ``seconds`` and monitors, or the ``error`` it ended with.
+    coarse: dict[str, Any] = field(default_factory=dict)
+    #: The written times this run brings home with its whole case once it has ended, "" for no case,
+    #: and how that went: ``state``, ``path`` in the project, ``error`` (`stokes.run.bring_back`).
+    bring_back: str = ""
+    brought: dict[str, Any] = field(default_factory=dict)
+    #: Whether that flow was pushed out of balance first, to see if it comes back
+    #: (``run.start``'s ``push``; `run.stability` has the answer).
+    pushed: bool = False
     #: A transient run (ADR-0022 addendum 2026-11-24): its iterations are time steps, its end is
     #: ``end_time`` seconds of physical time, and ``sim_time`` is the time it reached (the last
     #: residual block's). A steady run keeps the three at their defaults.

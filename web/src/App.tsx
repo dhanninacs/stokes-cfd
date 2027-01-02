@@ -10,6 +10,7 @@ import Toasts from "./app/Toasts";
 import FirstRunHint from "./app/FirstRunHint";
 import RecoveryCard from "./app/RecoveryCard";
 import { useAutosave } from "./app/autosave";
+import { useCloudNotices } from "./app/useCloudNotices";
 import { useAgentViews } from "./assistant/agentView";
 import AssistantDock, { useAgentFollow } from "./assistant/AssistantDock";
 import { toggleDock } from "./assistant/dockStore";
@@ -238,6 +239,7 @@ export default function App() {
   const cardOpen = useStore((s) => s.operationCard !== null);
   const sketchOpen = useStore((s) => s.sketch !== null);
   useAutosave();
+  useCloudNotices();
   useAgentViews();
   useAgentFollow();
   useEffect(() => registerAction("assistant.toggle", toggleDock), []);
