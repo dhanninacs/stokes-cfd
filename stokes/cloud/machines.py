@@ -307,4 +307,6 @@ class Machines:
             json.dumps({"version": 1, "machine": machine, "since": time.time()}) + "\n",
             encoding="utf-8",
         )
-        temp.replace(path)
+        from stokes.model.persist import replace_with_retry  # lazy: only a write pays for it
+
+        replace_with_retry(temp, path)

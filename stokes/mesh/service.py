@@ -62,6 +62,7 @@ from stokes.mesh.drivers import driver_for
 from stokes.mesh.edits import split_factor
 from stokes.mesh.errors import NO_INSTALL_ADVICE, MeshBusy, MeshInvalid
 from stokes.mesh.model import MESHERS, SETTINGS_PATH
+from stokes.mesh.numbering import with_numbering
 from stokes.mesh.periodic import paired_types
 from stokes.mesh.problems import (
     advice_of,
@@ -657,7 +658,11 @@ class MeshService:
             runner,
             install,
             files,
-            _with_the_check(driver_steps, says, settings.params),
+            _with_the_check(
+                with_numbering(driver_steps, snap, _host_says(says, "mesh_renumber")),
+                says,
+                settings.params,
+            ),
             copied,
         )
 

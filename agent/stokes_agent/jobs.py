@@ -146,6 +146,7 @@ ALLOWED_UTILITIES = frozenset(
         # then set each back to `symmetry`. `foamDictionary`'s arguments are pinned to that one
         # edit of `constant/polyMesh/boundary` (`flags.py`).
         "improveSymmetryPlanes",
+        "renumberMesh",
         "foamDictionary",
         # **StokesMesh** (ADR-0070), the open-source fork of cfMesh: marks a surface's sharp edges,
         # and its tool for finished meshes and surfaces. Whole argument lists are matched
@@ -354,6 +355,7 @@ MESHERS = frozenset(
         "generateBoundaryLayers",
         "polyDualMesh",
         "improveSymmetryPlanes",
+        "renumberMesh",
         "foamDictionary",
         "stokesmesh",
         # ADR-0042: `topoSet` rewrites the cell zones of the mesh the job just made, and

@@ -17,6 +17,7 @@ from typing import Any
 
 import pytest
 
+from stokes_agent.foamascii import read_mesh
 from tests.engine.ducts import check_log
 
 pytestmark = [pytest.mark.engine, pytest.mark.slow]
@@ -25,12 +26,12 @@ CASES: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "sizes": (
         "cfmesh",
         {"curvature_angle": 12, "gap_cells": 6, "smallest_size": "0.5 [mm]", "improve_mesh": True},
-        ["checkTools", "cartesianMesh", "improveMesh"],
+        ["checkTools", "cartesianMesh", "improveMesh", "numberCells"],
     ),
     "sizes from the exact shape": (
         "cfmesh",
         {"curvature_angle": 12, "curvature_source": "exact", "smallest_size": "0.5 [mm]"},
-        ["checkTools", "cartesianMesh"],
+        ["checkTools", "cartesianMesh", "numberCells"],
     ),
     "layers": (
         "cfmesh",
@@ -41,7 +42,7 @@ CASES: dict[str, tuple[str, dict[str, Any], list[str]]] = {
             "layer_fit": "drop",
             "improve_mesh": True,
         },
-        ["checkTools", "cartesianMesh", "improveMesh"],
+        ["checkTools", "cartesianMesh", "improveMesh", "numberCells"],
     ),
     "tetrahedra with layers": (
         "cfmesh_tet",
@@ -61,17 +62,17 @@ CASES: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "layers evened out within limits": (
         "cfmesh",
         {"layers": 3, "layer_smoothing": "limits", "layer_evenness": 0.05},
-        ["checkTools", "cartesianMesh"],
+        ["checkTools", "cartesianMesh", "numberCells"],
     ),
     "touching places opened": (
         "cfmesh",
         {"open_touching": True, "improve_mesh": True},
-        ["checkTools", "cartesianMesh", "improveMesh"],
+        ["checkTools", "cartesianMesh", "improveMesh", "numberCells"],
     ),
     "wrapped first": (
         "cfmesh",
         {"surface_step": "wrap", "surface_step_size": "1 [mm]", "improve_mesh": True},
-        ["checkTools", "wrapSurface", "cartesianMesh", "improveMesh"],
+        ["checkTools", "wrapSurface", "cartesianMesh", "improveMesh", "numberCells"],
     ),
     "remeshed first": (
         "cfmesh_poly",
@@ -121,6 +122,10 @@ def test_the_setting_reaches_the_mesh(
     job = tmp_path / "agent" / "jobs" / str(node.params["job"])
     for step in steps:
         assert (job / f"log.{step}").is_file(), f"{step} did not run"
+    if "numberCells" in steps:  # as the mesher leaves them, neighbours are up to a mesh apart
+        mesh = read_mesh(job)
+        apart = int(abs(mesh.neighbour - mesh.owner[: mesh.neighbour.size]).max())
+        assert apart < int(mesh.owner.max()) // 5
     kinds = quality["cell_types"]
     if name == "hexahedra only":
         assert {k for k, n in kinds.items() if n} == {"hex"}

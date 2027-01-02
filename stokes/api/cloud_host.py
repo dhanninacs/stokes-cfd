@@ -14,7 +14,7 @@ from stokes.cloud.account import AccountClient
 from stokes.cloud.config import ABOUT, Service, current
 from stokes.cloud.machines import PYTHON, USER, Hooks, Machines
 from stokes.cloud.model import Account, CloudError, CloudRefused
-from stokes.cloud.signin import SignIn, begin
+from stokes.cloud.signin import SignIn, begin, check_open
 from stokes.log import fields, get_logger
 from stokes.run import ssh, ssh_keys
 
@@ -96,6 +96,7 @@ class Cloud:
     def sign_in(self) -> dict[str, Any]:  # Any: JSON
         """Open the account site. Event ``service.changed`` says when the rest is done."""
         self._offered()
+        check_open(self.service)
         with self._lock:
             if self._attempt is not None:
                 self._attempt.cancel()

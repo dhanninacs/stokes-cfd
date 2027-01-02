@@ -37,6 +37,7 @@ def call(
     form: dict[str, str] | None = None,
     token: str = "",
     key: str = "",
+    timeout_s: float = TIMEOUT_S,
 ) -> Any:  # Any: JSON
     """``key`` names one intention: the service does a repeated request with it once."""
     headers = {"Accept": "application/json", "User-Agent": AGENT}
@@ -55,7 +56,7 @@ def call(
         check_base(base) + path, data=data, headers=headers, method=method
     )
     try:
-        with _OPENER.open(request, timeout=TIMEOUT_S) as response:
+        with _OPENER.open(request, timeout=timeout_s) as response:
             raw = response.read(MAX_REPLY_BYTES + 1)
     except urllib.error.HTTPError as exc:
         raise _refusal(exc) from None

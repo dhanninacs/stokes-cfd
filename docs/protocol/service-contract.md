@@ -26,6 +26,10 @@ Until the app holds a signer's public key it refuses to start a machine, before 
 The authorization code flow with PKCE, in the user's own browser (RFC 6749, 7636, 8252, 9207).
 **The app never sees a password or a card.**
 
+Before it opens the browser the app asks `GET /v1/status`, which needs no token: `{"open": true}`, or
+`{"open": false, "message": "one sentence for the user"}` while nobody can sign in. Without an answer the
+app says so and opens nothing.
+
 1. The app listens on `http://127.0.0.1:<port>/signed-in` and opens
    `<account>/oauth/authorize` with `response_type=code`, `client_id=stokes-app`, `redirect_uri`,
    `scope=runs`, `state`, `code_challenge` and `code_challenge_method=S256`. The service accepts that

@@ -271,6 +271,9 @@ ALLOWED_FLAGS: dict[str, dict[str, FlagSpec]] = {
     # cfMesh's `improveSymmetryPlanes` reads `constant/polyMesh` and flattens the `symmetryPlane`
     # patches in place; it needs no argument.
     "improveSymmetryPlanes": {},
+    # `renumberMesh` orders the cells for the solver (`stokes.mesh.numbering`); it overwrites
+    # `constant/polyMesh` by default, and a mesh job has no fields to carry over.
+    "renumberMesh": {"-noFields": FlagSpec(0, why="a mesh job has no fields")},
     # The adjoint of ADR-0038 reads the case it is run in and takes no flag.
     "adjointShapeOptimisationFoam": {},
     # ADR-0041: the open-source adjoint reads the case and its system/adjointDict; no flag.
