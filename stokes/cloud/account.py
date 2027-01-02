@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from . import http
-from .config import CLIENT_ID, Service
+from .config import CLIENT_ID, REVOKE, TOKEN, Service
 from .keep import Keep
 from .model import CloudError, SignedOut
 from .signin import Tokens, expires
@@ -57,9 +57,9 @@ class AccountClient:
             # Out on this computer whatever the service answers.
             with contextlib.suppress(CloudError):
                 http.call(
-                    self._service.api,
+                    self._service.issuer,
                     "POST",
-                    "/oauth/revoke",
+                    REVOKE,
                     form={"client_id": CLIENT_ID, "token": held},
                 )
 
@@ -91,9 +91,9 @@ class AccountClient:
                     raise SignedOut("sign in to Stokes Cloud first (Settings > Compute)")
                 try:
                     reply = http.call(
-                        self._service.api,
+                        self._service.issuer,
                         "POST",
-                        "/oauth/token",
+                        TOKEN,
                         form={
                             "grant_type": "refresh_token",
                             "client_id": CLIENT_ID,

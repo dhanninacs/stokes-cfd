@@ -8185,7 +8185,7 @@
   },
   {
    "aliases": [],
-   "description": "The machines of Stokes Cloud: card, memory, price an hour and country. Starts nothing.",
+   "description": "The machines of Stokes Cloud: card, memory, price an hour and country. ``minimum`` is the\nleast a machine costs. ``keep_days`` 0 means that an ended machine takes its results with it.\nStarts nothing.",
    "feature": null,
    "human_only": false,
    "input_schema": {
@@ -8208,7 +8208,7 @@
     "additionalProperties": false,
     "properties": {
      "page": {
-      "description": "account, credit (buy some) or about.",
+      "description": "account, credit (buy some), results (what was kept of ended machines) or about.",
       "type": "string"
      }
     },
@@ -8256,7 +8256,7 @@
   },
   {
    "aliases": [],
-   "description": "Start a machine of Stokes Cloud. It becomes a host by itself in some minutes (event\n``service.changed``, state ``ready``). The service ends it when it has been idle, when its hours\nare up, or by ``service.end``, and never charges more than those hours.",
+   "description": "Start a machine of Stokes Cloud. It becomes a host by itself in some minutes (event\n``service.changed``, state ``ready``). The service ends it when it has been idle, when its hours\nare up, or by ``service.end``, and never charges more than those hours or the offer's minimum.\n**What was not brought back when it ends is lost**, unless the offer has ``keep_days``: set\n``bring_back`` in the solver settings for the whole case. Event ``service.changed`` carries a\n``warning`` when the end is near.",
    "feature": null,
    "human_only": true,
    "input_schema": {

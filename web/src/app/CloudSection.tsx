@@ -3,8 +3,8 @@ import { Cloud, ExternalLink, Loader2, LogIn, LogOut, RefreshCw, Search } from "
 import { Button } from "../components/ui";
 import { Note } from "../components/Note";
 import { useStore } from "../state/store";
-import { dollars } from "../util/money";
-import { creditLine, free, machineLine, offerLine, readCloudOffers, readCloudStatus, type CloudOffer, type CloudStatus } from "./cloudModel";
+import { dollars, duration } from "../util/money";
+import { creditLine, free, hoursFor, keepLine, machineLine, most as mostFor, offerLine, readCloudOffers, readCloudStatus, type CloudOffer, type CloudStatus } from "./cloudModel";
 
 const HOURS = [0.5, 1, 2, 4, 6];
 const REFRESH_MS = 10_000;
@@ -66,8 +66,10 @@ export default function CloudSection() {
   if (status === null || !status.offered) return null;
   const account = status.account;
   const picked = offers?.find((o) => o.id === offer);
-  const most = picked === undefined ? 0 : picked.price * hours;
+  const most = picked === undefined ? 0 : mostFor(picked, hours);
   const short = account !== null && picked !== undefined && most > free(account);
+
+  const buys = account !== null && picked !== undefined && short ? hoursFor(picked, free(account), HOURS[HOURS.length - 1]!) : 0;
 
   const look = async () => {
     setOffers(null);
@@ -134,7 +136,7 @@ export default function CloudSection() {
                 <br />
                 {machineLine(machine)}
               </span>
-              <Button className="ws-small" disabled={busy || machine.state === "ending"} onClick={() => void end()}>
+              <Button className="ws-small" disabled={busy || machine.state === "ending" || machine.state === "saving"} onClick={() => void end()}>
                 {forceEnd ? "End anyway" : "End now"}
               </Button>
             </div>
@@ -147,7 +149,7 @@ export default function CloudSection() {
                   </Button>
                 </div>
               ) : (
-                <p className="text-[12px]">Update Stokes to start a machine: this version cannot check them.</p>
+                <Note tip="This version of Stokes does not hold the key that proves a machine is ours, so it starts none.">Update Stokes to start a machine.</Note>
               )}
               {offers !== null && offers.length === 0 && <p className="muted text-[12px]">No machine fits this run now.</p>}
               {offers !== null && offers.length > 0 && (
@@ -162,25 +164,36 @@ export default function CloudSection() {
                   <label className="flex items-center gap-2 text-[12px]">
                     <span className="muted w-[90px] shrink-0">At most</span>
                     <select className="field ws-small" value={hours} onChange={(e) => setHours(Number(e.target.value))}>
-                      {HOURS.map((h) => (
+                      {(HOURS.includes(hours) ? HOURS : [...HOURS, hours].sort((a, b) => a - b)).map((h) => (
                         <option key={h} value={h}>
-                          {h} h
+                          {duration(h * 3600)}
                         </option>
                       ))}
                     </select>
                   </label>
-                  <Note tip="This much credit is held while the machine runs. You pay for the time it was there, and the rest is free again. It ends by itself after 10 idle minutes.">You pay only for the time used.</Note>
-                  <div className="flex items-center gap-2">
+                  <Note tip="This much credit is held while the machine runs. You pay for the time it was there, or the least shown beside its price, and the rest is free again. It ends by itself after 10 idle minutes.">You pay for the time used.</Note>
+                  {picked !== undefined && <Note tip={keepLine(picked).why}>{keepLine(picked).text}</Note>}
+                  <div className="flex flex-wrap items-center gap-2">
                     <Button variant="primary" className="ws-small" disabled={busy || picked === undefined || short || (account?.held ?? "") !== ""} onClick={() => void start()}>
                       {picked === undefined ? "Start" : `Start for up to ${dollars(most)}`}
                     </Button>
-                    {short && <span className="text-[12px]">Not enough credit for that long.</span>}
+                    {short && <span className="text-[12px]">Not enough credit{buys > 0 ? " for that long." : "."}</span>}
+                    {buys > 0 && (
+                      <Button variant="ghost" className="ws-small" disabled={busy} onClick={() => setHours(buys)}>
+                        Use {duration(buys * 3600)}
+                      </Button>
+                    )}
                   </div>
                 </>
               )}
               {machine !== null && (
                 <p className="muted text-[11.5px]">
                   {machine.card}. {machineLine(machine)}
+                  {machine.keptUntil > 0 && (
+                    <Button variant="ghost" className="ws-small" disabled={busy} onClick={() => void show("service.open", { page: "results" })}>
+                      <ExternalLink size={12} /> Results, until {new Date(machine.keptUntil * 1000).toLocaleDateString()}
+                    </Button>
+                  )}
                 </p>
               )}
             </>

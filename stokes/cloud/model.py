@@ -13,7 +13,7 @@ from typing import Any
 from stokes.errors import StokesError
 
 #: States of a machine as the service reports them.
-STATES = ("starting", "ready", "ending", "ended")
+STATES = ("starting", "ready", "saving", "ending", "ended")
 _IDENT = re.compile(r"\A[A-Za-z0-9_-]{1,64}\Z")
 MAX_TEXT = 300
 
@@ -89,6 +89,11 @@ def record(value: Any) -> dict[str, Any]:  # Any: JSON
     return value
 
 
+def code(value: Any) -> str:  # Any: JSON
+    """A word a program can act on, beside a sentence for a person; "" when there is none."""
+    return value if isinstance(value, str) and _IDENT.match(value) else ""
+
+
 def records(value: Any, most: int = 200) -> list[dict[str, Any]]:  # Any: JSON
     if not isinstance(value, list):
         raise CloudError("the service's reply is not what was asked for")
@@ -102,10 +107,12 @@ class Account:
     label: str
     balance: float
     reserved: float
+    #: Spent in the last 24 hours, with everything that is held now: what the limit is for.
     spent_today: float
     daily_limit: float
     #: Why nothing may be started now, in the service's words; "" when something may.
     held: str
+    held_code: str = ""
 
     @classmethod
     def read(cls, reply: Any) -> Account:  # Any: JSON
@@ -118,6 +125,7 @@ class Account:
             spent_today=dollars(row.get("spent_today")),
             daily_limit=dollars(row.get("daily_limit")),
             held=plain(row.get("held")),
+            held_code=code(row.get("held_code")),
         )
 
     def to_json(self) -> dict[str, Any]:  # Any: JSON
@@ -128,12 +136,14 @@ class Account:
             "spent_today": self.spent_today,
             "daily_limit": self.daily_limit,
             "held": self.held,
+            "held_code": self.held_code,
         }
 
 
 @dataclass(frozen=True)
 class Offer:
-    """One kind of machine in one country. ``price`` is US$ an hour, all included."""
+    """One kind of machine in one country. ``price`` is US$ an hour; ``minimum`` is the least that
+    one machine costs however short it was there. There is no other charge."""
 
     id: str
     card: str
@@ -141,6 +151,9 @@ class Offer:
     price: float
     country: str
     available: bool
+    minimum: float = 0.0
+    #: How many days the service keeps the results after the machine has ended; 0 for not at all.
+    keep_days: float = 0.0
 
     @classmethod
     def read(cls, reply: Any) -> Offer:  # Any: JSON
@@ -152,6 +165,8 @@ class Offer:
             price=dollars(row.get("price")),
             country=plain(row.get("country"), 60),
             available=row.get("available") is True,
+            minimum=dollars(row.get("minimum", 0)),
+            keep_days=number(row.get("keep_days", 0), most=3650),
         )
 
     def to_json(self) -> dict[str, Any]:  # Any: JSON
@@ -163,6 +178,8 @@ class Offer:
             "price": math.ceil(round(self.price * 1e4, 6)) / 1e4,
             "country": self.country,
             "available": self.available,
+            "minimum": math.ceil(round(self.minimum * 1e4, 6)) / 1e4,
+            "keep_days": self.keep_days,
         }
 
 
@@ -184,6 +201,10 @@ class Machine:
     reason: str
     address: str
     port: int
+    #: Why it ended or was refused, as a word of the contract's.
+    reason_code: str = ""
+    #: Until when its results can be fetched from the account site (Unix time); 0 when they cannot.
+    kept_until: float = 0.0
 
     @property
     def open(self) -> bool:
@@ -209,4 +230,6 @@ class Machine:
             reason=plain(row.get("reason")),
             address=place if isinstance(place, str) else "",
             port=int(number(row.get("port", 22), least=1, most=65535)),
+            reason_code=code(row.get("reason_code")),
+            kept_until=number(row.get("kept_until", 0), most=1e11),
         )

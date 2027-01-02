@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cloudNotice, creditLine, free, machineLine, offerLine, readCloudOffers, readCloudStatus, readMachine } from "./cloudModel";
+import { cloudNotice, creditLine, free, hoursFor, keepLine, machineLine, most, offerLine, readCloudOffers, readCloudStatus, readMachine } from "./cloudModel";
 
 const row = { machine: "M1", host: "cloud-m1", state: "ready", card: "RTX A6000", country: "Sweden", supplier: "Example GPUs", price: 0.89, cost: 0.12, left: 3900, reason: "" };
 
@@ -26,6 +26,25 @@ describe("service.* readers", () => {
     const [a, b] = readCloudOffers({ offers: [{ offer: "a", card: "L40S", memory: 48e9, price: 0.99, country: "Norway", available: true, run: { seconds: 1500, cost: 0.41 } }, { offer: "b", card: "L4", memory: 24e9, price: 0.4, run: null }, 7] });
     expect(offerLine(a)).toBe("L40S · 48 GB · Norway · US$0.99/h · this run 25 min, about US$0.41");
     expect(offerLine(b)).toBe("L4 · 24 GB · US$0.40/h · none free now");
+  });
+
+  it("says the most it can cost, what the credit buys and what becomes of the results", () => {
+    const [o] = readCloudOffers({ offers: [{ offer: "a", card: "L40S", memory: 48e9, price: 1.2, minimum: 1, keep_days: 7, available: true }] });
+    expect(offerLine(o)).toBe("L40S · 48 GB · US$1.20/h, US$1.00 at least");
+    expect(most(o, 0.5)).toBe(1);
+    expect(most(o, 2)).toBeCloseTo(2.4);
+    expect(hoursFor(o, 4, 6)).toBeCloseTo(3 + 4 / 12);
+    expect(hoursFor(o, 100, 6)).toBe(6);
+    expect(hoursFor(o, 0.9, 6)).toBe(0);
+    expect(keepLine(o).text).toBe("Results are kept for 7 days.");
+    expect(keepLine({ ...o, keepDays: 0 }).text).toBe("Results not brought back are lost.");
+  });
+
+  it("tells a refusal that came later, and that the end is near", () => {
+    const refused = { ...row, state: "ended", cost: 0, reason: "there is not enough credit", reason_code: "not_enough" };
+    expect(cloudNotice({ machine: refused })).toEqual({ kind: "error", text: "No cloud machine was started: there is not enough credit" });
+    expect(cloudNotice({ machine: row, warning: "the cloud machine ends in about 14 min" })).toEqual({ kind: "error", text: "The cloud machine ends in about 14 min" });
+    expect(machineLine(readMachine({ ...row, state: "saving" })!)).toBe("Saving the work · US$0.12 so far");
   });
 
   it("speaks up when signed in, ready, ended or in trouble", () => {

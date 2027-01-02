@@ -101,7 +101,14 @@ def service_sign_out(ctx: CommandContext) -> dict[str, Any]:  # Any: JSON
 @command(
     "service.open",
     human_only=True,  # it opens a page in the user's browser
-    params=(ParamDef("page", "string", description="account, credit (buy some) or about."),),
+    params=(
+        ParamDef(
+            "page",
+            "string",
+            description="account, credit (buy some), results (what was kept of ended machines) "
+            "or about.",
+        ),
+    ),
     requires_project=False,
     mutates=False,
 )
@@ -109,14 +116,18 @@ def service_open(ctx: CommandContext, page: str) -> dict[str, Any]:  # Any: JSON
     """Open a page of Stokes Cloud in the browser. Credit is bought there, never in Stokes."""
     from stokes.errors import ValidationError
 
-    if page not in ("account", "credit", "about"):
-        raise ValidationError("the page is account, credit or about", details={"page": page[:60]})
+    if page not in ("account", "credit", "results", "about"):
+        raise ValidationError(
+            "the page is account, credit, results or about", details={"page": page[:60]}
+        )
     return _cloud(ctx).open(page)
 
 
 @command("service.offers", params=(), requires_project=False, mutates=False)
 def service_offers(ctx: CommandContext) -> dict[str, Any]:  # Any: JSON
-    """The machines of Stokes Cloud: card, memory, price an hour and country. Starts nothing."""
+    """The machines of Stokes Cloud: card, memory, price an hour and country. ``minimum`` is the
+    least a machine costs. ``keep_days`` 0 means that an ended machine takes its results with it.
+    Starts nothing."""
     from stokes.engines.cards import card_named
 
     needs, run = run_needs(ctx)
@@ -161,7 +172,10 @@ def service_start(
 ) -> dict[str, Any]:  # Any: JSON
     """Start a machine of Stokes Cloud. It becomes a host by itself in some minutes (event
     ``service.changed``, state ``ready``). The service ends it when it has been idle, when its hours
-    are up, or by ``service.end``, and never charges more than those hours."""
+    are up, or by ``service.end``, and never charges more than those hours or the offer's minimum.
+    **What was not brought back when it ends is lost**, unless the offer has ``keep_days``: set
+    ``bring_back`` in the solver settings for the whole case. Event ``service.changed`` carries a
+    ``warning`` when the end is near."""
     from stokes.cloud.machines import DEFAULT_HOURS, DEFAULT_IDLE_MINUTES
 
     cloud = _cloud(ctx)

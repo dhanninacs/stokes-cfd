@@ -22,6 +22,8 @@ ABOUT = "https://stokescfd.com/cloud.html"
 #: version of Stokes without one refuses to start a machine, because it could not check it.
 HOST_AUTHORITIES: tuple[str, ...] = ()
 CLIENT_ID = "stokes-app"
+#: Where the issuer answers. A sign-in provider with other paths is a change of these lines only.
+AUTHORIZE, TOKEN, REVOKE = "/oauth/authorize", "/oauth/token", "/oauth/revoke"
 
 
 @dataclass(frozen=True)
@@ -30,6 +32,9 @@ class Service:
     account: str = ACCOUNT
     hosts: str = HOSTS
     authorities: tuple[str, ...] = HOST_AUTHORITIES
+    #: Who signs the user in and gives the tokens: one address for the page, the tokens and their
+    #: end, so that it can be a sign-in provider and not the service itself.
+    issuer: str = ACCOUNT
 
     @property
     def offered(self) -> bool:
@@ -53,13 +58,15 @@ def current() -> Service:
     """The service this installation talks to."""
     api = os.environ.get("STOKES_CLOUD_API", "").strip()
     if api.lower() == "off":
-        return Service(api="", account="", hosts="", authorities=())
+        return Service(api="", account="", hosts="", authorities=(), issuer="")
     if not api:
         return Service()
     signer = os.environ.get("STOKES_CLOUD_HOST_CA", "").strip()
+    account = check_base(os.environ.get("STOKES_CLOUD_ACCOUNT", "").strip() or api)
     return Service(
         api=check_base(api),
-        account=check_base(os.environ.get("STOKES_CLOUD_ACCOUNT", "").strip() or api),
+        account=account,
+        issuer=check_base(os.environ.get("STOKES_CLOUD_ISSUER", "").strip() or account),
         hosts=os.environ.get("STOKES_CLOUD_HOSTS", "").strip(),
         authorities=(signer,) if signer else (),
     )

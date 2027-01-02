@@ -3180,7 +3180,7 @@ Give the machine of Stokes Cloud back now: it is destroyed with the cases on it,
 
 *reads only, no project needed*
 
-The machines of Stokes Cloud: card, memory, price an hour and country. Starts nothing.
+The machines of Stokes Cloud: card, memory, price an hour and country. ``minimum`` is the least a machine costs. ``keep_days`` 0 means that an ended machine takes its results with it. Starts nothing.
 
 ### `service.open`
 
@@ -3190,7 +3190,7 @@ Open a page of Stokes Cloud in the browser. Credit is bought there, never in Sto
 
 | Parameter | Type | Required | Meaning |
 |---|---|---|---|
-| `page` | string | yes | account, credit (buy some) or about. |
+| `page` | string | yes | account, credit (buy some), results (what was kept of ended machines) or about. |
 
 ### `service.sign_in`
 
@@ -3208,7 +3208,7 @@ Forget the sign-in on this computer and end its right to the account. A machine 
 
 *reads only, user only, no project needed*
 
-Start a machine of Stokes Cloud. It becomes a host by itself in some minutes (event ``service.changed``, state ``ready``). The service ends it when it has been idle, when its hours are up, or by ``service.end``, and never charges more than those hours.
+Start a machine of Stokes Cloud. It becomes a host by itself in some minutes (event ``service.changed``, state ``ready``). The service ends it when it has been idle, when its hours are up, or by ``service.end``, and never charges more than those hours or the offer's minimum. **What was not brought back when it ends is lost**, unless the offer has ``keep_days``: set ``bring_back`` in the solver settings for the whole case. Event ``service.changed`` carries a ``warning`` when the end is near.
 
 | Parameter | Type | Required | Meaning |
 |---|---|---|---|

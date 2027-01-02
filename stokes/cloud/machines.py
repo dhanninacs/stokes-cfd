@@ -44,6 +44,8 @@ DEFAULT_IDLE_MINUTES = 10.0
 #: What the contract says every machine of the service has.
 USER = "stokes"
 PYTHON = "/opt/stokes-agent/bin/python"
+#: When the user is told that the end of the held time is near: seconds left, or the part used.
+WARN_LEFT_S, WARN_USED = 900.0, 0.8
 #: How often a lost reply to a start is asked for again, with the same key: it starts one machine.
 START_TRIES = 4
 
@@ -113,7 +115,19 @@ class Machines:
             "reserved": seen.reserved,
             "left": seen.left,
             "reason": seen.reason,
+            "reason_code": seen.reason_code,
+            "kept_until": seen.kept_until,
         }
+
+    def _warning(self) -> str:
+        """Said once, while there is time to fetch what is wanted: the machine ends by itself."""
+        seen = self._seen
+        if seen is None or seen.state != "ready":
+            return ""
+        held = seen.cost + seen.reserved
+        if seen.left > WARN_LEFT_S and not (held > 0 and seen.cost >= WARN_USED * held):
+            return ""
+        return f"the cloud machine ends in about {max(1, round(seen.left / 60))} min"
 
     @staticmethod
     def host_name(machine: str) -> str:
@@ -196,6 +210,7 @@ class Machines:
     def _follow(self) -> None:
         """Until the machine has ended: make it a host when it is up, drop the host when not."""
         said = ""
+        warned = False
         while not self._closed and (machine := self._open_id()):
             try:
                 self._look(machine)
@@ -212,6 +227,9 @@ class Machines:
             if now and word != said:
                 said = word
                 self._hooks.emit("service.changed", {"machine": now})
+            if not warned and (warning := self._warning()):
+                warned = True
+                self._hooks.emit("service.changed", {"machine": now, "warning": warning})
             self._wake.wait(self._tick)
             self._wake.clear()
 
