@@ -139,6 +139,20 @@ def read_points(folder: Path) -> F64:
     return _numbers(inner, count, 3, "points")
 
 
+def inner_neighbours(neighbour: I64) -> I64:
+    """The neighbours of the internal faces alone. The cfMesh programs write an entry for every
+    face, -1 for those on the outside, which an index would take for the last cell."""
+    import numpy as np
+
+    outside = np.flatnonzero(neighbour < 0)
+    if not outside.size:
+        return neighbour
+    first = int(outside[0])
+    if (neighbour[first:] != -1).any():
+        raise ValueError("neighbour: a face inside the mesh names no cell")
+    return neighbour[:first]
+
+
 def read_mesh(case: Path, region: str = "") -> PolyMesh:
     """``constant/polyMesh`` of ``case``, or ``constant/<region>/polyMesh``."""
     import numpy as np
@@ -162,6 +176,10 @@ def read_mesh(case: Path, region: str = "") -> PolyMesh:
     neighbour = np.array(inner.split(), dtype=np.int64)
     if len(neighbour) != count or count > len(owner):
         raise FoamReadError(f"neighbour: {len(neighbour)} entries for a count of {count}")
+    try:
+        neighbour = inner_neighbours(neighbour)
+    except ValueError as exc:
+        raise FoamReadError(str(exc)) from exc
     patches = _boundary(_text(folder / "boundary"))
     for p in patches:
         if p.start < 0 or p.start + p.size > len(faces) or p.start + p.size > len(owner):
