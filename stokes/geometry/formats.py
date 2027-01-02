@@ -4,7 +4,8 @@ Standard library only, like :mod:`stokes.geometry.files`: the API layer checks a
 before any worker starts and does not want OCP or numpy for it. A format names its file's
 suffixes, its family (``brep`` or ``mesh``) and where its units come from: ``"file"`` when the
 file declares them (STEP, IGES, 3MF) and ``"param"`` when the import's ``units`` parameter names
-them (BREP, STL, OBJ). The mesh formats import as mesh-only parts through
+them (BREP, STL, OBJ). ``"either"`` is a file that may say its unit (CGNS): the parameter, when it
+is given, is what counts. The mesh formats import as mesh-only parts through
 :func:`stokes.geometry.readers.read_mesh`.
 """
 
@@ -28,11 +29,11 @@ _IGES_START_COLUMN = 72
 class Format:
     """One import format: its id, picker label, suffixes, family and units source."""
 
-    id: str  # "step" | "iges" | "brep" | "stl" | "obj" | "3mf" | "fluent"
+    id: str  # "step" | "iges" | "brep" | "stl" | "obj" | "3mf" | "fluent" | "nastran" | "cgns"
     label: str  # "STEP", "IGES", ...
     suffixes: tuple[str, ...]
     family: str  # "brep" | "mesh"
-    units: str  # "file" (declared in the file) | "param" (the units parameter)
+    units: str  # "file" (declared in the file) | "param" (the parameter) | "either"
 
 
 FORMATS: tuple[Format, ...] = (
@@ -43,11 +44,13 @@ FORMATS: tuple[Format, ...] = (
     Format("obj", "OBJ", (".obj",), "mesh", "param"),
     Format("3mf", "3MF", (".3mf",), "mesh", "file"),
     Format("fluent", "Ansys Fluent mesh", (".msh",), "mesh", "param"),
+    Format("nastran", "Nastran mesh", (".nas", ".bdf"), "mesh", "param"),
+    Format("cgns", "CGNS mesh", (".cgns",), "mesh", "either"),
 )
 """The import formats, in the order the picker lists them. The mesh formats import as mesh-only
 parts (:mod:`stokes.geometry.readers`); 3MF declares its unit, STL and OBJ take the parameter. A
-Fluent mesh is a volume mesh: its domains come in as bodies and its zones as their faces, and
-``mesh.use_zones`` runs on its own cells."""
+Fluent, Nastran or CGNS mesh is a volume mesh: its domains come in as bodies and its zones as their
+faces, and ``mesh.use_zones`` runs on its own cells."""
 
 
 DRAWINGS: tuple[Format, ...] = (Format("dxf", "DXF drawing", (".dxf",), "drawing", "file"),)
@@ -90,7 +93,7 @@ def read_units(path: str | Path, part_units: object) -> str | None:
     except GeometryUnsupported:
         return None
     return (
-        part_units if fmt.units == "param" and isinstance(part_units, str) and part_units else None
+        part_units if fmt.units != "file" and isinstance(part_units, str) and part_units else None
     )
 
 

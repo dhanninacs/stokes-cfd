@@ -40,7 +40,24 @@ describe("the Guided flow options", () => {
     expect(calls).toEqual([{ method: "solve.configure", params: { values: { turbulence: "realizableKE" } } }]);
   });
 
-  it("turns heat transfer on together with the thermal engine, and off without touching the engine", async () => {
+  function setting(params: Record<string, unknown>): void {
+    const tree = useStore.getState().tree as unknown as { children: { children: { params: Record<string, unknown> }[] }[] };
+    Object.assign(tree.children[0]!.children[0]!.params, params);
+  }
+
+  it("takes the thermal engine, which cannot run without heat, back to the flow solver when heat goes off", async () => {
+    setting({ engine: "of14.fluid", density_model: "Boussinesq" });
+    await setHeatTransfer(false);
+    expect(calls.map((c) => c.params)).toEqual([{ values: { energy: false, engine: "of14.incompressibleFluid", density_model: "constant" } }]);
+  });
+
+  it("leaves the coupled engine where it is when heat goes off", async () => {
+    setting({ engine: "coupled.simple", density_model: "constant" });
+    await setHeatTransfer(false);
+    expect(calls.map((c) => c.params)).toEqual([{ values: { energy: false } }]);
+  });
+
+  it("turns heat transfer on together with the thermal engine", async () => {
     await setHeatTransfer(true);
     await setHeatTransfer(false);
     expect(calls.map((c) => c.params)).toEqual([{ values: { engine: "of14.fluid", energy: true } }, { values: { energy: false } }]);

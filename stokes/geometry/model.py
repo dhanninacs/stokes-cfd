@@ -1148,7 +1148,7 @@ def _operation_specs() -> tuple[NodeSpec, ...]:
     own: dict[str, tuple[ParamSpec, ...]] = {
         "primitive": (
             choice("shape", "Shape", shapes, "box, cylinder or sphere."),
-            lengths(
+            vec(
                 "size",
                 "Size",
                 (0.01, 0.01, 0.01),
@@ -1156,7 +1156,7 @@ def _operation_specs() -> tuple[NodeSpec, ...]:
                 "the axis, and a third value that is not used. Sphere: the radius; the other two "
                 "are not used.",
             ),
-            lengths(
+            vec(
                 "position",
                 "Position",
                 (0.0, 0.0, 0.0),
@@ -1259,7 +1259,7 @@ def _operation_specs() -> tuple[NodeSpec, ...]:
                 "region: the volume around the seed point once the openings are capped; cavity: "
                 "the inner voids of closed bodies.",
             ),
-            lengths("seed", "Seed point", (0.0, 0.0, 0.0), "A point inside the fluid (region)."),
+            vec("seed", "Seed point", (0.0, 0.0, 0.0), "A point inside the fluid (region)."),
             tag_ref("caps", "Caps", "Faces that seal the openings; optional."),
             switch(
                 "auto_cap",

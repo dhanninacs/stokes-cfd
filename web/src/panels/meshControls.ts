@@ -45,7 +45,7 @@ export const FINER_LAYER_FIELDS: readonly string[] = [
 const SMOOTHING_LIMITS: readonly string[] = ["smoothing_skewness", "smoothing_angle", "layer_evenness", "layer_gap_share"];
 export const SWEEP_FIELDS: readonly string[] = ["sweep_layers", "sweep_ratio", "sweep_thin", "along_size"];
 /** What the space inside a surface mesh is filled with (ADR-0072). */
-export const FILL_FIELDS: readonly string[] = ["volume_fill", "fill_growth", "outer_box"];
+export const FILL_FIELDS: readonly string[] = ["volume_fill", "filler", "fill_growth", "outer_box"];
 /** What the fill from a surface mesh has of the finer settings; the edges it keeps and the repairs are its own. */
 const FILLED_FIELDS: readonly string[] = [
   ...FILL_FIELDS,
@@ -85,6 +85,16 @@ export function finerMeshContext(params: Record<string, unknown>): Omit<FinerMes
     twoD: word("two_d", "off") !== "off",
     repairs: params.improve_mesh === true,
   };
+}
+
+/** The setting that makes this mesher take every body, or null when it takes them anyway or cannot. */
+export function everyBodySetting(mesher: string, params: Record<string, unknown>): "separate_bodies" | "shared_faces" | null {
+  if (params.domain === "box") return null;
+  const context: FinerMeshContext = { ...finerMeshContext(params), mesher, layerMode: "" };
+  const fits = (name: string) => finerSettingIncluded(name, context) === true;
+  if (startsFromSurface(mesher)) return fits("shared_faces") ? "shared_faces" : null;
+  if (params.shared_faces === true && fits("shared_faces")) return "shared_faces";
+  return fits("separate_bodies") ? "separate_bodies" : null;
 }
 
 /** Whether one of the finer settings applies, or undefined for a setting that is not one of them. */
@@ -152,6 +162,7 @@ const OPTION_LABELS: Record<string, Record<string, string>> = {
   },
   stop_after: { finished: "No, the finished mesh", sizes: "Cell sizes", surface: "The surface", layers: "First layers" },
   volume_fill: { poly_hexcore: "Cubes and polyhedra", polyhedra: "Polyhedra", hexcore: "Cubes and tetrahedra", hexahedra: "Hexahedra from the walls", tetrahedra: "Tetrahedra" },
+  filler: { automatic: "Gmsh, else our own", gmsh: "Gmsh", own: "Our own" },
   outer_box: { cubes: "Cubes right up to it", surface: "From its surface" },
   two_d: { off: "Off", planar: "Planar", axisymmetric: "Axisymmetric" },
   speed: { balanced: "Balanced", fast: "Fast" },

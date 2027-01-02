@@ -163,6 +163,13 @@ def mesh_cut(job_dir: str, origin: list[float], normal: list[float], by_type: bo
     return cut_mesh(Path(job_dir), origin, normal, by_type=by_type)
 
 
+def les_check(job_dir: str, time: float | None, smallest: float) -> Answer:
+    """Whether the mesh is fine enough for an LES, in sums over the volume (`eddies.check`)."""
+    from stokes_agent.eddies import check
+
+    return check(Path(job_dir), time, smallest)
+
+
 def mesh_fidelity(
     job_dir: str,
     cad_files: list[str],
@@ -224,6 +231,7 @@ READS: dict[str, Callable[..., Answer]] = {
     "sample": sample,
     "mesh_cut": mesh_cut,
     "mesh_fidelity": mesh_fidelity,
+    "les_check": les_check,
     "export": export,
 }
 #: Those that report how far they are and can be stopped.

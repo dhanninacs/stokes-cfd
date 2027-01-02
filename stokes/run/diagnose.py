@@ -55,6 +55,9 @@ NOTHING = "none"
 _EXIT_CODE = re.compile(r"exited (-?\d+)")
 _FPE_CODES = frozenset({-8, 136, *range(0xC000008D, 0xC0000094)})
 
+#: What the agent ends a step with once its residuals are not numbers (ADR-0024 addendum).
+STOPPED_LOST = "agent.diverged"
+
 _LOG_SIGNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (
         re.compile(r"sigFpe|floating[- ]point exception", re.IGNORECASE),
@@ -105,8 +108,9 @@ def lost_numbers(blocks: Sequence[dict[str, Any]]) -> int | None:
 
     The solver does not stop on `nan`: it prints it and goes on (measured 2026-12-15 on FoamWin 14,
     a transient duct at a Courant number of 200: `nan` from step 11, still solving 60 steps and four
-    minutes later). The log parser keeps numbers only, so such an iteration is a block with no
-    residual. Two in a row at the end, after ones that had them, is the sign."""
+    minutes later). Since 2027-01-02 the agent stops it; an older one on a host does not.
+    The log parser keeps numbers only, so such an iteration is a block with no residual. Two in a
+    row at the end, after ones that had them, is the sign."""
 
     def has(block: dict[str, Any]) -> bool:
         values = (block.get("residuals") or {}).values()
@@ -158,12 +162,23 @@ def fault_code(error: str) -> bool:
 
 
 def fatal_line(lines: Sequence[str]) -> str:
-    """The first sentence under the log's `FOAM FATAL` heading, or ""."""
+    """What the log says under its `FOAM FATAL` heading, as one line, or "".
+
+    The first two paragraphs: OpenFOAM breaks its sentences over several lines, and the first
+    often only names what the second explains. Where it was raised is not for the reader."""
     for index, line in enumerate(lines):
-        if "FOAM FATAL" in line:
-            for later in lines[index + 1 : index + 6]:
-                if later.strip():
-                    return later.strip()[:300]
+        if "FOAM FATAL" not in line:
+            continue
+        paragraphs: list[list[str]] = [[]]
+        for later in lines[index + 1 : index + 16]:
+            words = later.strip()
+            if words.startswith(("From ", "file: ", "in file ", "FOAM exiting", "FOAM aborting")):
+                break
+            if words:
+                paragraphs[-1].append(words)
+            elif paragraphs[-1]:
+                paragraphs.append([])
+        return " ".join(" ".join(p) for p in paragraphs[:2] if p)[:400]
     return ""
 
 
@@ -191,7 +206,7 @@ def diagnose(
     if mass is not None:
         evidence.append(f"the mass balance error rose from {mass[0]:.1e} to {mass[1]:.1e}")
     said = log_sign(lines)
-    if not said and ended is not None:
+    if not said and (ended is not None or error.startswith(STOPPED_LOST)):
         said = "the solver's numbers stopped being numbers"
     if not said and fault_code(error):
         said = _LOG_SIGNS[0][1]

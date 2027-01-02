@@ -210,7 +210,7 @@ def cfmesh_slabs(regions: tuple[dict[str, Any], ...], base: float) -> Dict | Non
         if region["shape"] != "slab" or size >= base:
             continue
         distance = float(region["distance"])
-        normal = [1.0 if axis == region["axis"] else 0.0 for axis in "xyz"]
+        normal = region.get("normal") or [float(axis == region["axis"]) for axis in "xyz"]
         entries.append(
             Entry(
                 str(region["name"]),

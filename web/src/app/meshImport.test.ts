@@ -3,10 +3,14 @@ import { isVolumeMesh, applyImportedZones, zonesLine } from "./meshImport";
 
 const MADE = { regions: [{}], boundaries: [{}, {}], undecided: [] };
 
-describe("importing a Fluent mesh", () => {
+describe("importing a mesh of cells", () => {
   it("knows the file by its suffix", () => {
     expect(isVolumeMesh("C:/a/Duct.MSH")).toBe(true);
+    expect(isVolumeMesh("C:/a/duct.nas")).toBe(true);
+    expect(isVolumeMesh("C:/a/duct.bdf")).toBe(true);
+    expect(isVolumeMesh("C:/a/duct.cgns")).toBe(true);
     expect(isVolumeMesh("C:/a/duct.stl")).toBe(false);
+    expect(isVolumeMesh("C:/a/nas")).toBe(false);
   });
 
   it("says what came and what is left", () => {

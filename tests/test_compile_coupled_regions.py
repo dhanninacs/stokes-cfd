@@ -3,6 +3,7 @@ coupledSimpleFoam (several cores, FoamWin win.19) or gpuSimpleFoam (one GPU, win
 
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -248,3 +249,29 @@ def test_a_transient_coupledsimplefoam_run_needs_its_transient_mode(tmp_path: Pa
     (tmp_path / "win20").mkdir()
     win20 = _executable(tmp_path / "win20", b"Transient with several fluid regions: each")
     assert jobs._coupled_release_refusal("coupledSimpleFoam", win20, job) is None
+
+
+def test_the_agent_holds_simplec_on_the_gpu_to_win22(tmp_path: Path) -> None:
+    """Before it, gpuSimpleFoam stopped at "SIMPLE consistent yes (SIMPLEC)" after reading the mesh.
+    What the writer writes is what the agent looks for."""
+    from stokes.compile.of14 import write
+    from stokes_agent import jobs
+    from tests.test_compile_of14 import duct
+
+    job = tmp_path / "job"
+    for path, text in write(dataclasses.replace(duct(), engine="gpu.simple")).items():
+        (job / path).parent.mkdir(parents=True, exist_ok=True)
+        (job / path).write_text(text, encoding="utf-8")
+    old = _executable(tmp_path, b"SIMPLE consistent yes (SIMPLEC) fluid region(s)")
+    refusal = jobs._coupled_release_refusal("gpuSimpleFoam", old, job)
+    assert refusal is not None and "win.22" in refusal["message"]
+    assert "SIMPLEC" in refusal["message"] and refusal["code"] == "agent.engine_too_old"
+    (tmp_path / "new").mkdir()
+    new = _executable(tmp_path / "new", b"SIMPLE (steady), SIMPLEC (consistent)")
+    assert jobs._coupled_release_refusal("gpuSimpleFoam", new, job) is None
+    # the CPU solver has always had it, and plain SIMPLE runs on any build
+    assert jobs._coupled_release_refusal("foamRun", old, job) is None
+    solution = job / "system" / "fvSolution"
+    plain = solution.read_text(encoding="utf-8").replace("consistent      yes;", "consistent no;")
+    solution.write_text(plain, encoding="utf-8")
+    assert not jobs.needs_coupled_release("gpuSimpleFoam", job)

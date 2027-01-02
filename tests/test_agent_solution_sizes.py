@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from stokes_agent.criteria import criterion
 from stokes_agent.foamascii import FoamReadError, inner_neighbours, read_mesh
 from stokes_agent.solution_sizes import SIZES_FILE, wanted_sizes, write_sizes
 
@@ -89,6 +90,61 @@ def test_cells_already_fine_stay_fine() -> None:
     wanted = wanted_sizes(size, jump, 0.5, 0.2, 1.0)
     # The base cell is left alone, two keep their size, and the last halves as far as it may
     assert wanted == pytest.approx([0.0, 0.6, 0.3, 0.2])
+
+
+def test_small_cells_that_are_not_needed_any_more_may_grow() -> None:
+    size = np.array([1.0, 0.25, 0.5, 0.25, 0.25])
+    jump = np.array([0.0, 0.1, 0.1, 3.0, 9.0])
+    wanted = wanted_sizes(size, jump, 0.5, 0.1, 1.0, coarsen=True)
+    # The second cell goes back to 0.5, the third to the base size; the fourth changes too much for
+    # twice the size, so it stays; the last is the one marked
+    assert wanted == pytest.approx([0.0, 0.6, 0.0, 0.3, 0.15])
+    kept = wanted_sizes(size, jump, 0.5, 0.1, 1.0)
+    assert kept == pytest.approx([0.0, 0.3, 0.6, 0.3, 0.15]), "only when asked"
+    still = wanted_sizes(size, np.zeros(5), 0.5, 0.1, 1.0, coarsen=True)
+    assert still == pytest.approx([0.0, 0.3, 0.6, 0.3, 0.3]), "an even field says nothing"
+
+
+def _add(case: Path, name: str, dimensions: str, values: list[str], kind: str = "scalar") -> None:
+    rows = "\n".join(values)
+    (case / "5" / name).write_text(
+        f"FoamFile {{ format ascii; }}\ndimensions [{dimensions}];\n"
+        f"internalField nonuniform List<{kind}>\n{len(values)}\n(\n{rows}\n)\n;\n"
+        "boundaryField\n{\n}\n"
+    )
+
+
+def test_what_each_criterion_compares(tmp_path: Path) -> None:
+    case = tmp_path / "run"
+    _row(case, [400.0, 100.0])
+    mesh = read_mesh(case)
+    assert list(criterion(case, "5", "heat", mesh)) == [400.0, 100.0]
+    with pytest.raises(FoamReadError, match="no U"):
+        criterion(case, "5", "wakes", mesh)
+    _add(case, "U", "0 1 -1 0 0 0 0", ["(3 0 4)", "(0 2 0)"], "vector")
+    _add(case, "p", "0 2 -2 0 0 0 0", ["1", "2"])
+    # Kinematic: p + U^2 / 2
+    assert list(criterion(case, "5", "wakes", mesh)) == pytest.approx([13.5, 4.0])
+    with pytest.raises(FoamReadError, match="incompressible"):
+        criterion(case, "5", "shocks", mesh)
+    _add(case, "p", "1 -1 -2 0 0 0 0", ["100", "200"])
+    with pytest.raises(FoamReadError, match="no rho"):
+        criterion(case, "5", "wakes", mesh)
+    _add(case, "rho", "1 -3 0 0 0 0 0", ["2", "10"])
+    assert list(criterion(case, "5", "wakes", mesh)) == pytest.approx([125.0, 220.0])
+    # The speed over the root of T: the Mach number but for a constant
+    assert list(criterion(case, "5", "shocks", mesh)) == pytest.approx([0.25, 0.2])
+    with pytest.raises(FoamReadError, match="no free surface"):
+        criterion(case, "5", "free_surface", mesh)
+    _add(case, "alpha.water", "0 0 0 0 0 0 0", ["1", "0"])
+    assert list(criterion(case, "5", "free_surface", mesh)) == [1.0, 0.0]
+
+
+def test_a_criterion_by_name_sets_the_sizes(tmp_path: Path) -> None:
+    source, case = tmp_path / "old", tmp_path / "new"
+    _row(source, [300.0, 300.0, 300.0, 400.0, 400.0, 400.0])
+    said = write_sizes(case, source, "5", "heat", 0.9, 0.1, 1.0, coarsen=True)
+    assert "2 of 6 cells" in said and "jumps in heat" in said and "0 cells may grow" in said
 
 
 def test_a_cfmesh_neighbour_list_gives_the_same_sizes(tmp_path: Path) -> None:

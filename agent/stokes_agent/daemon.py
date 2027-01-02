@@ -15,9 +15,9 @@ claude-win2 rejected the `--token` form I first proposed, and he was right.
 
 ## What a later client reads
 
-`session.json` holds `{pid, port, started, protocol}` - everything needed to decide whether to
-attach or to start fresh. It carries **no secret**. `secret` holds the shared key, 32 random
-bytes as hex, mode 0600.
+`session.json` holds `{pid, port, started, protocol, supervised}` - everything needed to decide
+whether to attach or to start fresh. It carries **no secret**. `secret` holds the shared key,
+32 random bytes as hex, mode 0600.
 """
 
 from __future__ import annotations
@@ -64,6 +64,9 @@ class Session:
     port: int
     started: float
     protocol: int
+    #: Whether a supervisor owns this agent (`--no-idle-exit`, ADR-0062). **Information for a
+    #: client, never authority**: attaching is decided by the pid, the port and the handshake.
+    supervised: bool = False
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -71,6 +74,7 @@ class Session:
             "port": self.port,
             "started": self.started,
             "protocol": self.protocol,
+            "supervised": self.supervised,
         }
 
     @classmethod
@@ -92,6 +96,7 @@ class Session:
             port=port,
             started=float(started) if isinstance(started, (int, float)) else 0.0,
             protocol=int(protocol) if isinstance(protocol, int) else 0,
+            supervised=data.get("supervised") is True,
         )
 
 
@@ -140,6 +145,23 @@ def write_session(folder: Path, session: Session) -> Path:
     temp.write_text(json.dumps(session.to_json()) + "\n", encoding="utf-8")
     temp.replace(target)
     return target
+
+
+def clear_session(folder: Path, pid: int) -> bool:
+    """Remove `session.json` when it names `pid`. Returns whether it did.
+
+    **Only its own record** (ADR-0062): a supervised agent removes it on a clean stop so the next
+    client does not have to ask the host about a pid, and an agent must never remove the record
+    of a different one that has since started in the same folder.
+    """
+    recorded = read_session(folder)
+    if recorded is None or recorded.pid != pid:
+        return False
+    try:
+        (folder / SESSION_FILE).unlink()
+    except OSError:
+        return False
+    return True
 
 
 #: The permission bits a secret may not carry. **Group OR other, any of them** - this file is the

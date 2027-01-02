@@ -10,11 +10,11 @@ Import rules: the compile layer only. Headless.
 
 from __future__ import annotations
 
-from stokes.compile.of14.gpu_simple import RELAX_EQUATIONS, RELAX_PRESSURE
-from stokes.engines.catalogue import COUPLED_ENGINES, GPU_SIMPLE_ENGINE, THERMAL_ENGINES
+from stokes.engines.catalogue import COUPLED_ENGINES, THERMAL_ENGINES
 from stokes.engines.catalogue import SPECIES_ENGINE as _SPECIES
 
-#: The incompressible writer's SIMPLEC (`of14._steady_relaxation`): pressure is not relaxed.
+#: The incompressible writer's SIMPLEC (`of14._steady_relaxation`), on the CPU and with
+#: gpuSimpleFoam: pressure is not relaxed.
 SIMPLEC_EQUATIONS = 0.9
 #: `of14.fluid._relaxation`: (pressure, equations), and the pair for a non-orthogonal mesh.
 FLUID = (0.3, 0.7)
@@ -48,8 +48,6 @@ def defaults(
         return out
     if engine in (*THERMAL_ENGINES, _SPECIES):
         pressure, equations = FLUID_NON_ORTHOGONAL if non_orthogonal else FLUID
-    elif engine == GPU_SIMPLE_ENGINE:
-        pressure, equations = RELAX_PRESSURE, RELAX_EQUATIONS
     else:
         pressure, equations = NONE, SIMPLEC_EQUATIONS
     out = {"relax_pressure": pressure, "relax_velocity": equations}

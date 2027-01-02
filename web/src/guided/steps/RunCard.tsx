@@ -14,7 +14,7 @@ import MonitorPlot from "../../panels/monitors/MonitorPlot";
 import MonitorQuick from "../../panels/monitors/MonitorQuick";
 import { isRunActive } from "../../panels/runApi";
 import { configureSolve, loadEngines, pressRun, resumeRun, useRunButton, useRunContext } from "../../panels/runControl";
-import { canResume, findSolverSettings, paceLine, progressFraction, residualTarget, stepLimit, type Tone } from "../../panels/runPanelModel";
+import { canResume, coarseLine, findSolverSettings, paceLine, progressFraction, residualTarget, stepLimit, type Tone } from "../../panels/runPanelModel";
 import { useStore } from "../../state/store";
 import GuidedCard from "../GuidedCard";
 import { ErrorLine, Note } from "../controls";
@@ -25,6 +25,7 @@ import { CASE_PICKS, CaseQuickSettings } from "./CaseSettingsCard";
 import { useAction } from "../useAction";
 import RunQueue from "../../panels/RunQueue";
 import RunStart from "../../panels/RunStart";
+import RunElsewhere from "../../panels/RunElsewhere";
 import { PhaseVolumeLine } from "../../panels/FreeSurfaceResults";
 import { FREE_SURFACE_ENGINE, isFreeSurfaceEngine } from "../../panels/freeSurfaceModel";
 import RunTime from "./RunTime";
@@ -35,10 +36,8 @@ import { selectStep } from "../modeStore";
 const COUPLED = new Set(["coupled.simple", "coupled.gpu"]);
 /** The engines that run on the GPU whatever the pressure solver says. */
 const GPU_ENGINES = new Set(["coupled.gpu", "gpu.simple", "gpu.pimple", "gpu.fluid", "gpu.vof", "gpu.species", "gpu.adjoint"]);
-/** gpuSimpleFoam (ADR-0054), gpuPimpleFoam (ADR-0061), gpuFluidFoam and gpuVoFFoam (ADR-0062 M4), gpuSpeciesFoam and gpuAdjointFoam (M4b): one process, and the pressure always on the GPU (AmgX or gpuAMG). */
+/** gpuSimpleFoam (ADR-0054), gpuPimpleFoam (ADR-0061), gpuFluidFoam and gpuVoFFoam (ADR-0062 M4), gpuSpeciesFoam and gpuAdjointFoam (M4b): one process, and the pressure always on the GPU: gpuAMG unless AmgX is asked for, so their "cpu" is gpuAMG. */
 const GPU_SIMPLE = new Set(["gpu.simple", "gpu.pimple", "gpu.fluid", "gpu.vof", "gpu.species", "gpu.adjoint"]);
-/** gpuFluidFoam, gpuVoFFoam, gpuSpeciesFoam and gpuAdjointFoam solve their pressure with gpuAMG unless AmgX is asked for (ADR-0062 M4, M4b): their "cpu" is gpuAMG. */
-const GPU_AMG_DEFAULT = new Set(["gpu.fluid", "gpu.vof", "gpu.species", "gpu.adjoint"]);
 /** Where the GPU pays (ADR-0051, ADR-0054): the tooltip of a GPU choice. */
 const GPU_ADVICE =
   "On a workstation GPU the GPU pays on large meshes. gpuSimpleFoam ran Stokes' 40k-cell duct 5x faster than serial foamRun and " +
@@ -78,6 +77,7 @@ export default function RunCard({ step }: { step: GuidedStep }) {
   const transient = !isCase && settings?.params.transient === true;
   const target = residualTarget(settings);
   const line = runLine(run, limit);
+  const coarse = coarseLine(run);
   const pace = paceLine(run);
   const fraction = progressFraction(run, limit);
   const active = run !== null && isRunActive(run.state);
@@ -123,8 +123,8 @@ export default function RunCard({ step }: { step: GuidedStep }) {
   const engineId = typeof settings?.params.engine === "string" && settings.params.engine !== "" ? settings.params.engine : (engines.find((e) => e.built)?.id ?? "");
   const stored = settings?.params.pressure_solver;
   const gpuSimple = GPU_SIMPLE.has(engineId);
-  // gpuSimpleFoam solves its pressure on the GPU in any case: its "cpu" is AmgX (ADR-0054).
-  const pressure = stored === "gpu_amg" ? "gpu_amg" : stored === "gpu" ? "gpu" : GPU_AMG_DEFAULT.has(engineId) ? "gpu_amg" : gpuSimple ? "gpu" : "cpu";
+  // The GPU engines solve their pressure on the GPU in any case: their "cpu" is gpuAMG (ADR-0054).
+  const pressure = stored === "gpu_amg" ? "gpu_amg" : stored === "gpu" ? "gpu" : gpuSimple ? "gpu_amg" : "cpu";
   const pressureChoices = Object.entries(PRESSURE_OPTIONS).filter(([value]) => !(gpuSimple && value === "cpu"));
   const onGpu = GPU_ENGINES.has(engineId) || (!COUPLED.has(engineId) && pressure !== "cpu");
   // gpuSimpleFoam is one process with its pressure on the GPU: choosing it sets both.
@@ -132,7 +132,7 @@ export default function RunCard({ step }: { step: GuidedStep }) {
     if (id === engineId) return;
     void action.run(async () => {
       if (settings === null) await configureSolve({});
-      const extra = GPU_SIMPLE.has(id) ? { cores: 1, pressure_solver: pressure === "gpu_amg" || GPU_AMG_DEFAULT.has(id) ? "gpu_amg" : "gpu" } : {};
+      const extra = GPU_SIMPLE.has(id) ? { cores: 1, pressure_solver: "gpu_amg" } : {};
       await configureSolve({ values: { engine: id, ...extra } });
     });
   };
@@ -186,7 +186,7 @@ export default function RunCard({ step }: { step: GuidedStep }) {
           className="guided-field"
           title={
             gpuSimple
-              ? "gpuSimpleFoam's pressure solver: NVIDIA AmgX, or FoamWin's own gpuAMG (FoamWin win.17), faster on large meshes."
+              ? "How the GPU solves the pressure: FoamWin's own gpuAMG, the faster one, or NVIDIA AmgX."
               : "Where the pressure equation is solved: GAMG on the CPU, or on the GPU with NVIDIA AmgX or FoamWin's own gpuAMG. Needs FoamWin's bin/amgx and the CUDA 12 runtime; gpuAMG and several cores need FoamWin win.17."
           }
         >
@@ -278,6 +278,7 @@ export default function RunCard({ step }: { step: GuidedStep }) {
       {!isCase && <RelaxationOptions settings={settings} disabled={active || action.busy} />}
       {!isCase && <MonitorQuick energy={settings?.params.energy === true} disabled={active || action.busy} />}
       {!isCase && <RunStart settings={settings} disabled={active || action.busy} className="guided-field" />}
+      {!isCase && <RunElsewhere />}
       <div className="guided-actions">
         <Button
           variant={stopping ? "default" : "primary"}
@@ -312,6 +313,7 @@ export default function RunCard({ step }: { step: GuidedStep }) {
           <span style={{ width: `${Math.round((fraction ?? 0) * 100)}%` }} />
         </div>
       )}
+      {coarse !== "" && <Note data-ws="guided-run-coarse">{coarse}</Note>}
       {pace !== null && (
         <Note tip={pace.tip} data-ws="guided-run-pace">
           {pace.text}

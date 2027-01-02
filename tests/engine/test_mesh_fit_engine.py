@@ -8,34 +8,52 @@ from __future__ import annotations
 
 import re
 import subprocess
+import time
 from pathlib import Path
 from typing import Any
 
-import numpy as np
 import pytest
 
 pytestmark = [pytest.mark.engine, pytest.mark.slow]
 
 
 def openfoam_says(job: Path) -> dict[str, float]:
-    """The pipe wall's y+ and the shear stress on it, by OpenFOAM's own function objects."""
+    """The pipe wall's mean y+ and shear stress along the pipe, by OpenFOAM's own functions."""
     from stokes_agent.engine_env import resolve_engine, resolve_utility
 
     env = resolve_engine()
     program = resolve_utility(env, "foamPostProcess")
     assert program is not None
     out = {}
-    for name in ("yPlus", "wallShearStress"):
-        argv = [program, "-solver", "incompressibleFluid", "-func", name, "-latestTime"]
+    for name in ("yPlus", "wallShearStress", "patchAverage(patch=unassigned,wallShearStress)"):
+        solver = [] if "patch" in name else ["-solver", "incompressibleFluid"]
+        argv = [program, *solver, "-func", name, "-latestTime"]
         done = subprocess.run(
             argv, cwd=job, env=dict(env.env), capture_output=True, text=True, check=False
         )
         out[name] = done.stdout + done.stderr
     y_plus = re.search(r"unassigned y\+ : .* average = (\S+)", out["yPlus"])
-    stress = re.search(r"min/max\(unassigned\) = \((.*?)\), \((.*?)\)", out["wallShearStress"])
+    stress = re.search(r"wallShearStress = \((.*?)\)", out[name])
     assert y_plus is not None and stress is not None, str(out)[-1500:]
-    low, high = (np.array(s.split(), dtype=float) for s in stress.groups())
-    return {"y_plus": float(y_plus[1]), "stress": float(max(abs(low[2]), abs(high[2])))}
+    return {"y_plus": float(y_plus[1]), "stress": abs(float(stress[1].split()[2]))}
+
+
+def mean_stress(session: Any) -> float:  # Any: a Session
+    """The mean over the wall; the fields may still be on their way when the run has ended."""
+    from stokes.errors import StokesError
+
+    for left in range(60, -1, -1):
+        try:
+            found = session.execute(
+                "results.surface_integrals", surfaces=["unassigned"], field="wallShearStress_mag"
+            )
+        except StokesError:
+            if left == 0:
+                raise
+            time.sleep(1.0)
+        else:
+            return float(found["net"]["area_avg"])
+    raise AssertionError
 
 
 @pytest.mark.parametrize(("mesher", "target"), [("cfmesh", 40.0), ("filled", 2.0)])
@@ -95,14 +113,12 @@ def test_one_round_brings_y_plus_to_the_target(
         (wall,) = fitted["walls"]
         seen.append(wall)
         theirs = openfoam_says(tmp_path / "agent" / "jobs" / str(run["job"]))
-        found = session.execute(
-            "results.extrema", surfaces=["unassigned"], field="wallShearStress_mag"
-        )
-        stress = found["max"]["value"]
+        stress = mean_stress(session)
         print(f"{mesher}: y+ mean {wall['y_plus_mean']}, high {wall['y_plus_high']}", end=" ")
         print(f"(OpenFOAM's mean {theirs['y_plus']:.2f}), stress {stress:.4f}", end=" ")
         print(f"(OpenFOAM's {theirs['stress']:.4f}), next {wall['first_height'] * 1e6:.1f} um")
-        # OpenFOAM's y+ goes by the turbulence energy on a wall function, ours by the stress
+        # OpenFOAM's y+ goes by the turbulence energy on a wall function, ours by the stress. The
+        # mean, because ours is at the points and the highest face stands alone behind the inlet
         assert stress == pytest.approx(theirs["stress"], rel=0.05)
     key = "y_plus_high" if target < 5 else "y_plus_mean"
     first, second = (abs(w[key] / target - 1.0) for w in seen)

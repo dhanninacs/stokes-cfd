@@ -510,6 +510,7 @@ class ExternalCaseExecutor(FoamRunExecutor):
             label=run.id,
             profile=PROFILE,
             timeout=300.0,
+            reconnect=getattr(runner, "reconnect", None),
         )
         job = str(created["job"])
         self._store.bind_job(run.id, job)

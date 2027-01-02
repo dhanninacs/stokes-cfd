@@ -62,6 +62,7 @@ STEP_TO_TASKS: dict[str, tuple[str, ...]] = {
     "fillVolume": ("volume",),
     "convertCells": ("volume",),
     "improveMesh": ("volume",),
+    "numberCells": ("volume",),
     # ADR-0043: Gmsh, its conversion and the patch types it needs set.
     "gmsh": ("volume",),
     "gmshToFoam": ("volume",),

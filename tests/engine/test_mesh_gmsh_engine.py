@@ -153,3 +153,74 @@ def test_layers_thicker_than_the_corner_allows_fail_with_the_reason(
     message = str(node.params.get("error") or status.get("error") or "")
     assert "fold into each other at a sharp inside corner" in message, (status, node.params)
     print(f"\ngmsh duct default layers: failed as measured in {seconds:.1f} s: {message}")
+
+
+def _round_body(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str) -> tuple[Any, str]:
+    """A 1 m ball in a 6 x 4 x 4 m tunnel, whole or cut in half by a symmetry plane, or the space
+    between two round pipes; the session and the part."""
+    monkeypatch.setenv("STOKES_AGENT_HOME", str(tmp_path / "agent"))
+    monkeypatch.setenv("STOKES_HOME", str(tmp_path / "home"))
+    from stokes.api import Session
+
+    session = Session()
+    session.execute("project.new", path=str(tmp_path / f"{where}.stokes"), name=where)
+    origin = ["0 [m]", "0 [m]", "0 [m]"]
+    if where == "ring":
+        outside = {"radius": "1 [m]", "depth": "3 [m]", "origin": origin}
+        inside = {**outside, "radius": "0.5 [m]", "combine": "cut"}
+        features = [
+            {"name": "outside", "type": "cylinder", "params": outside},
+            {"name": "inside", "type": "cylinder", "params": inside},
+        ]
+        ends = {"z_min": "velocity_inlet", "z_max": "pressure_outlet"}
+    else:
+        middle = ["0 [m]", "2 [m]" if where == "half" else "0 [m]", "-2 [m]"]
+        box = {"width": "6 [m]", "height": "4 [m]", "depth": "4 [m]", "origin": middle}
+        ball = {"radius": "0.5 [m]", "origin": origin, "combine": "cut"}
+        features = [
+            {"name": "tunnel", "type": "box", "params": box},
+            {"name": "ball", "type": "sphere", "params": ball},
+        ]
+        ends = {"x_min": "velocity_inlet", "x_max": "pressure_outlet"}
+        ends |= dict.fromkeys(("y_min", "y_max", "z_min", "z_max"), "symmetry")
+    part = str(session.execute("cad.build", features=features)["bodies"][-1]["id"])
+    session.execute("geometry.surface_detail", nodes=[part], detail="fine")
+    taken: set[int] = set()
+    for side, kind in ends.items():
+        found = session.execute("geometry.faces", part=part, where={"at": side})["members"]
+        session.execute("boundary.assign", target=found, kind=kind, name=side)
+        taken |= {int(f) for m in found for f in m["faces"]}
+    every = session.execute("geometry.faces", part=part)["members"]
+    rest = [{**m, "faces": [f for f in m["faces"] if int(f) not in taken]} for m in every]
+    session.execute("boundary.assign", target=rest, kind="wall", name="body")
+    return session, part
+
+
+@pytest.mark.parametrize("where", ["tunnel", "half", "ring"])
+def test_layers_on_a_body_whose_openings_do_not_end_on_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    """Openings no layers end on are left alone (#104), and one may have a hole: a symmetry plane
+    with half a ball on it, the ring between two pipes."""
+    session, part = _round_body(tmp_path, monkeypatch, where)
+    wall = next(
+        n for n in session.require_project().nodes() if n.type == "boundary" and n.name == "body"
+    )
+    session.execute("parameter.set", node=wall.id, name="mesh_size", value="0.1 [m]")
+    values = {"domain": "part", "domain_part": part, "base_size": "0.5 [m]", "layers": 3}
+    session.execute("mesh.configure", mesher="gmsh", values=values)
+    session.execute("mesh.generate", wait=True, force=True)
+    status = session.execute("mesh.status")
+    assert status["state"] == "done", status
+    node = session.require_project().find(status["path"])
+    assert node is not None
+    quality, job = node.params["quality"], tmp_path / "agent" / "jobs" / str(node.params["job"])
+    text = (job / "constant/polyMesh/boundary").read_text()
+    rest = text[text.index("body") :]
+    faces = int(rest[rest.index("nFaces") :].split()[1].rstrip(";"))
+    print(f"\ngmsh {where}: {node.params['cells']} cells, {quality}")
+    assert quality["failed_checks"] == 0, quality
+    # Gmsh leaves triangles of one degree half-way along the inner pipe, and a cell at 87 degrees
+    # on them: a warning, and not at the openings this is about.
+    assert node.params["ok"] is True or where == "ring", quality
+    assert quality["cell_types"]["prism"] == 3 * faces > 0

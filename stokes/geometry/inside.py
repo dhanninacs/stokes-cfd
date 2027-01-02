@@ -42,6 +42,9 @@ COARSE_LATTICE = 4
 #: Up to this many triangles `deepest_point` measures the distance to each one.
 DEEP_TRIANGLES = 20_000
 
+#: A point nearer to the surface than this share of the box's diagonal is looked at again.
+NEAR_SURFACE = 0.01
+
 #: Beyond this many triangles the ray test is the cost that matters, so the lattice is walked in
 #: this order of magnitude and a big mesh is sampled rather than exhausted. Measured need, not a
 #: guess: the demo parts are a few thousand triangles and the flange case is tens of thousands.
@@ -295,7 +298,7 @@ def inside_point_or_coarse(
     """
     found = inside_point(vertices, faces, bbox, outside=outside, lattice=LATTICE)
     if found.found:
-        return found
+        return _off_the_surface(vertices, faces, bbox, found, outside=outside)
     coarse = inside_point(vertices, faces, bbox, outside=outside, lattice=COARSE_LATTICE)
     if coarse.found:
         return InsideResult(
@@ -304,7 +307,49 @@ def inside_point_or_coarse(
             clearance=coarse.clearance,
             coarse=True,
         )
-    return InsideResult(point=None, tested=found.tested + coarse.tested)
+    tested = found.tested + coarse.tested
+    if not outside:
+        # A caller's box may be grown by whole cells, and no row of its lattice then falls in a part
+        # much thinner than they are (a 0.2 m slab in 1 m cells). What the part and the box
+        # have in common has to hold one.
+        import numpy as np
+
+        corners = np.asarray(vertices, dtype=float)[np.asarray(faces, dtype=int).reshape(-1)]
+        low = np.maximum(corners.min(axis=0, initial=np.inf), bbox[:3])
+        high = np.minimum(corners.max(axis=0, initial=-np.inf), bbox[3:])
+        if (low < high).all():
+            own = (*(float(v) for v in low), *(float(v) for v in high))
+            within = inside_point(vertices, faces, own)  # type: ignore[arg-type]  # six floats
+            return InsideResult(within.point, tested + within.tested, within.clearance)
+    return InsideResult(point=None, tested=tested)
+
+
+def _off_the_surface(
+    vertices: object,
+    faces: object,
+    bbox: tuple[float, float, float, float, float, float],
+    found: InsideResult,
+    *,
+    outside: bool,
+) -> InsideResult:
+    """``found``, or a point further in where it lies on the surface or next to it.
+
+    The lattice is inset from ``bbox``, and a caller may give a box grown past the part: then a
+    row of it can lie in one of the part's own faces. The rays count such a point as inside, and
+    on a face of two large triangles their centres are far off, so it ranked first. snappyHexMesh
+    filled the inside of a ball in a tunnel from a point in the inlet (2027-01-01).
+    """
+    import numpy as np
+
+    assert found.point is not None
+    tris = np.asarray(vertices, dtype=float)[np.asarray(faces, dtype=int).reshape(-1, 3)]
+    low, high = np.asarray(bbox[:3], dtype=float), np.asarray(bbox[3:], dtype=float)
+    depth = _depth(tris, found.point)
+    if depth >= NEAR_SURFACE * float(np.linalg.norm(high - low)):
+        return found
+    lattice = LATTICE if len(tris) <= DEEP_TRIANGLES else COARSE_LATTICE
+    deeper = inside_point(vertices, faces, bbox, outside=outside, lattice=lattice, to_surface=True)
+    return deeper if deeper.found and deeper.clearance > depth else found
 
 
 #: A triangle over more squares than this each way is handled by itself in `Columns`: below it,

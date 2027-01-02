@@ -16,7 +16,13 @@ from unittest import mock
 import pytest
 
 from stokes.run.ssh import SshError, host_key_fingerprint, trust_host
-from stokes.run.ssh_hosts import HostError, SshHost, known_hosts_path, strict_options
+from stokes.run.ssh_hosts import (
+    HostError,
+    SshHost,
+    known_hosts_path,
+    ssh_program,
+    strict_options,
+)
 
 #: Where the throwaway key and our own `known_hosts` live, made by the engine fixture.
 TEST_DIR = Path.home() / ".stokes-test-ssh"
@@ -115,6 +121,19 @@ def test_a_state_folder_with_WHITESPACE_is_ALLOWED_and_quoted() -> None:
     assert option.endswith('"'), option
     # **And it is the option `strict_options` actually passes**, not a helper nothing calls.
     assert option in strict_options(known_hosts_path(spaced), None)
+
+
+def test_a_state_folder_WITHOUT_whitespace_is_passed_unquoted() -> None:
+    """**Quoted only when it must be** (ADR-0062, the SSH run). On Windows a word without a space
+    reaches ssh bare with its quotes escaped, and Git for Windows' ssh read that as unbalanced
+    quotes: every login failed with "command-line line 0: invalid quotes"."""
+    from stokes.run.ssh_hosts import known_hosts_option
+
+    plain = known_hosts_path(Path("/srv/stokes/state"))
+    option = known_hosts_option(plain)
+    assert option == f"UserKnownHostsFile={plain}", option
+    assert '"' not in option
+    assert option in strict_options(plain, None)
 
 
 def test_an_ordinary_state_folder_is_kept() -> None:
@@ -688,7 +707,7 @@ def test_a_ssh_that_binds_LATE_is_not_accepted_early(tmp_path: Path) -> None:
     real_popen = _subprocess.Popen
 
     def patched(argv: list[str], **kwargs: object) -> object:
-        swapped = [str(stand_in) if arg == "ssh" else arg for arg in argv]
+        swapped = [str(stand_in) if arg == ssh_program() else arg for arg in argv]
         return real_popen(swapped, **kwargs)  # type: ignore[arg-type]
 
     _subprocess.Popen = patched  # type: ignore[assignment]

@@ -34,7 +34,7 @@
   },
   {
    "aliases": [],
-   "description": "Assign a condition kind and its values to a tag, a boundary, a plain-group boundary from\nbefore typed ones, or picked faces, as one undo step: makes the tags group, the tag, the\nregion (with its tag and boundaries group) and the boundary when missing, and gives the tag\nthe kind's colour unless color is given. A second assign on a tag that has a boundary\nchanges that boundary.",
+   "description": "Assign a condition kind and its values to a tag, a boundary, a plain-group boundary from\nbefore typed ones, or picked faces, as one undo step: makes the tags group, the tag, the\nregion (with its tag and boundaries group) and the boundary when missing, and gives the tag\nthe kind's colour unless color is given. Faces that are exactly those of a boundary tag without\na condition are that tag. A second assign on a tag that has a boundary changes that\nboundary.",
    "feature": null,
    "human_only": false,
    "input_schema": {
@@ -1743,11 +1743,11 @@
       "type": "string"
      },
      "path": {
-      "description": "A geometry file: STEP (.step/.stp), IGES (.iges/.igs), BREP (.brep/.brp) or a mesh-only format (STL .stl, OBJ .obj, 3MF .3mf), or an Ansys Fluent volume mesh (.msh; then mesh.use_zones runs on its own cells).",
+      "description": "A geometry file: STEP (.step/.stp), IGES (.iges/.igs), BREP (.brep/.brp) or a mesh-only format (STL .stl, OBJ .obj, 3MF .3mf), or a volume mesh: Ansys Fluent (.msh), Nastran (.nas, .bdf) or CGNS (.cgns); then mesh.use_zones runs on its own cells.",
       "type": "string"
      },
      "units": {
-      "description": "The length unit, for a format the file does not declare (BREP, STL, OBJ; default mm; Fluent, default m). STEP, IGES and 3MF files declare their own units and refuse it.",
+      "description": "The length unit, for a format the file does not declare (BREP, STL, OBJ, Nastran; default mm; Fluent, default m; CGNS, default what the file says, else m). STEP, IGES and 3MF files declare their own units and refuse it.",
       "type": "string"
      },
      "wait": {
@@ -2132,6 +2132,33 @@
   },
   {
    "aliases": [],
+   "description": "Is this host ready to mesh and solve? Every step of the host contract, and what is missing.\n\nThe reply has ``ready`` (an agent answers and has OpenFOAM 14), ``gpu_ready`` (also a GPU and\ngpuSimpleFoam), ``checks`` (each step: ok, missing, action, info or skipped, with a fix),\n``missing`` (only what needs doing), the host key's ``fingerprint`` and whether it is\n``trusted``, the ``agent`` (version, protocol, supervised), ``attached`` (whether the agent\nwas already running when this connected), ``solvers``, ``engines`` and ``gpus``.\n\n**It never trusts a host.** For an untrusted one it reports the fingerprint to compare with\nwhat the machine's owner gives; the person confirms it, then ``host.trust``. Do not pass the\nfingerprint from this reply to ``host.trust`` unconfirmed.",
+   "feature": null,
+   "human_only": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "connect": {
+      "default": true,
+      "description": "Ask the agent what it has. On a host with no agent running this starts one (it exits when idle); false stops before that.",
+      "type": "boolean"
+     },
+     "host": {
+      "default": "local",
+      "description": "The host.",
+      "type": "string"
+     }
+    },
+    "required": [],
+    "type": "object"
+   },
+   "mutates": false,
+   "name": "host.check",
+   "primary": false,
+   "requires_project": false
+  },
+  {
+   "aliases": [],
    "description": "The host's key as `SHA256:…`, **for a person to compare** before trusting it.\n\n**Shown, never trusted.** The value is what a user checks against what whoever runs the machine\ntold them; a client that fetched this and confirmed on the user's behalf would be trusting the\nnetwork, which is exactly what the confirmation exists to avoid.",
    "feature": null,
    "human_only": false,
@@ -2210,6 +2237,22 @@
    },
    "mutates": false,
    "name": "host.foamwin_install",
+   "primary": false,
+   "requires_project": false
+  },
+  {
+   "aliases": [],
+   "description": "Make the key pair Stokes logs in to hosts with, if there is none, and return the public half.\n\nOne ed25519 pair in the Stokes folder on this computer, never replaced once it exists. The\nreply has ``public_key`` (the line to add to ``~/.ssh/authorized_keys`` on a host), its\n``fingerprint``, ``key`` (the private key's path, to give ``host.add``) and ``created``. The\nprivate key itself is never returned, logged or copied.",
+   "feature": null,
+   "human_only": true,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {},
+    "required": [],
+    "type": "object"
+   },
+   "mutates": false,
+   "name": "host.keygen",
    "primary": false,
    "requires_project": false
   },
@@ -2314,6 +2357,32 @@
    },
    "mutates": true,
    "name": "host.trust",
+   "primary": false,
+   "requires_project": false
+  },
+  {
+   "aliases": [],
+   "description": "What a host has been used for: wall time and GPU time of the jobs that ended there.\n\nThe agent keeps one line per finished job, which outlives the job itself. The reply is the\nagent's summary (totals, seconds per program, the most recent jobs) and ``gpus_held``, the cards\nheld by running jobs now. It is what an hourly-billed machine's cost is checked against.\n\nRead only: it asks the agent and changes nothing. An agent older than ADR-0062 M7 has no\nrecord, which is ``host.usage_unsupported``.",
+   "feature": null,
+   "human_only": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "host": {
+      "default": "local",
+      "description": "The host.",
+      "type": "string"
+     },
+     "since": {
+      "description": "Only jobs that ended after this time, in seconds since the epoch. Empty for everything the host has recorded.",
+      "type": "number"
+     }
+    },
+    "required": [],
+    "type": "object"
+   },
+   "mutates": false,
+   "name": "host.usage",
    "primary": false,
    "requires_project": false
   },
@@ -3258,14 +3327,18 @@
   },
   {
    "aliases": [],
-   "description": "Refine the mesh where a finished run's field changes most from cell to cell.\n\nSets one refinement named from_solution, or points the one there at the newer run; cells\nrefined before stay so. Answers `next`: mesh again, then solve again from that run. Repeat until\nthe numbers you care about stop moving. Needs a cfMesh type with StokesMesh, and one body.",
+   "description": "Refine the mesh where a finished run's field changes most from cell to cell.\n\nSets one refinement named from_solution, or points the one there at the newer run; cells\nrefined before stay so. Answers `next`: mesh again, then solve again from that run. Repeat until\nthe numbers you care about stop moving, or let mesh.adapt_rounds do that. Needs a cfMesh type\nwith StokesMesh, and one body.",
    "feature": null,
    "human_only": false,
    "input_schema": {
     "additionalProperties": false,
     "properties": {
+     "coarsen": {
+      "description": "Cells an earlier round made small and that are not needed any more may grow again. Default: as the refinement has it, at first no.",
+      "type": "boolean"
+     },
      "field": {
-      "description": "The field to follow: U (default), T, p, k, or another the run wrote.",
+      "description": "What to follow: wakes (shear layers and wakes, by the total pressure), shocks (by the Mach number), heat, free_surface; or a field the run wrote: U (default), T, p, k; or eddies: cells fine enough for an LES, from a steady run (results.les_check).",
       "type": "string"
      },
      "run": {
@@ -3285,6 +3358,186 @@
    },
    "mutates": true,
    "name": "mesh.adapt",
+   "primary": false,
+   "requires_project": true
+  },
+  {
+   "aliases": [],
+   "description": "Stop the rounds: the mesh or run under way is cancelled. mesh.adapt_resume goes on.",
+   "feature": null,
+   "human_only": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {},
+    "required": [],
+    "type": "object"
+   },
+   "mutates": false,
+   "name": "mesh.adapt_cancel",
+   "primary": false,
+   "requires_project": true
+  },
+  {
+   "aliases": [],
+   "description": "Delete rounds with their meshes and runs; what mesh.adapt_use took over stays.",
+   "feature": null,
+   "human_only": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "adaptation": {
+      "description": "The id of the rounds.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "adaptation"
+    ],
+    "type": "object"
+   },
+   "mutates": false,
+   "name": "mesh.adapt_remove",
+   "primary": false,
+   "requires_project": true
+  },
+  {
+   "aliases": [],
+   "description": "Where mesh.adapt_rounds is, or how it ended: each round's cells, numbers and how far they\nmoved, and the `verdict` in words. `state` is `none` when nothing was refined in rounds yet.",
+   "feature": null,
+   "human_only": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "adaptation": {
+      "description": "The id; default: the newest.",
+      "type": "string"
+     }
+    },
+    "required": [],
+    "type": "object"
+   },
+   "mutates": false,
+   "name": "mesh.adapt_result",
+   "primary": false,
+   "requires_project": true
+  },
+  {
+   "aliases": [],
+   "description": "Go on with rounds that were cancelled, cut off or failed, from the round they were in; or,\nwith more `rounds` or `max_cells` allowed, with ones that ended there before they settled.",
+   "feature": null,
+   "human_only": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "adaptation": {
+      "description": "The id; default: the newest.",
+      "type": "string"
+     },
+     "max_cells": {
+      "description": "Allow this many cells now.",
+      "type": "integer"
+     },
+     "rounds": {
+      "description": "Allow this many now: 2 to 8.",
+      "type": "integer"
+     },
+     "wait": {
+      "default": false,
+      "description": "Return when it has finished (not allowed on the server thread).",
+      "type": "boolean"
+     }
+    },
+    "required": [],
+    "type": "object"
+   },
+   "mutates": false,
+   "name": "mesh.adapt_resume",
+   "primary": false,
+   "requires_project": true
+  },
+  {
+   "aliases": [],
+   "description": "Mesh, solve, refine where the run says so, and again, until the answer stands still.\n\nThe rounds are made on a copy, so the project stays as it is and can be edited meanwhile; each\nstarts from the run before it. Start from a coarse mesh: that is what makes this cheaper than\none fine mesh. `mesh_rounds.progress` and `mesh_rounds.finished` are the events, and\nmesh.adapt_result has the rounds and the verdict. mesh.adapt_use then takes the last round over.\nNeeds what mesh.adapt needs, and a project that has been saved.",
+   "feature": null,
+   "human_only": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "coarsen": {
+      "default": true,
+      "description": "Cells made small in an earlier round and not needed any more grow again.",
+      "type": "boolean"
+     },
+     "field": {
+      "default": "U",
+      "description": "What to follow, as mesh.adapt has it: wakes, shocks, heat, free_surface, or a field such as U.",
+      "type": "string"
+     },
+     "max_cells": {
+      "description": "A mesh of more cells is not solved, and ends the rounds. Default: the limit in the mesh settings.",
+      "type": "integer"
+     },
+     "outputs": {
+      "description": "The numbers to watch, as mesh.study_result names them (pressure_drop, outlet_temperature, heat, flow_split.<outlet>, surface_1). Default: the pressure drops, the flow splits and the surface outputs; the heat too when heat is followed.",
+      "type": "array"
+     },
+     "rounds": {
+      "default": 5,
+      "description": "The most meshes to make, the first one included: 2 to 8.",
+      "type": "integer"
+     },
+     "share": {
+      "description": "As mesh.adapt has it.",
+      "type": "number"
+     },
+     "smallest": {
+      "description": "As mesh.adapt has it."
+     },
+     "surfaces": {
+      "description": "Extra numbers to watch: [{surface, quantity, field?, plane?}], as mesh.study_create takes them.",
+      "type": "array"
+     },
+     "tolerance": {
+      "default": 0.01,
+      "description": "Stop when every number watched moves by less than this part of it from one round to the next: 0.0001 to 0.2.",
+      "type": "number"
+     },
+     "wait": {
+      "default": false,
+      "description": "Return when it has finished (not allowed on the server thread).",
+      "type": "boolean"
+     }
+    },
+    "required": [],
+    "type": "object"
+   },
+   "mutates": false,
+   "name": "mesh.adapt_rounds",
+   "primary": false,
+   "requires_project": true
+  },
+  {
+   "aliases": [],
+   "description": "Take the last good round over into the project. Its finished run is then among the project's\nruns, and one refinement, from_solution, makes the same mesh at the next mesh.generate. One undo\nstep for the refinement; the runs stay.",
+   "feature": null,
+   "human_only": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "adaptation": {
+      "description": "The id; default: the newest.",
+      "type": "string"
+     },
+     "values": {
+      "description": "Filled in for the journal.",
+      "type": "object"
+     }
+    },
+    "required": [],
+    "type": "object"
+   },
+   "mutates": true,
+   "name": "mesh.adapt_use",
    "primary": false,
    "requires_project": true
   },
@@ -3573,6 +3826,83 @@
    },
    "mutates": true,
    "name": "mesh.edit_remove",
+   "primary": false,
+   "requires_project": true
+  },
+  {
+   "aliases": [],
+   "description": "The mesher's own dictionary as it will be written, and the entries set in it by hand.\n\nEach row is `{path, kind: entry | block | directive, text}`; one set by hand has `set: true`\nand, where the settings write that word too, `original`. `entries` has every entry of the\nproject, with `used: false` for one that the chosen mesher's files do not take.",
+   "feature": null,
+   "human_only": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "file": {
+      "description": "Which dictionary, such as meshDict; default: the chosen mesher's main one.",
+      "type": "string"
+     }
+    },
+    "required": [],
+    "type": "object"
+   },
+   "mutates": false,
+   "name": "mesh.entries",
+   "primary": false,
+   "requires_project": true
+  },
+  {
+   "aliases": [],
+   "description": "Take back entries set by hand, as one undo step: one, a file's, or all without arguments.",
+   "feature": null,
+   "human_only": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "file": {
+      "description": "Which dictionary, such as meshDict; default: every one.",
+      "type": "string"
+     },
+     "path": {
+      "description": "The entry; default: all of the file's.",
+      "type": "array"
+     }
+    },
+    "required": [],
+    "type": "object"
+   },
+   "mutates": true,
+   "name": "mesh.entry_reset",
+   "primary": false,
+   "requires_project": true
+  },
+  {
+   "aliases": [],
+   "description": "Set one word of the mesher's own dictionary, for what has no setting. One undo step.\n\nLook in mesh.settings first: a setting is checked and explained, this is not. It wins over the\nsetting that writes the same word, and setting it again replaces it. `text` is what the file\nwill say; `original` what it said. While the case cannot be written (`not_tried` says why), only\nthe value's form is checked. Mesh again to see what it did.",
+   "feature": null,
+   "human_only": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "file": {
+      "description": "Which dictionary, such as meshDict; default: the chosen mesher's main one.",
+      "type": "string"
+     },
+     "path": {
+      "description": "The keys down to it: [\"boundaryLayers\", \"nLayers\"].",
+      "type": "array"
+     },
+     "value": {
+      "description": "A number, boolean, word, list, or {tokens: [...]} for several side by side. Lengths in metres, as the file has them."
+     }
+    },
+    "required": [
+     "path",
+     "value"
+    ],
+    "type": "object"
+   },
+   "mutates": true,
+   "name": "mesh.entry_set",
    "primary": false,
    "requires_project": true
   },
@@ -3879,7 +4209,7 @@
   },
   {
    "aliases": [],
-   "description": "Ask for smaller cells inside a volume, or within a distance of a boundary's faces.\n\nWhatever is left out is placed on the part: a volume in its middle, at `centre`, or on the faces\npicked in `at`, covering part of it; a near-face region two base cells deep. Both start at half\nthe base size. One undo step.\nThe cfMesh types make every shape, snappyHexMesh all but taper, slab, edges and\nsolution, Gmsh only\n`near`, blockMesh none; the precheck and Generate name a region the chosen mesher cannot make.",
+   "description": "Ask for smaller cells inside a volume, or within a distance of a boundary's faces.\n\nWhatever is left out is placed on the part: a volume in its middle, at `centre`, or on the faces\npicked in `at`, covering part of it; a near-face region two base cells deep. Both start at half\nthe base size. One undo step. `wake` with the body's boundary as `tag` is the one for the flow\nbehind a car, a building or a cylinder: it follows the body and the inlet's direction.\nThe cfMesh types make every shape, snappyHexMesh all but taper, slab, edges and\nsolution, Gmsh only\n`near`, blockMesh none; the precheck and Generate name a region the chosen mesher cannot make.",
    "feature": null,
    "human_only": false,
    "input_schema": {
@@ -3904,18 +4234,26 @@
       "description": "Volume centre: three lengths.",
       "type": "array"
      },
+     "coarsen": {
+      "description": "Solution: small cells no longer needed may grow again.",
+      "type": "boolean"
+     },
+     "direction": {
+      "description": "Wake: the way the flow goes, [1, 0, 0]; left out, as the inlet blows.",
+      "type": "array"
+     },
      "distance": {
       "description": "Near, slab: how far it reaches."
      },
      "end_size": {
-      "description": "Edges: the cell size at an edge's ends."
+      "description": "Edges: the cell size at an edge's ends. Wake: at its far end."
      },
      "far_size": {
       "description": "Taper: size at its high end.",
       "type": "array"
      },
      "field": {
-      "description": "Solution: its field, such as T.",
+      "description": "Solution: its field, such as T, or wakes, shocks, heat, free_surface.",
       "type": "string"
      },
      "inner_radius": {
@@ -3923,6 +4261,10 @@
      },
      "length": {
       "description": "Cylinder: length along its axis."
+     },
+     "lengths": {
+      "description": "Wake: how many body widths it reaches behind the body. Default 5.",
+      "type": "number"
      },
      "name": {
       "description": "Its name; default: its shape.",
@@ -3948,7 +4290,7 @@
       "type": "string"
      },
      "shape": {
-      "description": "One of box, sphere, cylinder, near, taper, body, slab, edges, solution, directional.",
+      "description": "One of box, sphere, cylinder, near, taper, body, slab, edges, solution, directional, wake.",
       "type": "string"
      },
      "share": {
@@ -3959,8 +4301,12 @@
       "description": "Box: its three edge lengths.",
       "type": "array"
      },
+     "spread": {
+      "description": "Wake: how much it widens on each side per length. Default 0.1.",
+      "type": "number"
+     },
      "tag": {
-      "description": "Near: the boundary's tag (id or name).",
+      "description": "Near, edges: the boundary (id or name). Wake: the body's boundary.",
       "type": "string"
      }
     },
@@ -4036,18 +4382,26 @@
       "description": "Volume centre: three lengths.",
       "type": "array"
      },
+     "coarsen": {
+      "description": "Solution: small cells no longer needed may grow again.",
+      "type": "boolean"
+     },
+     "direction": {
+      "description": "Wake: the way the flow goes, [1, 0, 0]; left out, as the inlet blows.",
+      "type": "array"
+     },
      "distance": {
       "description": "Near, slab: how far it reaches."
      },
      "end_size": {
-      "description": "Edges: the cell size at an edge's ends."
+      "description": "Edges: the cell size at an edge's ends. Wake: at its far end."
      },
      "far_size": {
       "description": "Taper: size at its high end.",
       "type": "array"
      },
      "field": {
-      "description": "Solution: its field, such as T.",
+      "description": "Solution: its field, such as T, or wakes, shocks, heat, free_surface.",
       "type": "string"
      },
      "inner_radius": {
@@ -4055,6 +4409,10 @@
      },
      "length": {
       "description": "Cylinder: length along its axis."
+     },
+     "lengths": {
+      "description": "Wake: how many body widths it reaches behind the body. Default 5.",
+      "type": "number"
      },
      "name": {
       "description": "Rename it.",
@@ -4091,8 +4449,12 @@
       "description": "Box: its three edge lengths.",
       "type": "array"
      },
+     "spread": {
+      "description": "Wake: how much it widens on each side per length. Default 0.1.",
+      "type": "number"
+     },
      "tag": {
-      "description": "Near: the boundary's tag (id or name).",
+      "description": "Near, edges: the boundary (id or name). Wake: the body's boundary.",
       "type": "string"
      }
     },
@@ -4139,7 +4501,7 @@
   },
   {
    "aliases": [],
-   "description": "Every mesh setting: its value, default, choices, what it does, and what it needs beside it.\n\nRead this before changing a mesh by hand; mesh.configure sets them, mesh.try compares several\nat once. Lengths are in metres here; mesh.configure takes '2 [mm]' too. A wall's own layers and\nsizes are on its boundary, and smaller cells in a place are mesh.refine_add.",
+   "description": "Every mesh setting: its value, default, choices, what it does, and what it needs beside it.\n\nRead this before changing a mesh by hand; mesh.configure sets them, mesh.try compares several\nat once. Lengths are in metres here; mesh.configure takes '2 [mm]' too. A wall's own layers and\nsizes are on its boundary, and smaller cells in a place are mesh.refine_add. What has no setting\ncan be set in the mesher's own dictionary with mesh.entry_set; `by_hand` counts those.",
    "feature": null,
    "human_only": false,
    "input_schema": {
@@ -4391,7 +4753,7 @@
       "type": "object"
      },
      "variants": {
-      "description": "Up to 12: [{name, values?, mesher?, scale?, cells?, also?}]. `values` as mesh.configure takes them; `scale` times every cell size, or `cells` for about that many; `also` other calls, [{command, params}], of parameter.set, mesh.refine_*, mesh.edit_* and mesh.body_role.",
+      "description": "Up to 12: [{name, values?, mesher?, scale?, cells?, also?}]. `values` as mesh.configure takes them; `scale` times every cell size, or `cells` for about that many; `also` other calls, [{command, params}], of parameter.set, mesh.refine_*, mesh.edit_*, mesh.entry_* and mesh.body_role.",
       "type": "array"
      },
      "wait": {
@@ -4428,6 +4790,29 @@
    },
    "mutates": false,
    "name": "mesh.try_cancel",
+   "primary": false,
+   "requires_project": true
+  },
+  {
+   "aliases": [],
+   "description": "Delete a trial with its variants' meshes. What mesh.try_use made of it stays in the project.\n`jobs_left` names any the host kept because it could not be reached.",
+   "feature": null,
+   "human_only": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "trial": {
+      "description": "The trial's id.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "trial"
+    ],
+    "type": "object"
+   },
+   "mutates": false,
+   "name": "mesh.try_remove",
    "primary": false,
    "requires_project": true
   },
@@ -4494,7 +4879,7 @@
     "additionalProperties": false,
     "properties": {
      "node": {
-      "description": "The part or group geometry.import made of a Fluent .msh file: id or path.",
+      "description": "The part or group geometry.import made of a mesh file: id or path.",
       "type": "string"
      }
     },
@@ -4763,6 +5148,42 @@
    },
    "mutates": true,
    "name": "monitor.set",
+   "primary": false,
+   "requires_project": true
+  },
+  {
+   "aliases": [],
+   "description": "End a steady run once every watched number has settled, with the residuals, or at its\nresidual target if that comes first: `{on, monitors, made}`, by name.\n\nAll the project's monitors are watched; make one for what you are after first (a force, a\ntemperature). With none, the pressure drop and outlet temperature of each flow are made. One\nundo step. A transient run and an engine that reads monitors after the run refuse it.",
+   "feature": null,
+   "human_only": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "node_ids": {
+      "description": "Reuse ids (journals).",
+      "type": "array"
+     },
+     "on": {
+      "default": true,
+      "description": "False: to the target again.",
+      "type": "boolean"
+     },
+     "tolerance": {
+      "default": 0.002,
+      "description": "Settled: it moved by less than this part of itself (a temperature by a twentieth of it).",
+      "type": "number"
+     },
+     "window": {
+      "default": 50,
+      "description": "The iterations that is held over; the first stop is at twice as many.",
+      "type": "integer"
+     }
+    },
+    "required": [],
+    "type": "object"
+   },
+   "mutates": true,
+   "name": "monitor.settle",
    "primary": false,
    "requires_project": true
   },
@@ -6464,6 +6885,34 @@
   },
   {
    "aliases": [],
+   "description": "Whether a run's mesh is fine enough for an LES, and what would make it so.\n\nAfter a steady run: the share of the volume with 5 or more cells across the large eddies, the\ncells needed for the rest, and the command that refines there. After an LES: the share of the\nturbulent energy it resolved (80 % is the usual aim). ``{run, state: \"ready\", kind, share, mean,\nenough, cells, cells_needed?, reachable?, says, next}``, or ``{run, state: \"reading\"}`` until\n``results.les_ready``. The same as a field: `eddyCells` or `resolvedShare`.",
+   "feature": null,
+   "human_only": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "run": {
+      "description": "The run; default: the newest.",
+      "type": "string"
+     },
+     "smallest": {
+      "description": "The cells needed are counted with none smaller: '0.2 [mm]'. Default: base size / 8."
+     },
+     "wait": {
+      "description": "Read it before answering.",
+      "type": "boolean"
+     }
+    },
+    "required": [],
+    "type": "object"
+   },
+   "mutates": false,
+   "name": "results.les_check",
+   "primary": false,
+   "requires_project": true
+  },
+  {
+   "aliases": [],
    "description": "How high the heavier fluid stands at the time shown, at a point or on a wall.\n\n`{run, fluid, level, depth, levels, bottom, top, at}`, metres: `level` is the height of the\nsurface along the direction against gravity from the origin (null when the line or the wall has\nnone), `depth` the same above the lowest fluid on that line or wall, and `levels` every height\nthe line crosses the surface at (a wave that breaks, a bubble). `at` says `surface`, `full` (all\nof it the heavier fluid) or `dry`. The surface is where the share of the heavier fluid is one\nhalf. Asks the run's host for a plane cut the first time a point is read.",
    "feature": null,
    "human_only": false,
@@ -7403,7 +7852,28 @@
   },
   {
    "aliases": [],
-   "description": "Start a solve of the current mesh, or return the run that already matches.\n\nThe order matters and is the brief's: the settings, then the snapshot (whose `SolveInvalid`\npropagates, because a replay must hit the same refusal), then whether the host can run at\nall, then\nreuse, then the record. With `case`, an imported OpenFOAM case runs instead (`_start_case`).",
+   "description": "Whether a converged steady flow is the one that would be seen, or only one that solves the\nequations: `{run, check, state, whole, worst, message, next}`.\n\n`state` is `unchecked` (`next` is the call that checks it, or null where it cannot be checked),\n`running`, `holds` (the pushed flow came back), `left` (it did not: use `check`'s result, or a\nrun in time where the flow swings), `unclear` or `failed`. `whole` and `worst` say how far the\nvelocity ended from where it was, over the field and in the worst cell, as parts of 1. Worth\nasking of a symmetric shape the flow widens or splits in, above all before a mesh study.",
+   "feature": null,
+   "human_only": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "run": {
+      "description": "The run to judge, or the check made of it; default: the current one.",
+      "type": "string"
+     }
+    },
+    "required": [],
+    "type": "object"
+   },
+   "mutates": false,
+   "name": "run.stability",
+   "primary": false,
+   "requires_project": true
+  },
+  {
+   "aliases": [],
+   "description": "Start a solve of the current mesh, or return the run that already matches.\n\nA steady run ends at its residual target or its last iteration. Where the time costs money, or\nthe target may never be met, `monitor.settle` first ends it once its numbers stand still.\n\nThe order matters and is the brief's: the settings, then the snapshot (whose `SolveInvalid`\npropagates, because a replay must hit the same refusal), then whether the host can run at\nall, then\nreuse, then the record. With `case`, an imported OpenFOAM case runs instead (`_start_case`).",
    "feature": null,
    "human_only": false,
    "input_schema": {
@@ -7423,6 +7893,10 @@
      },
      "mesh_only": {
       "description": "With case: run only the case's mesh steps (Generate in the Mesh step).",
+      "type": "boolean"
+     },
+     "push": {
+      "description": "With start_from, on an unchanged set-up: push that flow out of balance by a tenth of its speed, solve again and see whether it comes back. run.stability has the answer.",
       "type": "boolean"
      },
      "queue": {
@@ -7684,6 +8158,157 @@
    },
    "mutates": false,
    "name": "schema.version",
+   "primary": false,
+   "requires_project": false
+  },
+  {
+   "aliases": [],
+   "description": "Give the machine of Stokes Cloud back now: it is destroyed with the cases on it, and the\ncredit that was held for it and not used is free again.",
+   "feature": null,
+   "human_only": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "force": {
+      "default": false,
+      "description": "End it even while something runs there; that work is lost.",
+      "type": "boolean"
+     }
+    },
+    "required": [],
+    "type": "object"
+   },
+   "mutates": false,
+   "name": "service.end",
+   "primary": false,
+   "requires_project": false
+  },
+  {
+   "aliases": [],
+   "description": "The machines of Stokes Cloud: card, memory, price an hour and country. ``minimum`` is the\nleast a machine costs. ``keep_days`` 0 means that an ended machine takes its results with it.\nStarts nothing.",
+   "feature": null,
+   "human_only": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {},
+    "required": [],
+    "type": "object"
+   },
+   "mutates": false,
+   "name": "service.offers",
+   "primary": false,
+   "requires_project": false
+  },
+  {
+   "aliases": [],
+   "description": "Open a page of Stokes Cloud in the browser. Credit is bought there, never in Stokes.",
+   "feature": null,
+   "human_only": true,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "page": {
+      "description": "account, credit (buy some), results (what was kept of ended machines) or about.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "page"
+    ],
+    "type": "object"
+   },
+   "mutates": false,
+   "name": "service.open",
+   "primary": false,
+   "requires_project": false
+  },
+  {
+   "aliases": [],
+   "description": "Open Stokes Cloud's sign-in page in the browser. Event ``service.changed`` says when it is\ndone. Stokes never sees the password.",
+   "feature": null,
+   "human_only": true,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {},
+    "required": [],
+    "type": "object"
+   },
+   "mutates": false,
+   "name": "service.sign_in",
+   "primary": false,
+   "requires_project": false
+  },
+  {
+   "aliases": [],
+   "description": "Forget the sign-in on this computer and end its right to the account. A machine that is\nthere ends itself when it is idle.",
+   "feature": null,
+   "human_only": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {},
+    "required": [],
+    "type": "object"
+   },
+   "mutates": false,
+   "name": "service.sign_out",
+   "primary": false,
+   "requires_project": false
+  },
+  {
+   "aliases": [],
+   "description": "Start a machine of Stokes Cloud. It becomes a host by itself in some minutes (event\n``service.changed``, state ``ready``). The service ends it when it has been idle, when its hours\nare up, or by ``service.end``, and never charges more than those hours or the offer's minimum.\n**What was not brought back when it ends is lost**, unless the offer has ``keep_days``: set\n``bring_back`` in the solver settings for the whole case. Event ``service.changed`` carries a\n``warning`` when the end is near.",
+   "feature": null,
+   "human_only": true,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "hours": {
+      "description": "0.25 to 6; default 2.",
+      "type": "number"
+     },
+     "idle_minutes": {
+      "description": "End it after this long with nothing running; 1 to 60, default 10.",
+      "type": "number"
+     },
+     "max_price": {
+      "description": "US$ an hour agreed to; a dearer one is refused.",
+      "type": "number"
+     },
+     "offer": {
+      "description": "The offer's id, from service.offers.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "offer",
+     "max_price"
+    ],
+    "type": "object"
+   },
+   "mutates": false,
+   "name": "service.start",
+   "primary": false,
+   "requires_project": false
+  },
+  {
+   "aliases": [],
+   "description": "Stokes Cloud: whether someone is signed in, the credit (US$) and the machine, with its host\nname, state, cost so far and seconds left. A ``ready`` one is used by giving its ``host`` to\n``mesh.generate`` or ``run.start``.",
+   "feature": null,
+   "human_only": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "refresh": {
+      "default": false,
+      "description": "Ask the service for the credit now; without it nothing is sent.",
+      "type": "boolean"
+     }
+    },
+    "required": [],
+    "type": "object"
+   },
+   "mutates": false,
+   "name": "service.status",
    "primary": false,
    "requires_project": false
   },
@@ -8057,7 +8682,7 @@
   },
   {
    "aliases": [],
-   "description": "Every engine this build knows, with whether it can run and why not.\n\n**The unbuilt ones are listed**, so a client shows what is coming rather than a shorter\nmenu with no\nexplanation.\n\n**`missing` is what this computer's probe found absent** among `needs`, so an assistant\npicks an engine the host can run without starting a job to find out. It is None when no\nprobe ran in this session (nothing is contacted here), and says nothing about other hosts:\n`host.probe` asks one of those.",
+   "description": "Every engine this build knows, with whether it can run and why not.\n\n**The unbuilt ones are listed**, so a client shows what is coming rather than a shorter\nmenu with no\nexplanation.\n\n**`missing` is what this computer's probe found absent** among `needs`, so an assistant\npicks an engine the host can run without starting a job to find out. It is None when no\nprobe ran in this session (nothing is contacted here), and says nothing about other hosts:\n`host.check` asks one of those.",
    "feature": null,
    "human_only": false,
    "input_schema": {

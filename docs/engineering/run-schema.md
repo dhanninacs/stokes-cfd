@@ -47,6 +47,7 @@ runs.
 | `converged_on` | array of string | the monitors whose criterion ended the run; empty otherwise |
 | `fluids` | object | `{region: {density, nu, p_ref}}` the run solved, "" for one region: what `results.forces` needs |
 | `two_fluids` | object | a free-surface run's `{heavier, lighter, up}`: the fluids' names and the direction against gravity; `{}` for every other run |
+| `les_check` | object | the last answer of `results.les_check`, with the `smallest` cell size it was asked for, m |
 | `forces` | object | `{time, walls: {name: {pressure, viscous, moment_pressure, moment_viscous, area}}}` about the origin, once `results.forces` has read them |
 | `fields` | array of string | **which fields the run has** (T-216) |
 | `slice` | bool | **whether a slice was cut** (T-216) |
@@ -103,6 +104,7 @@ reproducing the same project state.
 | `run.time_ranges` | `run?` | no | `{run, state}`: `ready`, `computing` (`run.ranges` or `run.ranges_failed` follows) or `none`; `run.fields` then gives each field `all_times: {min, max, p01?, p99?, times}` |
 | `run.monitor` | `run?`, `name` | no | `{run, name, columns, values: {column: [floats]}, units, truncated}`; `units` names the pressure columns given in Pa |
 | `results.forces` | `run?`, `walls?`, `direction?`, `centre?`, `reference_*?`, `wait?` | no | `{run, state: "reading"}`, then (`results.forces_ready` / `results.forces_failed`) `{run, state: "ready", time, walls, total, along?, coefficients?}`: N and N m on each wall |
+| `results.les_check` | `run?`, `smallest?`, `wait?` | no | `{run, state: "reading"}`, then (`results.les_ready` / `results.les_failed`) `{run, state: "ready", kind, time, cells, enough, share, mean, cells_needed?, reachable?, says, next}`; `kind` is `before` (a steady run: cells across the large eddies, enough at 5) or `after` (an LES: resolved share of the turbulent energy, enough at 0.8) |
 | `run.phase_volume` | `run?` | no | two fluids (ADR-0059): `{run, fluid, state, text, initial, volume, left, change, unaccounted, percent, time}`, m³; `state` `waiting` before the first step |
 | `results.liquid_level` | `run?`, `point` or `patch` | no | two fluids: `{run, fluid, level, depth, levels, bottom, top, at}`, m along the direction against gravity; `at` is `surface`, `full` or `dry` |
 

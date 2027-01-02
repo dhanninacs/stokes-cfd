@@ -59,8 +59,9 @@ def _result(store: GeometryStore, node: Node) -> dict[str, Any]:
             "path",
             "string",
             description="A geometry file: STEP (.step/.stp), IGES (.iges/.igs), BREP (.brep/.brp) "
-            "or a mesh-only format (STL .stl, OBJ .obj, 3MF .3mf), or an Ansys Fluent volume mesh "
-            "(.msh; then mesh.use_zones runs on its own cells).",
+            "or a mesh-only format (STL .stl, OBJ .obj, 3MF .3mf), or a volume mesh: Ansys "
+            "Fluent (.msh), Nastran (.nas, .bdf) or CGNS (.cgns); then mesh.use_zones runs on its "
+            "own cells.",
         ),
         ParamDef(
             "name",
@@ -74,8 +75,8 @@ def _result(store: GeometryStore, node: Node) -> dict[str, Any]:
             "string",
             required=False,
             description="The length unit, for a format the file does not declare (BREP, STL, "
-            "OBJ; default mm; Fluent, default m). STEP, IGES and 3MF files declare their own units "
-            "and refuse it.",
+            "OBJ, Nastran; default mm; Fluent, default m; CGNS, default what the file "
+            "says, else m). STEP, IGES and 3MF files declare their own units and refuse it.",
         ),
         ParamDef(
             "wait",

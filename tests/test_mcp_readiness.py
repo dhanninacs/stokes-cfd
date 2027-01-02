@@ -1,4 +1,4 @@
-"""`stokes-mcp` starts with nothing set up and its first reply says what this
+"""Agent-first plan A2: `stokes-mcp` starts with nothing set up and its first reply says what this
 computer can run and what to install (`setup.readiness`)."""
 
 from __future__ import annotations

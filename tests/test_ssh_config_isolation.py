@@ -24,7 +24,7 @@ from pathlib import Path
 import pytest
 
 from stokes.run.ssh import ssh_base
-from stokes.run.ssh_hosts import SshHost, global_known_hosts, strict_options
+from stokes.run.ssh_hosts import SshHost, global_known_hosts, ssh_program, strict_options
 
 MARKER = "PROXYCOMMAND-RAN"
 
@@ -49,7 +49,7 @@ def test_the_option_list_pins_everything_a_config_could_choose() -> None:
     joined = " ".join(options)
     for required in (
         "StrictHostKeyChecking=yes",
-        'UserKnownHostsFile="/tmp/known_hosts"',
+        "UserKnownHostsFile=/tmp/known_hosts",
         "GlobalKnownHostsFile=",
         "ProxyCommand=none",
         "ProxyJump=none",
@@ -78,7 +78,7 @@ def test_no_configuration_file_is_read_at_all() -> None:
     """**`-F none` FIRST**, because "read no configuration file" only means that when it comes
     the other arguments."""
     argv = ssh_base(a_host(Path("/tmp")), None)
-    assert argv[0] == "ssh"
+    assert argv[0] == ssh_program()
     assert argv[1:3] == ["-F", "none"], argv[:4]
 
 

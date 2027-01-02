@@ -44,13 +44,13 @@ def write(snap: FileSnapshot) -> dict[str, str]:
     """The case: the mesh, and what the split reads."""
     import numpy as np
 
-    from stokes.mesh import fluent_file
+    from stokes.mesh import fluent_file, volume_file
     from stokes.mesh.drivers.blockmesh import _control_dict
     from stokes.mesh.drivers.snappy import _region_files
 
     source = Path(snap.source)
     try:
-        ready = fluent_file.bodies(fluent_file.read(source))
+        ready = volume_file.read_bodies(source)
         patches = []
         for patch in snap.patches:
             held = [ready.bodies[body].faces[face].faces for body, face in patch.faces]

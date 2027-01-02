@@ -290,6 +290,13 @@ export async function startRun(): Promise<void> {
   await refreshAfterStart();
 }
 
+/** Push a finished run's flow out of balance and solve it again (`run.stability` says what came of it). A refusal is the caller's to show. */
+export async function checkStability(run: string): Promise<void> {
+  const reply = readRunStart(await useStore.getState().execute(RUN_COMMANDS.start, { start_from: run, push: true }, { silent: true }));
+  if (reply !== null) setRun((live) => noteStart(live, reply));
+  await refreshAfterStart();
+}
+
 /**
  * The runs, chart and log after a start, read AFTER the button is free again.
  *

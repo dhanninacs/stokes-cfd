@@ -453,6 +453,8 @@ class FoamRunParser:
         self._blocks += 1
         self._last_time = self._time
         self._last_residuals = dict(self._residuals)
+        if self._watch is not None:
+            self._watch.saw(self._last_residuals)
         self._last_continuity = dict(self._continuity)
         self._execution_s = execution_s
         block: dict[str, Any] = {

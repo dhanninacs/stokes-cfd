@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import contextlib
 import threading
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from stokes.log import fields, get_logger
@@ -134,6 +135,12 @@ class HostRegistry:
         self._session = session
         self._runners: dict[str, Runner] = {}
         self._records: dict[str, dict[str, Any]] = {}
+        #: What `host.check` last found for each host in this session (ADR-0062, M2). In memory
+        #: only: a check is a fact about now, and a stored one would be believed after it stopped
+        #: being true.
+        self._checks: dict[str, dict[str, Any]] = {}
+        #: Hosts whose jobs are asked about first (`guard_jobs`).
+        self._job_guards: dict[str, Callable[[], None]] = {}
         #: The host file's records, read once. None means "not read yet", which is why an empty
         #: dict and "no file" are different states here.
         self._ssh_cache: dict[str, Any] | None = None
@@ -188,8 +195,59 @@ class HostRegistry:
                 from stokes.run.ssh_runner import SshRunner
 
                 existing = SshRunner(record)
+                existing.before_job = self._job_guards.get(name)
                 self._runners[name] = existing
             return existing
+
+    def guard_jobs(self, name: str, check: Callable[[], None] | None) -> None:
+        """Have ``check`` asked before any job is made on ``name``; it raises to refuse. None
+        removes it. Kept here so a runner built again after a lost connection has it too."""
+        from stokes.run.ssh_runner import SshRunner
+
+        with self._guard:
+            if check is None:
+                self._job_guards.pop(name, None)
+            else:
+                self._job_guards[name] = check
+            existing = self._runners.get(name)
+            if isinstance(existing, SshRunner):
+                existing.before_job = check
+
+    def retry(self, name: str) -> None:
+        """Forget a runner that failed to start, so the next call tries the host again.
+
+        **A failed SSH runner keeps its reason and refuses at once** (`SshRunner.why`), which is
+        right for a redraw and wrong after the user has fixed the cause: trusted the key, installed
+        the agent. `host.check` calls this first, because a check that reported the previous
+        failure would be reporting the past. A runner that is working is left alone, and `local`
+        is never dropped.
+        """
+        if name == "local":
+            return
+        with self._guard:
+            existing = self._runners.get(name)
+            if existing is None or existing.available:
+                return
+            del self._runners[name]
+            self._records.pop(name, None)
+        with contextlib.suppress(Exception):
+            existing.close()
+
+    def remember_check(self, name: str, summary: dict[str, Any]) -> None:
+        """Keep what `host.check` found, to be read without contacting a host."""
+        with self._guard:
+            self._checks[name] = dict(summary)
+
+    def cached_record(self, name: str) -> dict[str, Any] | None:
+        """The probe record ``name`` last gave in this session, or None. Contacts nothing."""
+        with self._guard:
+            return self._records.get(name)
+
+    def checked(self, name: str) -> dict[str, Any] | None:
+        """What `host.check` last found for ``name`` in this session; None when it has not run."""
+        with self._guard:
+            found = self._checks.get(name)
+            return dict(found) if found is not None else None
 
     def host_names(self) -> list[str]:
         """`local` and every host in the file, in a stable order.
@@ -249,6 +307,8 @@ class HostRegistry:
         with self._guard:
             self._ssh_cache = None
             self._wsl_cache = None
+            # A record can change under a name, so what was found for the old one is forgotten.
+            self._checks = {name: found for name, found in self._checks.items() if name == "local"}
             for name in [n for n in self._runners if n != "local"]:
                 runner = self._runners.pop(name)
                 with contextlib.suppress(Exception):

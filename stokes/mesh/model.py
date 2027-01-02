@@ -163,6 +163,7 @@ REFINEMENT_SHAPES: tuple[str, ...] = (
     "edges",
     "solution",
     "directional",
+    "wake",
 )
 REFINEMENT_AXES: tuple[str, ...] = ("x", "y", "z")
 
@@ -204,6 +205,7 @@ def mesh_specs() -> tuple[NodeSpec, ...]:
     from stokes.cores import validate_core_count
     from stokes.hostnames import HOST_NAME_PATTERN
     from stokes.mesh.controls import control_specs
+    from stokes.mesh.entries import validate_entries
     from stokes.model.schema import (
         COLOR_PATTERN,
         NodeSpec,
@@ -291,6 +293,17 @@ def mesh_specs() -> tuple[NodeSpec, ...]:
                 dimension="length",
                 default=0.0,
                 doc="Added on every side of the domain.",
+            ),
+            ParamSpec(
+                "entries",
+                "json",
+                label="Mesher's own entries",
+                default=[],
+                max_bytes=256 * 1024,
+                validate=validate_entries,
+                hidden=True,
+                doc="Words of the mesher's own dictionary set by hand, [{file, path, value}] "
+                "(mesh.entry_set).",
             ),
             ParamSpec(
                 "max_cells",
@@ -596,7 +609,8 @@ def _refinement_spec() -> NodeSpec:
                 "on both sides of it. edges: along the edges of a boundary. "
                 "directional: a box whose cells are made thin along one axis and keep their size "
                 "along the others. "
-                "solution: where a finished run's field changes most from cell to cell.",
+                "solution: where a finished run's field changes most from cell to cell. "
+                "wake: round a boundary's faces and behind them along the flow, widening.",
             ),
             length("cell_size", "Cell size", 0.001, "The cell size wanted there."),
             vector(
@@ -634,7 +648,7 @@ def _refinement_spec() -> NodeSpec:
                 ref_type="tag",
                 default=None,
                 doc="Near: the tag whose faces the cells are refined near. Edges: the tag whose "
-                "edges they are refined along.",
+                "edges they are refined along. Wake: the body's tag.",
             ),
             length(
                 "distance",
@@ -664,7 +678,8 @@ def _refinement_spec() -> NodeSpec:
                 label="Field",
                 default="U",
                 pattern=r"[A-Za-z][A-Za-z0-9_.]{0,63}",
-                doc="Solution: the field whose changes ask for smaller cells: U, T, p, k.",
+                doc="Solution: the field whose changes ask for smaller cells (U, T, p, k), or "
+                "wakes, shocks, heat or free_surface.",
             ),
             ParamSpec(
                 "share",
@@ -674,6 +689,14 @@ def _refinement_spec() -> NodeSpec:
                 validate=validate_number_between("share of the changes", 0.05, 0.95),
                 doc="Solution: the cells that hold this share of all the changes are halved. More "
                 "refines more of the mesh at once.",
+            ),
+            ParamSpec(
+                "coarsen",
+                "bool",
+                label="Let calm cells grow",
+                default=False,
+                doc="Solution: cells an earlier round made small, where the field hardly changes "
+                "now, may grow again.",
             ),
             ParamSpec(
                 "other_tag",
@@ -688,7 +711,33 @@ def _refinement_spec() -> NodeSpec:
                 "Size at the ends",
                 0.0,
                 "Edges: smaller cells at the ends of an "
-                "open edge, growing to the cell size over a quarter of it. 0 is the same.",
+                "open edge, growing to the cell size over a quarter of it. Wake: the cells at its "
+                "far end, growing from the cell size. 0 is the same.",
+            ),
+            ParamSpec(
+                "direction",
+                "vector",
+                label="Flow direction",
+                dimension="dimensionless",
+                default=(1.0, 0.0, 0.0),
+                doc="Wake: the way the flow goes past the body.",
+            ),
+            ParamSpec(
+                "lengths",
+                "number",
+                label="Body widths",
+                default=5.0,
+                validate=validate_number_between("the wake's length in body widths", 0.1, 1000.0),
+                doc="Wake: how far behind the body it reaches, in widths of the body (the smaller "
+                "of its two sizes across the flow; one that fills the part does not count).",
+            ),
+            ParamSpec(
+                "spread",
+                "number",
+                label="Widening",
+                default=0.1,
+                validate=validate_number_between("the widening of the wake", 0.0, 1.0),
+                doc="Wake: how much it widens on each side per length behind the body.",
             ),
         ),
         doc="Smaller cells in one place. Added with mesh.refine_add; lives in /mesh/refinements.",

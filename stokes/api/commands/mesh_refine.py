@@ -29,8 +29,9 @@ USED: dict[str, tuple[str, ...]] = {
     "body": ("cell_size", "body"),
     "slab": ("cell_size", "centre", "axis", "distance"),
     "edges": ("cell_size", "tag", "other_tag", "end_size", "distance"),
-    "solution": ("cell_size", "run", "field", "share"),
+    "solution": ("cell_size", "run", "field", "share", "coarsen"),
     "directional": ("cell_size", "centre", "size", "axis"),
+    "wake": ("cell_size", "tag", "lengths", "spread", "end_size", "direction"),
 }
 #: A new volume's extent as a share of the part's, along each axis.
 DEFAULT_SHARE = 0.4
@@ -67,14 +68,30 @@ VALUES: tuple[ParamDef, ...] = (
         description="x, y or z.",
     ),
     ParamDef("length", "any", required=False, description="Cylinder: length along its axis."),
-    ParamDef("tag", "string", required=False, description="Near: the boundary's tag (id or name)."),
+    ParamDef(
+        "tag",
+        "string",
+        required=False,
+        description="Near, edges: the boundary (id or name). Wake: the body's boundary.",
+    ),
     ParamDef("distance", "any", required=False, description="Near, slab: how far it reaches."),
     ParamDef("near_size", "array", required=False, description="Taper: size at its low end."),
     ParamDef("far_size", "array", required=False, description="Taper: size at its high end."),
     ParamDef("body", "string", required=False, description="Body: the part to refine inside."),
     ParamDef("run", "string", required=False, description="Solution: a finished run's id."),
-    ParamDef("field", "string", required=False, description="Solution: its field, such as T."),
+    ParamDef(
+        "field",
+        "string",
+        required=False,
+        description="Solution: its field, such as T, or wakes, shocks, heat, free_surface.",
+    ),
     ParamDef("share", "number", required=False, description="Solution: 0.05 to 0.95."),
+    ParamDef(
+        "coarsen",
+        "boolean",
+        required=False,
+        description="Solution: small cells no longer needed may grow again.",
+    ),
     ParamDef(
         "other_tag",
         "string",
@@ -82,7 +99,28 @@ VALUES: tuple[ParamDef, ...] = (
         description="Edges: only those the boundary shares with this one.",
     ),
     ParamDef(
-        "end_size", "any", required=False, description="Edges: the cell size at an edge's ends."
+        "end_size",
+        "any",
+        required=False,
+        description="Edges: the cell size at an edge's ends. Wake: at its far end.",
+    ),
+    ParamDef(
+        "direction",
+        "array",
+        required=False,
+        description="Wake: the way the flow goes, [1, 0, 0]; left out, as the inlet blows.",
+    ),
+    ParamDef(
+        "lengths",
+        "number",
+        required=False,
+        description="Wake: how many body widths it reaches behind the body. Default 5.",
+    ),
+    ParamDef(
+        "spread",
+        "number",
+        required=False,
+        description="Wake: how much it widens on each side per length. Default 0.1.",
     ),
 )
 
@@ -119,6 +157,10 @@ def _checked(project: Any, given: dict[str, Any]) -> dict[str, Any]:  # Any: Pro
             values = [_length(project, item, name) for item in raw]
             if name != "centre" and not all(v > 0.0 for v in values):
                 raise MeshInvalid(f"each edge of the box must be longer than zero; got {raw!r}")
+        if name == "direction":
+            usable = isinstance(raw, list) and len(raw) == 3
+            if not usable or not all(type(v) in (int, float) for v in raw) or not any(raw):
+                raise MeshInvalid(f"direction is three numbers, not all zero; got {raw!r}")
         if name == "axis" and raw not in REFINEMENT_AXES:
             raise MeshInvalid(f"axis is one of {', '.join(REFINEMENT_AXES)}; got {raw!r}")
         if name in ("tag", "other_tag"):
@@ -206,6 +248,28 @@ def _centre_of(ctx: CommandContext, picked: list[Any]) -> list[float]:  # Any: J
     return [float(v) for v in middle]
 
 
+def _wake(session: Any, given: dict[str, Any]) -> dict[str, Any]:  # Any: Session, JSON
+    """``given`` with the way the flow goes, from the inlet unless it is said."""
+    from stokes.mesh.wakes import flow_direction
+
+    if "tag" not in given:
+        raise MeshInvalid(
+            "name the body whose wake gets smaller cells: pass its boundary as tag",
+            details={"code": "mesh.invalid", "parameter": "tag"},
+        )
+    given = {"cell_size": 0.5 * _base_size(session.require_project()), **given}
+    if "direction" in given:
+        return given
+    way = flow_direction(session, str(given["tag"]))
+    if way is None:
+        raise MeshInvalid(
+            "no inlet says which way the flow goes: set one up first, or pass direction, such as "
+            "[1, 0, 0]",
+            details={"code": "mesh.invalid", "parameter": "direction"},
+        )
+    return {**given, "direction": list(way)}
+
+
 def _placed(  # noqa: PLR0911 - one return per shape
     project: Any, shape: str, given: dict[str, Any]
 ) -> dict[str, Any]:  # Any: JSON
@@ -276,15 +340,16 @@ def _placed(  # noqa: PLR0911 - one return per shape
     return out
 
 
-def _entry(project: Any, node: Any) -> dict[str, Any]:  # Any: Project, Node; JSON
+def _entry(session: Any, node: Any) -> dict[str, Any]:  # Any: Session, Node; JSON
     """One region as a client reads it: SI numbers, the display texts, and the size achieved."""
     from stokes.mesh.levels import level_for
     from stokes.mesh.refinements import shape_of
 
+    project = session.require_project()
     shape = str(node.params.get("shape"))
     size = float(node.params["cell_size"].value)
     choice = level_for(_base_size(project), size) if size > 0.0 else None
-    held = str(node.params.get("tag") or "") if shape in ("near", "edges") else ""
+    held = str(node.params.get("tag") or "") if "tag" in USED[shape] else ""
     tag = project.find(held) if held else None
     entry = {
         "id": node.id,
@@ -299,6 +364,11 @@ def _entry(project: Any, node: Any) -> dict[str, Any]:  # Any: Project, Node; JS
     }
     try:
         entry.update(shape_of(node))
+        if shape == "wake" and tag is not None:
+            from stokes.mesh.wakes import faces_of, pieces
+
+            record = {**entry, "node": node.id, "name": node.name, "size": size}
+            entry["pieces"] = pieces(record, *faces_of(session, tag))
     except MeshInvalid as exc:  # a size typed as zero in the property grid: listed, and said
         entry.update({"shape": shape, "problem": str(exc)})
     return entry
@@ -332,7 +402,8 @@ def mesh_refine_add(
 
     Whatever is left out is placed on the part: a volume in its middle, at `centre`, or on the faces
     picked in `at`, covering part of it; a near-face region two base cells deep. Both start at half
-    the base size. One undo step.
+    the base size. One undo step. `wake` with the body's boundary as `tag` is the one for the flow
+    behind a car, a building or a cylinder: it follows the body and the inlet's direction.
     The cfMesh types make every shape, snappyHexMesh all but taper, slab, edges and
     solution, Gmsh only
     `near`, blockMesh none; the precheck and Generate name a region the chosen mesher cannot make.
@@ -346,7 +417,9 @@ def mesh_refine_add(
         raise MeshInvalid(f"shape is one of {', '.join(REFINEMENT_SHAPES)}; got {shape!r}")
     if at and shape != "near" and values.get("centre") is None:
         values["centre"] = _centre_of(ctx, at)
-    params = _placed(project, shape, _checked(project, values))
+    checked = _checked(project, values)
+    wake = shape == "wake"
+    params = _wake(ctx.session, checked) if wake else _placed(project, shape, checked)
     taken = {n.name for n in refinement_nodes(project)}
     if name is not None and name in taken:
         raise MeshInvalid(f"there is already a refinement region named {name!r}")
@@ -380,7 +453,7 @@ def mesh_refine_add(
     ctx.record(node_id=chosen_id, name=chosen, **params)
     node = project.get(chosen_id)
     ctx.session.emit("node.added", node_id=node.id, path=node.path)
-    return _entry(project, node)
+    return _entry(ctx.session, node)
 
 
 @command(
@@ -412,6 +485,9 @@ def mesh_refine_set(
             raise MeshInvalid(f"shape is one of {', '.join(REFINEMENT_SHAPES)}; got {shape!r}")
         if shape == "near" and "tag" not in changes and not node.params.get("tag"):
             raise MeshInvalid("name the boundary to refine near: pass its tag")
+        if shape == "wake" and node.params.get("shape") != "wake":
+            held = {"tag": node.params["tag"]} if node.params.get("tag") else {}
+            changes = _wake(ctx.session, {**held, **changes})
         changes = {"shape": shape, **changes}
     final = shape or str(node.params.get("shape"))
     unused = [key for key in changes if key != "shape" and key not in USED[final]]
@@ -430,7 +506,7 @@ def mesh_refine_set(
         ctx.session.emit("node.changed", node_id=node.id, path=node.path, param=key)
     if len(commands) > len(changes):
         ctx.session.emit("node.changed", node_id=node.id, path=node.path, param="name")
-    return _entry(project, node)
+    return _entry(ctx.session, node)
 
 
 @command("mesh.refine_remove", params=(NODE,))
@@ -455,4 +531,4 @@ def mesh_refine_list(ctx: CommandContext) -> dict[str, Any]:
     from stokes.mesh.refinements import refinement_nodes
 
     project = ctx.session.require_project()
-    return {"refinements": [_entry(project, n) for n in refinement_nodes(project)]}
+    return {"refinements": [_entry(ctx.session, n) for n in refinement_nodes(project)]}

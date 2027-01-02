@@ -32,11 +32,14 @@ from stokes.engines.model import SETTINGS_PATH
 from stokes.errors import StokesError
 from stokes.log import fields
 from stokes.mesh.errors import NO_INSTALL_ADVICE
+from stokes.run.bring_back import chosen as chosen_times
 from stokes.run.errors import SolveInvalid
 from stokes.run.records import RunRecord
 
 if TYPE_CHECKING:
     import numpy as np
+
+    from stokes.api.coarse_start import CoarsePlan
 from stokes.run.snapshot import build_solve_snapshot, solve_basis
 from stokes.run.store import RUN_TIMEOUT_S, RunStore
 
@@ -153,6 +156,14 @@ def _start_fields(snap: Any) -> dict[str, Any]:  # Any: a SolveSnapshot
             "value, turbulence model, scheme or mesh). It always runs, as force does.",
         ),
         ParamDef(
+            "push",
+            "boolean",
+            required=False,
+            description="With start_from, on an unchanged set-up: push that flow out of balance by "
+            "a tenth of its speed, solve again and see whether it comes back. run.stability has "
+            "the answer.",
+        ),
+        ParamDef(
             "queue",
             "boolean",
             required=False,
@@ -170,36 +181,26 @@ def run_start(
     case: str | None = None,
     mesh_only: bool = False,
     start_from: str | None = None,
+    push: bool = False,
     queue: bool = False,
 ) -> dict[str, Any]:
     """Start a solve of the current mesh, or return the run that already matches.
+
+    A steady run ends at its residual target or its last iteration. Where the time costs money, or
+    the target may never be met, `monitor.settle` first ends it once its numbers stand still.
 
     The order matters and is the brief's: the settings, then the snapshot (whose `SolveInvalid`
     propagates, because a replay must hit the same refusal), then whether the host can run at
     all, then
     reuse, then the record. With `case`, an imported OpenFOAM case runs instead (`_start_case`).
     """
+    from stokes.api.coarse_start import plan_for
     from stokes.api.commands.compute import default_host
     from stokes.run.hosts import HostRegistry
 
-    if start_from is not None and case is not None:
-        raise SolveInvalid(
-            "start_from is for a model's run; an imported case starts from its own files",
-            code="run.invalid",
-        )
-    if queue and (case is not None or wait):
-        raise SolveInvalid(
-            "queue is for a run of the model that is not waited for; run an imported case on its "
-            "own",
-            code="run.invalid",
-        )
+    _refuse_together(case, start_from, push=push, queue=queue, wait=wait, mesh_only=mesh_only)
     if case is not None:
         return _start_case(ctx, case, host, wait, force, run_id, mesh_only=mesh_only)
-    if mesh_only:
-        raise SolveInvalid(
-            "mesh_only runs an imported case's mesh steps; a model's mesh is mesh.generate",
-            code="run.invalid",
-        )
     store = _store(ctx)
     settings = _settings(ctx)
     chosen = host or str(settings.params.get("host") or "") or default_host(ctx)
@@ -258,7 +259,9 @@ def run_start(
     if start_from is not None:
         from stokes.run.start_from import start_source, without_start
 
-        source = start_source(store, start_from, chosen, mesh_job, snap)
+        source = start_source(
+            store, start_from, chosen, mesh_job, snap, push_basis=earned if push else ""
+        )
         snap = without_start(snap)
 
     if not force and source is None:
@@ -266,18 +269,21 @@ def run_start(
         if reusable is not None:
             return _reused_reply(reusable)
 
+    plan = plan_for(ctx.session, settings.params, snap, chosen) if source is None else None
     made = RunRecord(
         id=run_id or store.new_id(),
         name=store.name_for(ctx.session.require_project()),
         state="queued",
         engine=str(settings.params.get("engine") or ""),
         host=chosen,
+        bring_back=chosen_times(settings.params, chosen),
         basis=earned,
         settings_id=str(settings.id),
         mesh_result=mesh_result,
         mesh_basis=str(mesh_status.get("basis") or ""),
         mesh_job=mesh_job,
         started_from=source.run if source is not None else "",
+        pushed=push,
         **_time_fields(snap),
         **_start_fields(snap),
     )
@@ -291,10 +297,11 @@ def run_start(
         "engine": str(install),
         "mesh_job": mesh_job,
         **({} if source is None else {"start_job": source.job, "start_mode": source.mode}),
+        **_mesh_source(ctx, mesh_status, mesh_job, chosen),
     }
 
     def launch() -> dict[str, Any]:
-        return _launch(ctx, store, case_for_host)
+        return _launch(ctx, store, case_for_host, plan)
 
     waiting = _wait_in_line(ctx, made, launch) if queue else None
     if waiting is not None:
@@ -320,12 +327,82 @@ def run_start(
     }
 
 
-def _launch(ctx: CommandContext, store: RunStore, case: dict[str, Any]) -> dict[str, Any]:
+def _refuse_together(
+    case: str | None,
+    start_from: str | None,
+    *,
+    push: bool,
+    queue: bool,
+    wait: bool,
+    mesh_only: bool,
+) -> None:
+    """Refuse what `run.start` cannot do at once, with a sentence."""
+    if start_from is not None and case is not None:
+        raise SolveInvalid(
+            "start_from is for a model's run; an imported case starts from its own files",
+            code="run.invalid",
+        )
+    if push and start_from is None:
+        raise SolveInvalid(
+            "push checks a finished run: name it in start_from",
+            code="run.invalid",
+        )
+    if queue and (case is not None or wait):
+        raise SolveInvalid(
+            "queue is for a run of the model that is not waited for; run an imported case on its "
+            "own",
+            code="run.invalid",
+        )
+    if mesh_only and case is None:
+        raise SolveInvalid(
+            "mesh_only runs an imported case's mesh steps; a model's mesh is mesh.generate",
+            code="run.invalid",
+        )
+
+
+def _mesh_source(
+    ctx: CommandContext, mesh_status: dict[str, Any], mesh_job: str, chosen: str
+) -> dict[str, Any]:
+    """`{"mesh_source": runner}` when the mesh was made on another host than the solve's (ADR-0060).
+
+    Empty when they are the same, so the agent copies the mesh between its own jobs as before.
+    """
+    mesh_host = str(mesh_status.get("host") or "")
+    if not mesh_job or not mesh_host or mesh_host == chosen:
+        return {}
+    from stokes.run.hosts import HostRegistry
+
+    return {"mesh_source": HostRegistry.of(ctx.session).runner(mesh_host)}
+
+
+def _launch(
+    ctx: CommandContext, store: RunStore, case: dict[str, Any], plan: CoarsePlan | None = None
+) -> dict[str, Any]:
     """Put the run's record in and start its job: now, or when its turn in the queue comes.
-    ``case`` is what the executor's ``start`` takes."""
+    ``case`` is what the executor's ``start`` takes. With a ``plan`` the job starts once the
+    coarse run it begins from is there."""
+    record = store.add(case["run"])
+    if plan is None:
+        return _start_job(ctx, store, record, case)
+    from stokes.api.coarse_start import CoarseStarts
+    from stokes.run.start_from import without_start
+
+    def start(coarse_job: str) -> None:
+        taken: dict[str, Any] = {}
+        if coarse_job:
+            snap = without_start(case["snap"])
+            taken = {"snap": snap, "start_job": coarse_job, "start_mode": "map"}
+        _start_job(ctx, store, record, {**case, **taken})
+
+    CoarseStarts.of(ctx.session).begin(plan, record.id, store, start)
+    return {"job": ""}
+
+
+def _start_job(
+    ctx: CommandContext, store: RunStore, record: RunRecord, case: dict[str, Any]
+) -> dict[str, Any]:
     from stokes.run.executors import FoamRunExecutor
 
-    record = store.add(case["run"])
     try:
         return FoamRunExecutor(ctx.session, store).start(**case)
     except StokesError as exc:
@@ -626,11 +703,13 @@ def run_resume(
         )
     )
     ctx.record(run_id=record.id)
+    from stokes.run.start_from import without_start
+
     executor = FoamRunExecutor(ctx.session, store)
     try:
         started = executor.start(
             run=record,
-            snap=snap,
+            snap=without_start(snap),  # it goes on from the fields it wrote
             runner=runner,
             host=chosen,
             engine=str(install),

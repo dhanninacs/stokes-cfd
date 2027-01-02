@@ -30,8 +30,9 @@ steps out.
   the STL normals, so a flipped surface grows its layers outside the part). An opening (any tag
   that is not a wall) cannot keep its own surface under the layers' edge, so it is **rebuilt as a
   plane** bounded by the layers' inner edge (`Plane Surface`), and its patch is that plane plus the
-  layers' side faces on it. That is why a layered mesh needs every opening planar, and every wall
-  layered with the same count; both are refused up front.
+  layers' side faces on it. That is why an opening that meets a layered wall has to be planar, and
+  every wall layered with the same count; both are refused up front. An opening that meets none (a
+  tunnel's side, with the body inside) keeps its own surface.
 * **The measured limit of the layers**: on a sharp *inside* corner between two walls (the duct's
   90 degree edges) the layer fronts fold into each other once the stack is thicker than about
   0.6 of the wall cell size (passed at 0.6, failed at 0.7 at 1 mm cells), and Gmsh stops with
@@ -65,7 +66,7 @@ from stokes.compile.parallel import checked_cores
 from stokes.mesh.errors import MeshInvalid
 
 #: Bumped when any emitted text changes; it enters the mesh basis.
-DRIVER_VERSION = "gmsh/2"
+DRIVER_VERSION = "gmsh/3"  # 3: openings without layers on them, and with holes, under layers
 
 #: The meshers this driver serves.
 MESHERS: tuple[str, ...] = ("gmsh",)
@@ -100,6 +101,9 @@ CONVERT_TIMEOUT_S = 1800
 #: Tetrahedra per base-size cube of the part's box (measured on the duct at 1.5 mm: 3,191 tets
 #: in 593 cubes), for the pre-job order of magnitude only.
 TETS_PER_CUBE = 5.4
+
+#: A part's own triangles are kept only if no boundary's are this many times larger than its cells.
+COARSE = 4.0
 
 #: How far a refined surface's size grows back to the base size, in base cells.
 GRADING_CELLS = 3.0
@@ -149,19 +153,25 @@ def uses_tessellation(snap: Any) -> bool:
     against 0.4 mm asked) Gmsh split the surface into 10,932 patches, took 7 minutes to remesh
     them and stopped with "Wrong topology of boundary mesh for parametrization". A CAD
     tessellation of a box or a pipe (edges of tens of millimetres) is remeshed as before.
+
+    **Not when one boundary is far coarser than its cells** (`COARSE`): a fine ball in a tunnel of
+    twelve triangles has a small median edge, and keeping those twelve left cells at 87 degrees.
     """
     import numpy as np
 
     lengths = []
+    base = float(snap.base_size)
     for surface in snap.surfaces:
         corners = _points(snap.stl_files.get(f"{GEOMETRY_DIR}/{surface.file}", ""))
         if len(corners) < 3:
             continue
         tris = corners[: len(corners) // 3 * 3].reshape(-1, 3, 3)
         lengths.append(np.linalg.norm(tris[:, [1, 2, 0]] - tris, axis=2).ravel())
+        size = float(surface.requested)
+        if float(np.median(lengths[-1])) > COARSE * (size if 0.0 < size < base else base):
+            return False
     if not lengths:
         return False
-    base = float(snap.base_size)
     asked = [float(s.requested) for s in snap.surfaces if 0.0 < float(s.requested) < base]
     return float(np.median(np.concatenate(lengths))) <= min(asked, default=base)
 
@@ -451,66 +461,122 @@ def _layers(
 
 
 def _cap(index: int, name: str) -> list[str]:
-    """The plane closing one opening inside the layers, and the opening's patch (`side_<index>`)."""
+    """The surfaces closing one opening inside the layers, and its patch (`side_<index>`).
+
+    Classifying cuts a plane with a hole into pieces, so the pieces that share a curve are taken
+    together and the curves between them left out (`own` has each curve's group, `lab` each
+    piece's). A group none of whose curves is a layered wall's stays as it is: no layers end on it
+    (#104, a body in a tunnel). Any other becomes one plane inside its curves, a wall's curve moved
+    up to the layers' top, chained into as many closed loops as there are: a ring between two walls
+    has two, and so has a symmetry plane with half a body on it.
+    """
     tag = f"tag_{index}"
     side = f"side_{index}"
     return [
         f"{side}() = {{}};",
+        "all() = {};",
+        "own() = {};",
+        "lab() = {};",
         f"For p In {{0:#{tag}() - 1}}",
         f"  b() = Boundary{{Surface{{{tag}(p)}};}};",
+        "  lab() += p;",
+        "  For q In {0:#b() - 1}",
+        "    all() += Abs(b(q));",
+        "    own() += p;",
+        "  EndFor",
+        "EndFor",
+        "twin() = {};",
+        "For q In {0:#all() - 1}",
+        "  twin() += 0;",
+        "EndFor",
+        "For q In {0:#all() - 2}",
+        "  For m In {q + 1:#all() - 1}",
+        "    If (all(q) == all(m))",
+        "      twin(q) = 1;",
+        "      twin(m) = 1;",
+        "      old = lab(own(m));",
+        "      new = lab(own(q));",
+        "      For p In {0:#lab() - 1}",
+        "        If (lab(p) == old)",
+        "          lab(p) = new;",
+        "        EndIf",
+        "      EndFor",
+        "    EndIf",
+        "  EndFor",
+        "EndFor",
+        f"For p In {{0:#{tag}() - 1}}",
         "  loop() = {};",
         "  flag() = {};",
-        "  For q In {0:#b() - 1}",
-        "    c = Abs(b(q));",
-        "    hit = -1;",
-        "    For m In {0:#lsrc() - 1}",
-        "      If (lsrc(m) == c && hit < 0)",
-        "        hit = m;",
-        "      EndIf",
-        "    EndFor",
-        "    If (hit < 0)",
-        f'      Error("the opening {name} meets no layered wall along curve %g", c);',
-        "    EndIf",
-        "    loop() += ltop(hit);",
-        f"    {side}() += lside(hit);",
-        "    flag() += 0;",
-        "  EndFor",
-        "  e() = Boundary{Curve{loop(0)};};",
-        "  first = Abs(e(0));",
-        "  tip = Abs(e(1));",
-        "  ring() = {loop(0)};",
-        "  flag(0) = 1;",
-        "  For step In {1:#loop() - 1}",
-        "    found = 0;",
-        "    For q In {0:#loop() - 1}",
-        "      If (flag(q) == 0 && found == 0)",
-        "        e() = Boundary{Curve{loop(q)};};",
-        "        If (Abs(e(0)) == tip)",
-        "          ring() += loop(q);",
-        "          tip = Abs(e(1));",
-        "          flag(q) = 1;",
-        "          found = 1;",
-        "        ElseIf (Abs(e(1)) == tip)",
-        "          ring() += -loop(q);",
-        "          tip = Abs(e(0));",
-        "          flag(q) = 1;",
-        "          found = 1;",
+        "  hits = 0;",
+        "  For q In {0:#all() - 1}",
+        "    If (lab(own(q)) == p && twin(q) == 0)",
+        "      c = all(q);",
+        "      hit = -1;",
+        "      For m In {0:#lsrc() - 1}",
+        "        If (lsrc(m) == c && hit < 0)",
+        "          hit = m;",
         "        EndIf",
+        "      EndFor",
+        "      If (hit < 0)",
+        "        loop() += c;",
         "      EndIf",
-        "    EndFor",
-        "    If (found == 0)",
-        f'      Error("the layers around the opening {name} do not make one closed edge");',
+        "      If (hit >= 0)",
+        "        loop() += ltop(hit);",
+        f"        {side}() += lside(hit);",
+        "        hits += 1;",
+        "      EndIf",
+        "      flag() += 0;",
         "    EndIf",
         "  EndFor",
-        "  If (tip != first)",
-        f'    Error("the layers around the opening {name} do not close");',
+        "  If (hits == 0)",
+        "    For q In {0:#lab() - 1}",
+        "      If (lab(q) == p)",
+        f"        caps() += {tag}(q);",
+        f"        {side}() += {tag}(q);",
+        "      EndIf",
+        "    EndFor",
         "  EndIf",
-        "  cl = newcl;",
-        "  Curve Loop(cl) = {ring()};",
-        "  ps = news;",
-        "  Plane Surface(ps) = {cl};",
-        "  caps() += ps;",
-        f"  {side}() += ps;",
+        "  If (hits > 0)",
+        "    loops() = {};",
+        "    For start In {0:#loop() - 1}",
+        "      If (flag(start) == 0)",
+        "        e() = Boundary{Curve{loop(start)};};",
+        "        first = Abs(e(0));",
+        "        tip = Abs(e(1));",
+        "        ring() = {loop(start)};",
+        "        flag(start) = 1;",
+        "        For step In {1:#loop() - 1}",
+        "          found = 0;",
+        "          For q In {0:#loop() - 1}",
+        "            If (flag(q) == 0 && found == 0 && tip != first)",
+        "              e() = Boundary{Curve{loop(q)};};",
+        "              If (Abs(e(0)) == tip)",
+        "                ring() += loop(q);",
+        "                tip = Abs(e(1));",
+        "                flag(q) = 1;",
+        "                found = 1;",
+        "              ElseIf (Abs(e(1)) == tip)",
+        "                ring() += -loop(q);",
+        "                tip = Abs(e(0));",
+        "                flag(q) = 1;",
+        "                found = 1;",
+        "              EndIf",
+        "            EndIf",
+        "          EndFor",
+        "        EndFor",
+        "        If (tip != first)",
+        f'          Error("the layers around the opening {name} do not make closed edges");',
+        "        EndIf",
+        "        cl = newcl;",
+        "        Curve Loop(cl) = {ring()};",
+        "        loops() += cl;",
+        "      EndIf",
+        "    EndFor",
+        "    ps = news;",
+        "    Plane Surface(ps) = {loops()};",
+        "    caps() += ps;",
+        f"    {side}() += ps;",
+        "  EndIf",
         "EndFor",
     ]
 
@@ -639,11 +705,16 @@ def _validate_layered(snap: Any) -> None:
                 "type for a layered mesh",
                 details={"code": "mesh.layers_unsupported", "mesher": "gmsh", "folds": folds},
             )
+    corners: set[bytes] | None = None
     for surface in snap.surfaces:
         if str(surface.patch_type) == "wall":
             continue
         points = _points(snap.stl_files.get(f"{GEOMETRY_DIR}/{surface.file}", ""))
         if not _planar(points):
+            if corners is None:
+                corners = _wall_corners(snap)
+            if corners.isdisjoint(row.tobytes() for row in points):
+                continue  # no layers end on it, so it keeps its own surface
             raise MeshInvalid(
                 f"the opening {_patch(surface)!r} is not planar: under boundary layers Gmsh "
                 "closes each opening with a plane. Set layers to 0, or choose snappyHexMesh or "
@@ -657,6 +728,16 @@ def _validate_layered(snap: Any) -> None:
 
 
 # ---------------------------------------------------------------------------------------- helpers
+
+
+def _wall_corners(snap: Any) -> set[bytes]:
+    """The corners of every wall's triangles: one tessellation writes a shared corner the same."""
+    return {
+        row.tobytes()
+        for s in snap.surfaces
+        if str(s.patch_type) == "wall"
+        for row in _points(snap.stl_files.get(f"{GEOMETRY_DIR}/{s.file}", ""))
+    }
 
 
 def _patch(surface: Any) -> str:

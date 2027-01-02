@@ -98,6 +98,7 @@ def test_the_agents_own_process_never_loads_vtk(tmp_path: Path) -> None:
 
 
 def test_a_read_that_fails_is_the_error_it_was_and_the_reader_stays(tmp_path: Path) -> None:
+    pytest.importorskip("vtkmodules")
     missing = {"job_dir": str(tmp_path), "cad_files": [str(tmp_path / "no.stl")]}
     rest = {"characteristic_length": 1.0, "cad_volume": None, "cell_size": None}
     with pytest.raises(AgentBadParams):
@@ -121,6 +122,7 @@ def test_a_read_that_fails_is_the_error_it_was_and_the_reader_stays(tmp_path: Pa
 
 
 def test_a_reader_that_died_while_it_waited_is_replaced(tmp_path: Path) -> None:
+    pytest.importorskip("vtkmodules")
     ask: dict[str, Any] = {"job_dir": str(tmp_path / "gone"), "cad_files": ["x"]}
     ask |= {"characteristic_length": 1.0, "cad_volume": None, "cell_size": None}
     with pytest.raises(AgentBadParams):

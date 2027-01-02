@@ -128,3 +128,20 @@ limit: 7 % of its triangles have a shape quality under 0.1 and 20 % under 0.3. M
 lattices needs a CFD-quality surface (a surface remesh that copes with high genus, or a cleaner
 tessellation from the implicit mesher); Gmsh's MMG3D adaptation was tried and had not finished
 after an hour. **Recommendation: snappyHexMesh or cfMesh for lattice bodies; Gmsh for CAD bodies.**
+
+## Addendum 2027-01-02: openings the layers do not end on, and openings with holes
+
+Every opening was rebuilt as one plane inside the layers' inner edge, so an opening away from every layered wall stopped
+the script ("meets no layered wall"), and so did one with a hole. Now:
+
+- **An opening with no layered wall on any of its curves keeps its own surface**, which need not be planar.
+- **Any other may have several closed edges.** Classifying cuts a plane with a hole into pieces that can be
+  parametrised, so the pieces of one boundary that share a curve are taken together, the curves between them left out,
+  and the rest chained into loops: the outline and the holes of one plane.
+- **The part's own triangles are kept only if no boundary's are more than four times larger than its cells.** One median
+  over the whole part let a fine ball decide for a tunnel of twelve triangles, and the cells there reached 87 degrees.
+
+Measured with Gmsh 4.15, three layers, 0.1 m cells on the body in 0.5 m ones: a 1 m ball in a tunnel 51.0 degrees, half of it on a
+symmetry plane 51.2, both with a skewness below 0.7 and passing every check. The space between two pipes meshes and
+passes checkMesh, but reaches 87 degrees half-way along the inner pipe, on triangles of one degree that Gmsh's remeshing
+leaves there. That is open.

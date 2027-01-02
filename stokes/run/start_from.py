@@ -24,7 +24,8 @@ CODE = "run.no_start"
 
 @dataclass(frozen=True)
 class StartSource:
-    """The run, its job on the host, and ``same`` or ``map`` for the mesh."""
+    """The run, its job on the host, and ``same`` or ``map`` for the mesh (``pushed``: the same
+    mesh, and the flow pushed out of balance)."""
 
     run: str
     job: str
@@ -32,9 +33,16 @@ class StartSource:
 
 
 def start_source(
-    store: RunStore, run: str, host: str, mesh_job: str, snap: SolveSnapshot
+    store: RunStore,
+    run: str,
+    host: str,
+    mesh_job: str,
+    snap: SolveSnapshot,
+    *,
+    push_basis: str = "",
 ) -> StartSource:
-    """The source for ``start_from``, or ``run.no_start`` saying why it cannot be one."""
+    """The source for ``start_from``, or ``run.no_start`` saying why it cannot be one. With
+    ``push_basis``, this run's basis, it is a check of that run (`_pushed`)."""
     record: Any = store.record(run)
     if record is None:
         raise SolveInvalid(
@@ -58,11 +66,36 @@ def start_source(
         raise SolveInvalid(
             f"{name} cannot be the start of this run: {why}", code=CODE, details={"run": record.id}
         )
-    return StartSource(record.id, record.job, "same" if record.mesh_job == mesh_job else "map")
+    source = StartSource(record.id, record.job, "same" if record.mesh_job == mesh_job else "map")
+    return _pushed(source, record, push_basis, snap) if push_basis else source
+
+
+def _pushed(
+    source: StartSource, record: Any, basis: str, snap: SolveSnapshot
+) -> StartSource:  # Any: RunRecord
+    """``source`` for a run that checks whether its flow is stable, or ``run.no_push`` with why it
+    cannot be checked. The two runs differ in the push alone, or the comparison says nothing."""
+    why = ""
+    if snap.transient:
+        why = "a run in time shows by itself whether its flow is steady"
+    elif snap.regions:
+        why = "the check is for a case of one region"
+    elif record.state != "done":
+        why = "it stopped at its iteration limit, so there is no steady flow to check yet"
+    elif record.basis != basis:
+        why = "the set-up or the mesh has changed since; run it as it is now and check that run"
+    if why:
+        raise SolveInvalid(
+            f"{record.name or record.id} cannot be checked: {why}",
+            code="run.no_push",
+            details={"run": record.id},
+        )
+    return replace(source, mode="pushed")
 
 
 def without_start(snap: SolveSnapshot) -> SolveSnapshot:
-    """The case without a potential-flow start, which would write over the fields taken."""
-    if snap.initial is None or not snap.initial.potential:
+    """The case without the steps that make starting fields, which would write over the fields
+    taken."""
+    if snap.initial is None or not (snap.initial.potential or snap.initial.start_up):
         return snap
-    return replace(snap, initial=replace(snap.initial, potential=False))
+    return replace(snap, initial=replace(snap.initial, potential=False, start_up=False))

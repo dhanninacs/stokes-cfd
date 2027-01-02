@@ -12,6 +12,7 @@ marked *verified* were read from the package's own metadata on the date given.
 |---|---|---|---|---|
 | numpy | 2.0 | BSD-3 | arrays everywhere | 2026-10-02 |
 | scipy | 1.15 | BSD-3 | design-exploration numerics: `scipy.stats.qmc` samplers, `scipy.optimize` drivers, RBF interpolation, rank statistics; imported lazily and only inside `stokes.explore` (ADR-0016) | 2026-10-02 (verified) |
+| h5py | 3.14 | BSD-3 (its wheels hold HDF5, BSD-3, and zlib) | reading CGNS meshes, which are HDF5 files; imported lazily and only in `stokes/mesh/cgns_tree.py` (ADR-0070) | 2027-01-02 (verified, 3.16.0) |
 | pint | 0.24 | BSD-3 | quantities and unit systems | 2026-10-02 |
 | lark | 1.2 | MIT | expression and dictionary grammars | 2026-10-02 |
 | cryptography | 43 | Apache-2.0 OR BSD-3 | Ed25519 licence signatures | 2026-10-02 |

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Loader2, Plus, Server, Trash2 } from "lucide-react";
+import { Copy, KeyRound, Loader2, Plus, Server, Trash2 } from "lucide-react";
 import { Button, Switch } from "../components/ui";
 import { confirms, CONFIRM_CHARS } from "./fingerprint";
 import { isRemoteHost, type SshHostRow } from "./hostRows";
 import { useStore } from "../state/store";
+import HostReadiness from "./HostReadiness";
 
 /**
  * The mesh hosts: this computer, the SSH machines in `hosts.json`, and WSL on Windows.
@@ -38,6 +39,18 @@ export default function HostsSection() {
   const [typed, setTyped] = useState("");
   const [replace, setReplace] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const [publicKey, setPublicKey] = useState<{ line: string; key: string } | null>(null);
+
+  /** Stokes' own key pair (`host.keygen` makes it once): the line a host's authorized_keys needs. */
+  const showKey = async () => {
+    setProblem(null);
+    try {
+      const reply = (await execute("host.keygen")) as { public_key?: string; key?: string };
+      setPublicKey({ line: reply.public_key ?? "", key: reply.key ?? "" });
+    } catch (error) {
+      setProblem(error instanceof Error ? error.message : String(error));
+    }
+  };
 
   const connected = useStore((s) => s.connected);
   const refresh = useCallback(() => {
@@ -133,7 +146,8 @@ export default function HostsSection() {
         </p>
         <ul className="mt-2 list-none p-0" aria-label="Remote hosts">
           {remote.map((row) => (
-            <li key={row.name} className="flex items-center gap-2 py-1 text-[12.5px]" data-ws="host-row">
+            <li key={row.name} className="py-1 text-[12.5px]" data-ws="host-row">
+              <div className="flex items-center gap-2">
               <span className="flex-1 truncate">
                 {row.name}
                 <span className="mono muted ml-2 text-[11px]">
@@ -149,6 +163,8 @@ export default function HostsSection() {
               >
                 <Trash2 size={12} /> Remove
               </Button>
+              </div>
+              <HostReadiness host={row.name} />
             </li>
           ))}
           {remote.length === 0 && (
@@ -159,9 +175,30 @@ export default function HostsSection() {
 
       {/* ------------------------------------------------------------- add */}
       {fingerprint === null && draft === null && (
-        <Button variant="ghost" className="ws-small self-start" onClick={() => setDraft({ ...EMPTY })} data-ws="host-add">
-          <Plus size={12} /> Add host…
-        </Button>
+        <div className="flex gap-1.5">
+          <Button variant="ghost" className="ws-small" onClick={() => setDraft({ ...EMPTY })} data-ws="host-add">
+            <Plus size={12} /> Add host…
+          </Button>
+          <Button variant="ghost" className="ws-small" onClick={() => void showKey()} title="The key Stokes logs in with; it is made the first time you ask" data-ws="host-key">
+            <KeyRound size={12} /> Stokes&apos; SSH key
+          </Button>
+        </div>
+      )}
+
+      {publicKey !== null && (
+        <div className="flex flex-col gap-1" data-ws="host-public-key">
+          <p className="muted text-[11.5px]" title={`Add this line to ~/.ssh/authorized_keys on the host, then use ${publicKey.key || "this key"} as the identity file when you add it.`}>
+            Add to the host&apos;s authorized_keys.
+          </p>
+          <div className="flex items-center gap-1.5">
+            <code className="mono block flex-1 truncate text-[11px]" title={publicKey.line}>
+              {publicKey.line}
+            </code>
+            <Button variant="ghost" className="ws-small" onClick={() => void navigator.clipboard?.writeText(publicKey.line).then(() => pushToast("ok", "Public key copied"))}>
+              <Copy size={12} /> Copy
+            </Button>
+          </div>
+        </div>
       )}
 
       {draft !== null && (

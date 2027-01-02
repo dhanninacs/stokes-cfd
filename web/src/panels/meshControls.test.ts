@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { AUTOMATIC_SIZE_FIELDS, BODIES_FIELDS, FILL_FIELDS, FINER_LAYER_FIELDS, FINISH_FIELDS, SURFACE_FIELDS, SWEEP_FIELDS, finerMeshContext, finerSettingIncluded, meshOptionLabel, offeredChoices } from "./meshControls";
+import { AUTOMATIC_SIZE_FIELDS, BODIES_FIELDS, FILL_FIELDS, FINER_LAYER_FIELDS, FINISH_FIELDS, SURFACE_FIELDS, SWEEP_FIELDS, everyBodySetting, finerMeshContext, finerSettingIncluded, meshOptionLabel, offeredChoices } from "./meshControls";
 
 const SOURCE = readFileSync("../stokes/mesh/controls.py", "utf8");
 const ALL = [...AUTOMATIC_SIZE_FIELDS, ...SURFACE_FIELDS, ...FINER_LAYER_FIELDS, ...SWEEP_FIELDS, ...FILL_FIELDS, ...BODIES_FIELDS, ...FINISH_FIELDS];
@@ -29,6 +29,7 @@ describe("the finer mesh settings", () => {
     expect([shows("wrap_size", { mesher: "cfmesh", surface_step: "wrap" }), shows("wrap_size", { mesher: "cfmesh" })]).toEqual([true, false]);
     expect([shows("join_bad_cells", { mesher: "cfmesh", improve_mesh: true }), shows("join_bad_cells", { mesher: "cfmesh" })]).toEqual([true, false]);
     expect(["poly_hexcore", "tetrahedra"].map((volume_fill) => shows("outer_box", { mesher: "filled", volume_fill }))).toEqual([true, false]);
+    expect([shows("filler", { mesher: "filled" }), shows("filler", { mesher: "cfmesh" })]).toEqual([true, false]);
     expect(shows("core_rows", { mesher: "cfmesh", cell_finish: "hex_core" })).toBe(true);
     expect(shows("smoothing_skewness", { mesher: "cfmesh" })).toBe(false);
     expect(shows("smoothing_skewness", { mesher: "cfmesh", layer_smoothing: "limits" })).toBe(true);
@@ -79,5 +80,17 @@ describe("the finer mesh settings", () => {
       for (const [, value] of body.matchAll(/"([a-z_]+)"/g)) expect(meshOptionLabel(name, value)).not.toBe(value);
     }
     expect(meshOptionLabel("domain", "part")).toBe("part");
+  });
+});
+
+describe("the setting that takes every body", () => {
+  it("is each mesher's own, and null where there is none to set", () => {
+    expect(everyBodySetting("swept", { two_d: "planar" })).toBe("separate_bodies");
+    expect(everyBodySetting("cfmesh", {})).toBe("separate_bodies");
+    expect(everyBodySetting("cfmesh", { shared_faces: true })).toBe("shared_faces");
+    expect(everyBodySetting("filled", {})).toBe("shared_faces");
+    for (const mesher of ["snappy", "blockmesh", "structured", "gmsh"]) expect(everyBodySetting(mesher, {})).toBeNull();
+    expect(everyBodySetting("cfmesh", { two_d: "planar" })).toBeNull();
+    expect(everyBodySetting("cfmesh", { domain: "box" })).toBeNull();
   });
 });

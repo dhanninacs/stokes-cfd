@@ -11,6 +11,8 @@ is why the six-site fix mattered: a caller that hardcoded `local` could not have
   machine must survive the app closing. `close` therefore stops the *tunnel*, **not** the agent -
   killing a colleague's overnight mesh because a window closed is the opposite of the promise.
   Local jobs still die with the app, which is the asymmetry the owner chose.
+* **An agent that is already running is used, whoever started it** (ADR-0062): one this app
+  launched earlier, or one a supervisor on the host owns. Launching is the fallback.
 * **The agent is reached through a tunnel**, so `call` goes to a loopback port that ssh forwards.
   The agent binds loopback only and is never addressable directly.
 * **Starting is lazy and may fail**, so `available`/`why` answer from the host list and the first
@@ -32,9 +34,11 @@ from stokes.run.errors import RunnerUnavailable
 from stokes.run.ssh import (
     SshError,
     Tunnel,
-    ensure_agent,
+    launch_agent,
     read_secret,
+    remote_session,
     run_remote,
+    running_agent,
 )
 from stokes.run.ssh_hosts import SshHost
 
@@ -67,6 +71,14 @@ class SshRunner:
         self._listeners: list[Callable[[str, dict[str, Any]], None]] = []
         self._closed = False
         self._failure: str = ""
+        #: The event the loop waits on; made on the loop, and dropped when that loop ends.
+        self._stop: asyncio.Event | None = None
+        #: Whether the agent in use was already running when this runner connected (ADR-0062), or
+        #: None before the first connection. For display and logs; nothing is decided by it.
+        self.attached: bool | None = None
+        #: Asked before a job is made here; it raises to refuse. a cloud machine takes
+        #: only the case the user called public.
+        self.before_job: Callable[[], None] | None = None
 
     # ------------------------------------------------------------------ availability
 
@@ -131,11 +143,7 @@ class SshRunner:
 
     async def _run(self, ready: threading.Event) -> None:
         """The loop body: attach, then pump events until stopped."""
-        record = ensure_agent(self.host_record, self._home)
-        secret = read_secret(self.host_record, self._home)
-        tunnel = Tunnel(self.host_record, int(record["port"]), self._home)
-        tunnel.open()
-        client = await _connect(tunnel.local_port, secret)
+        tunnel, client = await self._attach()
         self._tunnel = tunnel
         self._client = client
         self._loop = asyncio.get_running_loop()
@@ -150,10 +158,59 @@ class SshRunner:
                 with contextlib.suppress(Exception):
                     await pump
 
+    async def _attach(self) -> tuple[Tunnel, Any]:
+        """A tunnel and an authenticated client: to a running agent if there is one, else to one
+        started now (ADR-0062).
+
+        **A running agent is used whoever started it** - a service on the host, or an earlier
+        session of this app - and proves itself by the same mutual handshake as one launched here.
+
+        **Launch is the fallback in exactly two cases**: no live agent is recorded, or the recorded
+        port is not an agent at all (`NoAgentAnswered`: after a reboot the recorded pid can belong
+        to another program). An agent that ANSWERS the handshake and fails it is never replaced:
+        that is a refusal, and starting a second agent beside it would hide it.
+        """
+        from stokes_agent.client import NoAgentAnswered
+
+        host, home = self.host_record, self._home
+        recorded = remote_session(host, home)
+        record = running_agent(host, home, recorded)
+        attached = record is not None
+        if record is None:
+            record = launch_agent(host, home, stale=recorded)
+        try:
+            tunnel, client = await self._connect_to(record)
+        except NoAgentAnswered:
+            if not attached:
+                raise
+            log.info(
+                "the recorded agent did not answer; starting a fresh one",
+                extra=fields(host=self.name),
+            )
+            attached = False
+            record = launch_agent(host, home, stale=recorded)
+            tunnel, client = await self._connect_to(record)
+        self.attached = attached
+        log.info("connected to the agent", extra=fields(host=self.name, attached=attached))
+        return tunnel, client
+
+    async def _connect_to(self, record: dict[str, Any]) -> tuple[Tunnel, Any]:
+        """Open the tunnel to a recorded agent and complete the mutual handshake. The tunnel is
+        closed again when the handshake fails, so a refused attempt leaves no ssh behind."""
+        secret = read_secret(self.host_record, self._home)
+        tunnel = Tunnel(self.host_record, int(record["port"]), self._home)
+        tunnel.open()
+        try:
+            client = await _connect(tunnel.local_port, secret)
+        except BaseException:
+            tunnel.close()
+            raise
+        return tunnel, client
+
     @property
     def _stop_event(self) -> asyncio.Event:
         """The event the loop waits on. Created lazily because it must belong to the loop."""
-        existing = getattr(self, "_stop", None)
+        existing = self._stop
         if existing is None:
             existing = asyncio.Event()
             self._stop = existing
@@ -168,6 +225,8 @@ class SshRunner:
         that thread on a coroutine that can only run there hangs for ever. Refused rather than
         allowed to deadlock, exactly as `LocalRunner` does it.
         """
+        if method == "job.create" and self.before_job is not None:
+            self.before_job()
         self._ensure_started()
         loop = self._loop
         assert loop is not None
@@ -204,17 +263,44 @@ class SshRunner:
             if self._closed:
                 return
             self._closed = True
+        self._teardown()
+
+    def reconnect(self) -> None:
+        """Drop the tunnel and the connection and build them again (ADR-0062, M5).
+
+        For a caller in the middle of something that can be resumed - an upload, a fetch - when
+        the connection has died under it. **The same attach as the first time**: the host's key,
+        the login and the mutual handshake are all gone through again, so a reconnection is never
+        a cheaper way in. The agent and its jobs are untouched; listeners stay subscribed.
+
+        Refused on a runner that was closed, and a failure leaves it unavailable with the reason,
+        exactly as a failed first start does.
+        """
+        with self._lock:
+            if self._closed:
+                raise RunnerUnavailable(
+                    "this runner has been closed", details={"code": "run.unavailable"}
+                )
+        self._teardown()
+        self._ensure_started()
+
+    def _teardown(self) -> None:
+        """Stop the client, the tunnel and the loop thread, leaving the runner able to start."""
+        with self._lock:
             loop, thread, client, tunnel = self._loop, self._thread, self._client, self._tunnel
             self._loop = self._thread = self._client = self._tunnel = None
+            stop = self._stop
+            # The stop event belongs to the loop that is ending; the next loop makes its own.
+            self._stop = None
         if client is not None:
             # The client belongs to the loop, so closing it goes through the loop too.
             with contextlib.suppress(Exception):
                 _schedule(loop, client.close())
         if tunnel is not None:
             tunnel.close()
-        if loop is not None:
+        if loop is not None and stop is not None:
             with contextlib.suppress(Exception):
-                loop.call_soon_threadsafe(self._stop_event.set)
+                loop.call_soon_threadsafe(stop.set)
         if thread is not None:
             thread.join(timeout=JOIN_TIMEOUT_S)
 

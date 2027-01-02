@@ -17,7 +17,9 @@ A finned or holed part is where this bites: an ASCII STL is roughly 260 bytes pe
 * **Everything fits and the case is small** -> one `job.create`, unchanged. The common path pays
   nothing: no extra round trips, no new code on the wire.
 * **The files total more than `INLINE_LIMIT_BYTES`** -> `job.create` with the small files only, then
-  one `job.put` per large file, in `CHUNK_BYTES` pieces, the last marked `final`.
+  each large file in `CHUNK_BYTES` pieces: through the agent's hashed, resumable upload
+  (`stokes.run.upload`, ADR-0062 M5) when it has one, and through `job.put`, the last piece marked
+  `final`, on an older agent.
 
 The threshold is deliberately below the agent's own 32 MiB cap rather than equal to it: a case that
 merely *approaches* the cap is one JSON payload the agent must hold whole in memory, and chunking it
@@ -65,6 +67,7 @@ def stage(
     timeout: float = 60.0,
     on_bytes: Callable[[int, int], None] | None = None,
     cancelled: Callable[[], bool] | None = None,
+    reconnect: Callable[[], None] | None = None,
     **params: Any,
 ) -> Any:
     """Create a job, sending large files through `job.put`.
@@ -80,6 +83,11 @@ def stage(
     ``cancelled()`` is asked before the create and between chunks; when it says yes the job is
     deleted and `StagingCancelled` raised, so a Cancel pressed during a long upload is honoured at
     the next 8 MiB rather than after the whole case (ADR-0024 addendum 2026-11-14).
+
+    ``reconnect()`` rebuilds the runner's connection (`SshRunner.reconnect`); with it a large file
+    whose upload is cut off is resumed from what the host already holds instead of failing the
+    stage (ADR-0062 M5). Only a host on another computer has one, so it also means that the large
+    files are worth packing for the way.
     """
     sized = _sizes(files)
     total = sum(sized.values())
@@ -127,25 +135,25 @@ def stage(
     # **The chunks go up in order, and the last is marked `final`.** The agent appends at `offset`,
     # so an out-of-order or duplicated chunk is caught by the offset it is given rather than
     # silently corrupting the file.
+    def moved(count: int) -> None:
+        nonlocal sent
+        sent += count
+        report(sent)
+
+    resumable = True
     try:
         for name in large:
             text = files[name]
             payload = text.encode("utf-8") if isinstance(text, str) else bytes(text)
-            for start in range(0, len(payload), CHUNK_BYTES):
-                stop_if_asked()
-                piece = payload[start : start + CHUNK_BYTES]
-                last = start + CHUNK_BYTES >= len(payload)
-                call(
-                    "job.put",
-                    job=job,
-                    path=name,
-                    data=piece,
-                    offset=start,
-                    final=last,
-                    timeout=timeout,
+            # **Hashed and resumable where the agent can** (ADR-0062 M5); an older agent says it
+            # has no such method on the first file, and `job.put` carries that file and the rest.
+            if resumable:
+                resumable = _send_resumable(
+                    call, job, name, payload, timeout, moved, stop_if_asked, reconnect
                 )
-                sent += len(piece)
-                report(sent)
+                if resumable:
+                    continue
+            _send_with_put(call, job, name, payload, timeout, moved, stop_if_asked)
     except Exception:
         # **The job is deleted, not left half-staged.** A job folder holding a truncated surface is
         # one a later `job.list` shows and a user could start, and snappy would fail on the fragment
@@ -163,6 +171,65 @@ def stage(
             )
         raise
     return created
+
+
+def _send_resumable(
+    call: Callable[..., Any],
+    job: str,
+    name: str,
+    payload: bytes,
+    timeout: float,
+    moved: Callable[[int], None],
+    stop_if_asked: Callable[[], None],
+    reconnect: Callable[[], None] | None,
+) -> bool:
+    """Send one file through `stokes.run.upload`. False when the agent has no such upload."""
+    from stokes.run import upload
+
+    try:
+        upload.send_file(
+            call,
+            job,
+            name,
+            payload,
+            timeout=timeout,
+            on_bytes=moved,
+            cancelled=stop_if_asked,
+            reconnect=reconnect,
+            pack=reconnect is not None,
+        )
+    except upload.UploadUnsupported:
+        return False
+    return True
+
+
+def _send_with_put(
+    call: Callable[..., Any],
+    job: str,
+    name: str,
+    payload: bytes,
+    timeout: float,
+    moved: Callable[[int], None],
+    stop_if_asked: Callable[[], None],
+) -> None:
+    """Send one file through `job.put`: in order, the last chunk marked `final`.
+
+    The agent appends at `offset`, so an out-of-order or duplicated chunk is caught by the offset
+    it is given rather than silently corrupting the file.
+    """
+    for start in range(0, len(payload), CHUNK_BYTES):
+        stop_if_asked()
+        piece = payload[start : start + CHUNK_BYTES]
+        call(
+            "job.put",
+            job=job,
+            path=name,
+            data=piece,
+            offset=start,
+            final=start + CHUNK_BYTES >= len(payload),
+            timeout=timeout,
+        )
+        moved(len(piece))
 
 
 def _sizes(files: dict[str, Any]) -> dict[str, int]:

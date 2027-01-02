@@ -20,7 +20,7 @@ import type { NodeSummary, SetupCheck } from "../api/types";
 import { formatCount, type MeshPhase } from "../panels/meshPanelModel";
 import type { Stage } from "../state/store";
 import { isRunActive, type RunSummary } from "../panels/runApi";
-import { stateLine, onMonitors, transientEnd, type Tone } from "../panels/runPanelModel";
+import { convergedWords, makingStart, stateLine, transientEnd, type Tone } from "../panels/runPanelModel";
 import { fluidBody, readBodies, readBoundaries, readCase, readFluidRegion, type Body, type FoamCase } from "./guidedTree";
 
 export type GuidedStepId = "geometry" | "fluid" | "boundaries" | "mesh" | "run" | "results" | "optimise";
@@ -54,7 +54,7 @@ export interface GuidedInput {
   meshStale: boolean;
   meshCells: number;
   /** The run records, newest first. */
-  runs: readonly (Pick<RunSummary, "state" | "stale" | "iterations" | "converged"> & Partial<Pick<RunSummary, "stopped" | "transient" | "endTime" | "simTime" | "convergedOn">> & { kind?: string })[];
+  runs: readonly (Pick<RunSummary, "state" | "stale" | "iterations" | "converged"> & Partial<Pick<RunSummary, "stopped" | "transient" | "endTime" | "simTime" | "convergedOn" | "limit">> & { kind?: string })[];
   /** The newest finished run's fields are read. */
   resultsLoaded: boolean;
   /** A field colours the model. */
@@ -130,7 +130,12 @@ function run(meshDone: boolean, i: GuidedInput): Omit<GuidedStep, "id" | "label"
     // that hit its iteration cap stopped (`done_unconverged`).
     const timed = latest.stopped === true ? null : transientEnd(latest);
     if (timed !== null) return { state: "done", hint: latest.state === "done" ? timed.charAt(0).toUpperCase() + timed.slice(1) : `Ended early: ${timed}` };
-    const word = latest.state !== "done" ? "Stopped at" : latest.converged ? `Converged${onMonitors(latest)} in` : "Finished in";
+    if (latest.state === "done" && latest.converged) {
+      const words = convergedWords(latest);
+      // A monitor's name is said as it is written
+      return { state: "done", hint: words.startsWith("converged") ? `C${words.slice(1)}` : words };
+    }
+    const word = latest.state !== "done" ? "Stopped at" : "Finished in";
     return { state: "done", hint: `${word} ${plural(latest.iterations, "iteration")}` };
   }
   if (latest !== undefined && (latest.state === "failed" || latest.state === "interrupted" || latest.state === "skipped")) return { state: "attention", hint: "The run did not finish: see the card" };
@@ -327,6 +332,8 @@ export function reportBlocker(finished: boolean, hasResults: boolean): string | 
 /** The Run card's state line: the Solve panel's wording, but a record that still says "queued" while it reports iterations is running. */
 export function runLine(run: RunSummary | null, limit: number | null): { text: string; tone: Tone } {
   if (run !== null && (run.state === "queued" || run.state === "running")) {
+    const making = makingStart(run);
+    if (making !== "") return { text: making, tone: "busy" };
     const going = run.state === "running" || run.iterations > 0 || run.fraction !== null;
     if (going) return { text: run.iterations > 0 ? `Running · ${run.transient === true ? "step" : "iteration"} ${run.iterations}` : "Running", tone: "busy" };
   }

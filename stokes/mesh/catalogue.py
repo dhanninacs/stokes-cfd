@@ -210,8 +210,8 @@ MESHERS: tuple[MesherSpec, ...] = (
         "Imported mesh",
         True,
         ("part",),
-        "the cells of a Fluent .msh file exactly as they are, with its own domains and boundaries. "
-        "Sizes and layers are the file's.",
+        "the cells of a Fluent, Nastran or CGNS file exactly as they are, with its own domains "
+        "and boundaries. Sizes and layers are the file's.",
         ("as imported",),
         "serial",
         layers=False,
