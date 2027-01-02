@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import getpass
 import os
 import shutil
@@ -18,7 +19,7 @@ import pytest
 
 from stokes.api import Session, cloud_host
 from stokes.api.cloud_host import CloudHost
-from stokes.cloud.model import CloudRefused, SignedOut
+from stokes.cloud.model import CloudRefused, SignedOut, Unreachable
 from stokes.errors import HumanOnly, ValidationError
 from stokes.run.ssh import SshError, forget_signers, run_remote, trust_signers
 from stokes.run.ssh_hosts import SshHost, known_hosts_path, read_hosts
@@ -45,6 +46,13 @@ def cloud(
         monkeypatch.setenv("STOKES_CLOUD_HOSTS", "127.0.0.1")
         monkeypatch.setenv("STOKES_CLOUD_HOST_CA", SIGNER)
         yield found
+
+
+def known_hosts() -> str:
+    """The file's text, asked for again where it is just being replaced (Windows)."""
+    while True:
+        with contextlib.suppress(PermissionError):
+            return known_hosts_path().read_text(encoding="utf-8")
 
 
 def test_from_signing_in_to_a_machine_and_back(
@@ -90,9 +98,10 @@ def test_from_signing_in_to_a_machine_and_back(
     line = known_hosts_path().read_text(encoding="utf-8")
     assert line.startswith("@cert-authority [127.0.0.1]:2222 ssh-ed25519 ")
 
-    assert session.execute("service.status")["account"]["reserved"] == 1.78
+    # The credit follows the machine a moment later.
+    until(lambda: session.execute("service.status")["account"]["reserved"] == 1.78)
     session.execute("service.end")
-    until(lambda: "2222" not in known_hosts_path().read_text(encoding="utf-8"))
+    until(lambda: "2222" not in known_hosts())
     assert read_hosts() == []
     until(lambda: session.execute("service.status")["account"]["reserved"] == 0)
     assert not session.execute("service.sign_out")["signed_in"]
@@ -110,6 +119,29 @@ def test_an_agent_cannot_sign_in_or_spend(cloud: StandInCloud) -> None:
         with pytest.raises(HumanOnly):
             session.execute(name, **params)
     assert cloud.requests == []
+
+
+@pytest.mark.parametrize(
+    ("status", "said"),
+    [
+        ((200, {"open": False, "message": "We open in March."}), "We open in March."),
+        ((200, {}), "not open yet"),
+        ((404, {}), "not open yet"),
+        ((-1, {}), "did not answer"),
+    ],
+)
+def test_no_browser_opens_for_a_service_that_is_not_open(
+    cloud: StandInCloud, monkeypatch: pytest.MonkeyPatch, status: tuple[int, Any], said: str
+) -> None:
+    pages: list[str] = []
+    monkeypatch.setattr(
+        cloud_host.Cloud.__init__, "__defaults__", (None, lambda page: pages.append(page) is None)
+    )
+    cloud.status = status
+    session = Session()
+    with pytest.raises(Unreachable, match=said):
+        session.execute("service.sign_in")
+    assert pages == [] and not session.execute("service.status")["signing_in"]
 
 
 def test_switched_off_it_says_so(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:

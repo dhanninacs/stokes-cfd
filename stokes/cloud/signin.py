@@ -20,7 +20,7 @@ from typing import Any
 
 from .config import CLIENT_ID, Service
 from .http import call
-from .model import CloudError, CloudRefused, number, record
+from .model import CloudError, CloudRefused, Unreachable, number, plain, record
 
 WAIT_S = 300.0
 SCOPE = "runs"
@@ -163,6 +163,16 @@ class SignIn:
                 """Nothing: the address holds the code."""
 
         return ThreadingHTTPServer(("127.0.0.1", 0), Page)
+
+
+def check_open(service: Service) -> None:
+    """Raise when nobody can sign in now, so that no browser is sent to a page that is not there."""
+    try:
+        reply = record(call(service.api, "GET", "/v1/status", timeout_s=10.0))
+    except CloudRefused:
+        raise Unreachable("Stokes Cloud is not open yet.") from None
+    if reply.get("open") is not True:
+        raise Unreachable(plain(reply.get("message")) or "Stokes Cloud is not open yet.")
 
 
 def begin(service: Service, show: Callable[[str], object]) -> SignIn:

@@ -1160,11 +1160,13 @@ def trust_host(
 def _write_known_hosts(target: Path, lines: list[str]) -> None:
     """**Written whole, and atomically**: a partial file is a known_hosts ssh cannot parse, which
     reads as "every host is unknown"."""
+    from stokes.model.persist import replace_with_retry  # lazy: only a write pays for it
+
     descriptor, name = tempfile.mkstemp(dir=target.parent, prefix=".known_hosts-")
     with os.fdopen(descriptor, "w") as handle:
         handle.write("\n".join(lines) + "\n")
     Path(name).chmod(0o600)
-    Path(name).replace(target)
+    replace_with_retry(Path(name), target)
 
 
 def pin_host_key(host: SshHost, public_key: str, home: Path | None = None) -> None:

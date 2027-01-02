@@ -534,5 +534,7 @@ def write_hosts(records: list[SshHost], path: Path | None = None) -> Path:
     with contextlib.suppress(OSError):
         # **0600 before the rename**, so the file is never briefly world-readable.
         temp.chmod(0o600)
-    temp.replace(found)
+    from stokes.model.persist import replace_with_retry  # lazy: only a write pays for it
+
+    replace_with_retry(temp, found)
     return found

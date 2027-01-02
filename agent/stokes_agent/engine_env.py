@@ -78,6 +78,8 @@ UTILITIES: tuple[str, ...] = (
     "topoSet",
     # ADR-0042: a multi-region conjugate case is split by cell zone and solved region by region.
     "splitMeshRegions",
+    # Numbers a finished mesh's cells for the solver (`stokes.mesh.numbering`).
+    "renumberMesh",
     "foamMultiRun",
     # ADR-0057 addendum: a rotor's edge cut and coupled again, for a sliding mesh.
     "createBaffles",
@@ -907,6 +909,8 @@ def _install_record(bashrc: Path, refresh: bool) -> dict[str, Any]:
         "mesh_filler": has_mesh_filler(env),
         "mesh_insert": has_mesh_insert(env),
         "mesh_split": has_mesh_split(env),
+        # That this agent lets a mesh job run it, and the install has it.
+        "mesh_renumber": resolve_utility(env, "renumberMesh") is not None,
         # What the install can run (ADR-0029, T-304): solver modules, applications, libraries and
         # etc files, listed from its captured FOAM_* folders. Nested so it does not collide with
         # `utilities` above, which maps the allow-listed tools to their paths.

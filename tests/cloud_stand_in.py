@@ -37,6 +37,7 @@ class StandInCloud:
         #: The next machine is asked for, made, and the reply is lost.
         self.lose_start = 0
         self.charge = 0
+        self.status: tuple[int, Any] = (200, {"open": True})
 
     def service(self, signers: tuple[str, ...] = (SIGNER,)) -> Service:
         return Service(api=self.url, account=self.url, hosts="127.0.0.1", authorities=signers)
@@ -83,6 +84,8 @@ class StandInCloud:
     def answer(
         self, method: str, path: str, body: dict[str, Any], headers: dict[str, str]
     ) -> tuple[int, Any]:
+        if path == "/v1/status":
+            return self.status
         if path == "/oauth/token":
             return self.token(body)
         if path == "/oauth/revoke":
