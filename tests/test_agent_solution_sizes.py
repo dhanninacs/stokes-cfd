@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from stokes_agent.foamascii import FoamReadError
+from stokes_agent.foamascii import FoamReadError, inner_neighbours, read_mesh
 from stokes_agent.solution_sizes import SIZES_FILE, wanted_sizes, write_sizes
 
 
@@ -89,3 +89,24 @@ def test_cells_already_fine_stay_fine() -> None:
     wanted = wanted_sizes(size, jump, 0.5, 0.2, 1.0)
     # The base cell is left alone, two keep their size, and the last halves as far as it may
     assert wanted == pytest.approx([0.0, 0.6, 0.3, 0.2])
+
+
+def test_a_cfmesh_neighbour_list_gives_the_same_sizes(tmp_path: Path) -> None:
+    """The cfMesh programs write -1 for every outside face. Read as a cell, it is the last one: here
+    every cell then jumped against its 400, and the first three were refined for nothing."""
+    plain, padded = tmp_path / "plain", tmp_path / "padded"
+    for case in (plain, padded):
+        _row(case, [300.0, 300.0, 300.0, 300.0, 400.0, 400.0])
+    file = padded / "constant" / "polyMesh" / "neighbour"
+    inside = file.read_text().split("(\n")[1].split("\n)")[0].split("\n")
+    rows = inside + ["-1"] * 26
+    file.write_text(f"{len(rows)}\n(\n" + "\n".join(rows) + "\n)\n", encoding="ascii")
+    assert len(read_mesh(padded).neighbour) == 5
+    written = []
+    for case in (plain, padded):
+        new = tmp_path / f"new_{case.name}"
+        write_sizes(new, case, "5", "T", 0.9, 0.1, 1.0)
+        written.append(_sizes(new))
+    assert written[0] == written[1] and len(written[0]) == 2
+    with pytest.raises(ValueError, match="names no cell"):
+        inner_neighbours(np.array([1, -1, 2]))

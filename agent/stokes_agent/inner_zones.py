@@ -26,6 +26,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .foamascii import inner_neighbours
 from .zones import MAX_BYTES, _label_list, _write_zones, _zones, components
 
 #: Where the fold keeps the volumes' cells until the split is done.
@@ -52,7 +53,8 @@ def _face_zones(path: Path) -> dict[str, np.ndarray]:
 def fold_zones(case_dir: Path, hosts: dict[str, str]) -> str:
     """Put each inner zone named in ``hosts`` into its host's zone; a report, a line each."""
     mesh = Path(case_dir) / "constant" / "polyMesh"
-    owner, neighbour = _label_list(mesh / "owner"), _label_list(mesh / "neighbour")
+    owner = _label_list(mesh / "owner")
+    neighbour = inner_neighbours(_label_list(mesh / "neighbour"))
     head, zones, tail = _zones(mesh / "cellZones")
     cells = dict(zones)
     missing = [name for name in hosts if name not in cells or cells[name].size == 0]

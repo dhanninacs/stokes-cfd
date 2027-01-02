@@ -191,6 +191,11 @@ Changelog; versions follow semantic versioning.
 - **Fast mode in WSL.** `STOKES_FAST_ALLOW_NONCONFORMANT=1` lets Fast mode use the GPU through Mesa's Dozen (Vulkan on Direct3D 12), the only Vulkan route to the GPU in WSL, which wgpu hides as non-conformant. Off by default; how to build Dozen is in `docs/INSTALL-LINUX.md`.
 
 ### Fixed
+- **A parallel run no longer fails because Microsoft's MPI launcher broke off on a busy computer.** When it ends before the program has written a line
+  ("Failed to post close command error 1717"), the step is launched again, up to three times in all.
+- **Refining by a run put small cells at every wall of a cfMesh mesh**, whether the flow needed them there or not. These meshes write -1 as the neighbour of an outside face, and it
+  was read as the mesh's last cell, so every cell at a boundary was compared with that one. For the same reason the wall forces of such a mesh could fail to
+  be read, and a loose piece of a cell zone could be taken for part of it. Run `mesh.adapt` again for meshes refined by a run before this.
 - **Stokes stood still for minutes after a run on a polyhedral mesh.** Results are now read in a process of their own, so the app keeps answering, and the reading itself is much faster: 22 seconds instead of more than five minutes for 245,000 cells.
 - **Vorticity and the Q-criterion were wrong on meshes with polyhedra.** They came from a gradient that is far off on such cells. y+ and wall shear stress were not affected. Read the results of earlier runs again to see the right figures.
 - **snappyHexMesh's layer figure said the wrong thing.** "Layers on 65 % of the faces" was how thick the layers came out against what was asked, not how much of the wall has them. The Mesh card and the Layers page now say so; the number is the same.
