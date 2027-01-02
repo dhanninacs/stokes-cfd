@@ -80,7 +80,7 @@ def test_an_exception_without_a_reason_is_refused(tmp_path: Path) -> None:
 
 
 def test_nothing_here_calls_the_flawed_pillow_function() -> None:
-    """What the exception for CVE-2026-137940 rests on."""
+    """CVE-2026-137940, fixed in Pillow 13.1.0: an installation may still hold an older one."""
     call = re.compile(r"\bimport\s+ImageMath|\bImageMath\s*\.")
     offenders = [
         str(path.relative_to(ROOT))
