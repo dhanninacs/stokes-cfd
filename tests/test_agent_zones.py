@@ -57,6 +57,20 @@ def test_a_pocket_no_opening_reaches_leaves_the_zone(tmp_path: Path) -> None:
     assert "1 pieces, 1 kept, 0 cells" in zones.prune_zones(case, {"hot": ["hot_in"]})
 
 
+def test_a_cfmesh_neighbour_list_joins_no_pieces(tmp_path: Path) -> None:
+    """The cfMesh programs write -1 for an outside face: read as a cell, it is the last one, and a
+    pocket that holds the last cell was joined to the rest."""
+    mesh = _case(tmp_path) / "constant" / "polyMesh"
+    held = (mesh / "cellZones").read_text(encoding="utf-8")
+    (mesh / "cellZones").write_text(
+        held.replace("\n5\n(\n", "\n6\n(\n").replace("\n6\n)", "\n6\n7\n)"), encoding="utf-8"
+    )
+    (mesh / "neighbour").write_text(_labels([*range(1, 8), -1, -1]), encoding="utf-8")
+    assert "2 pieces, 1 kept, 3 cells" in zones.prune_zones(tmp_path, {"hot": ["hot_in"]})
+    _head, found, _tail = zones._zones(mesh / "cellZones")
+    assert list(found[0][1]) == [0, 1, 2]
+
+
 def test_a_zone_no_named_patch_reaches_keeps_its_largest_piece(tmp_path: Path) -> None:
     case = _case(tmp_path)
     report = zones.prune_zones(case, {"hot": ["no_such_patch"]})
