@@ -12,6 +12,7 @@ from __future__ import annotations
 import dataclasses
 import math
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -22,7 +23,9 @@ from stokes.compile.errors import CompileInvalid, CompileUnsupported
 from stokes.compile.snapshot import InitialFields, PatchCondition, SolveSnapshot
 from stokes.run.errors import SolveInvalid
 from stokes.run.executors import case_for
+from stokes.run.flow_conditions import with_automatic_start
 from stokes.run.snapshot import solve_basis
+from stokes.run.start_from import without_start
 from tests.test_compile_of14 import duct
 from tests.test_compile_of14_fluid import elbow
 from tests.test_solve_snapshot_energy import BOUNDARIES, MESH, energy_on, set_up, snapshot
@@ -294,9 +297,89 @@ def test_a_given_outflow_needs_a_pressure_opening(tmp_path: Path) -> None:
 
 def test_a_start_at_rest_is_the_case_it_always_was(tmp_path: Path) -> None:
     session = set_up(tmp_path)
-    assert snapshot(session).initial is None
     configure(session, initial_fields="rest", start_velocity_x="3 [m/s]")
     assert snapshot(session).initial is None
+
+
+def test_an_automatic_start_is_potential_flow_where_that_was_measured(tmp_path: Path) -> None:
+    session = set_up(tmp_path)
+    assert snapshot(session).initial == InitialFields(potential=True)
+    configure(session, transient=True)
+    assert snapshot(session).initial is None  # a run in time starts from what is asked: rest
+    configure(session, transient=False)
+    energy_on(session)
+    assert snapshot(session).initial is None  # the energy solver reads another flux
+    given = snapshot(session)
+    plain = dataclasses.replace(given, engine="of14.incompressibleFluid")
+    assert with_automatic_start(plain, {}).initial == InitialFields(potential=True)
+    assert with_automatic_start(plain, {"initial_fields": "rest"}).initial is None
+    pressed = tuple(
+        dataclasses.replace(p, kind="pressure_inlet") if p.kind == "velocity_inlet" else p
+        for p in plain.patches
+    )
+    assert with_automatic_start(dataclasses.replace(plain, patches=pressed), {}).initial is None
+
+
+def _heated_box() -> SolveSnapshot:
+    """A closed box with a hot and a cold wall."""
+    return dataclasses.replace(
+        duct(),
+        engine="of14.fluid",
+        energy=True,
+        density_model="boussinesq",
+        thermal_expansion=3e-3,
+        gravity=(0.0, -9.81, 0.0),
+        rho=1.0,
+        nu=2e-5,
+        mu=2e-5,
+        cp=1005.0,
+        kappa=0.028,
+        T_ref=300.0,
+        turbulence="laminar",
+        monitor_patches=(),
+        patches=(
+            PatchCondition("hot", "wall", kind="wall", thermal="fixedValue", temperature=310.0),
+            PatchCondition("cold", "wall", kind="wall", thermal="fixedValue", temperature=290.0),
+        ),
+    )
+
+
+def test_natural_convection_in_a_box_starts_from_a_thicker_fluid() -> None:
+    box = _heated_box()
+    snap = with_automatic_start(box, {})
+    assert snap.initial == InitialFields(start_up=True)
+    files, steps = case_for(dataclasses.replace(snap, cores=2))
+    assert [s["name"] for s in steps][:5] == [
+        "thickFluid",
+        "startUp",
+        "startFields",
+        "decomposePar",
+        "solve",
+    ]
+    real, thick = (files[f"constant/physicalProperties{end}"] for end in ("", ".startUp"))
+
+    def value(text: str, key: str) -> float:
+        found = re.search(rf"\b{key}\s+([\d.e+-]+);", text)
+        assert found is not None
+        return float(found.group(1))
+
+    assert value(thick, "mu") == pytest.approx(100 * value(real, "mu"))
+    assert value(thick, "Pr") == pytest.approx(value(real, "Pr"))
+    assert re.search(r"endTime\s+50;", files["system/controlDict.startUp"])
+    assert re.search(r"\bU\s+0\.3;", files["system/fvSolution"])
+    # At rest it is the same case without them; open, driven or in time it needs no such start.
+    assert not any("startUp" in name for name in case_for(box)[0])
+    opened = (
+        *box.patches,
+        PatchCondition("top", "patch", kind="pressure_outlet", temperature=300.0),
+    )
+    for other in (
+        dataclasses.replace(box, patches=opened),
+        dataclasses.replace(box, gravity=(0.0, 0.0, 0.0)),
+        dataclasses.replace(box, transient=True),
+    ):
+        assert with_automatic_start(other, {}).initial is None
+    assert without_start(snap).initial == InitialFields()
 
 
 def test_a_start_from_the_inlets(tmp_path: Path) -> None:

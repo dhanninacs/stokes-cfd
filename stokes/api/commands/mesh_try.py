@@ -48,9 +48,11 @@ def mesh_settings(
 
     Read this before changing a mesh by hand; mesh.configure sets them, mesh.try compares several
     at once. Lengths are in metres here; mesh.configure takes '2 [mm]' too. A wall's own layers and
-    sizes are on its boundary, and smaller cells in a place are mesh.refine_add.
+    sizes are on its boundary, and smaller cells in a place are mesh.refine_add. What has no setting
+    can be set in the mesher's own dictionary with mesh.entry_set; `by_hand` counts those.
     """
     from stokes.mesh.catalogue import MESHERS
+    from stokes.mesh.entries import used
     from stokes.mesh.settings_guide import WISHES, explain
 
     node = ctx.session.project.find(SETTINGS_PATH) if ctx.session.project is not None else None
@@ -61,6 +63,8 @@ def mesh_settings(
         raise MeshInvalid(f"there is no mesher {chosen!r}; there are {', '.join(known)}")
     rows = explain(values, chosen, about or "", bool(everything))
     out: dict[str, Any] = {"mesher": chosen, "settings": rows}
+    if mine := used(values.get("entries"), chosen):
+        out["by_hand"] = len(mine)
     if about and not rows:
         out["message"] = f"no setting of {chosen} is about that; try: {', '.join(WISHES)}"
     return out
@@ -75,7 +79,7 @@ def mesh_settings(
             description="Up to 12: [{name, values?, mesher?, scale?, cells?, also?}]. `values` as "
             "mesh.configure takes them; `scale` times every cell size, or `cells` for about that "
             "many; `also` other calls, [{command, params}], of parameter.set, mesh.refine_*, "
-            "mesh.edit_* and mesh.body_role.",
+            "mesh.edit_*, mesh.entry_* and mesh.body_role.",
         ),
         ParamDef(
             "goals",
@@ -181,6 +185,19 @@ def mesh_try_cancel(ctx: CommandContext) -> dict[str, Any]:
     from stokes.api.mesh_trials import MeshTrials
 
     return {"cancelled": bool(MeshTrials.of(ctx.session).cancel())}
+
+
+@command(
+    "mesh.try_remove",
+    params=(ParamDef("trial", "string", description="The trial's id."),),
+    mutates=False,
+)
+def mesh_try_remove(ctx: CommandContext, trial: str) -> dict[str, Any]:
+    """Delete a trial with its variants' meshes. What mesh.try_use made of it stays in the project.
+    `jobs_left` names any the host kept because it could not be reached."""
+    from stokes.api.mesh_trials import MeshTrials
+
+    return {"removed": trial, "jobs_left": list(MeshTrials.of(ctx.session).remove(trial))}
 
 
 @command(

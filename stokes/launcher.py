@@ -35,6 +35,7 @@ REQUIREMENTS: tuple[str, ...] = (
     "pint>=0.24",
     "lark>=1.2",
     "cryptography>=43",
+    "h5py>=3.14",
     # extras the desktop app needs: ui, server, agent, cad
     "PySide6>=6.11",
     "fastapi>=0.115",

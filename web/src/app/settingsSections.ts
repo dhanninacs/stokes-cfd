@@ -80,6 +80,8 @@ export const SECTIONS: readonly Section[] = [
       // **The host LIST, drawn by its own component too**: adding a host is a form and trusting one
       // is a fingerprint check, neither of which fits a switch or a select.
       { id: "compute.remoteHosts", label: "Remote hosts", store: { kind: "readonly" }, control: "custom" },
+      // **Stokes Cloud**: our machines, paid from the account's credit (ADR-0078).
+      { id: "compute.cloud", label: "Stokes Cloud", store: { kind: "readonly" }, control: "custom" },
     ],
   },
   {

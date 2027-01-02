@@ -100,3 +100,23 @@ def test_the_coupled_engine_reads_them_after_the_run(
     assert session.execute("run.status")["state"] == "done"
     assert all(m["after_run"] for m in session.execute("run.status")["user_monitors"])
     check_balance(session)
+
+
+def test_settle_ends_a_run_that_never_meets_its_target(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One command on a set-up with no monitors: the run ends on the drop, far short of its limit,
+    with the value the long run has."""
+    session = duct(tmp_path, monkeypatch, residual_target=1e-12, iterations=600)
+    assert session.execute("monitor.settle")["made"] == ["pressure_drop"]
+    session.execute("mesh.generate", wait=True)
+    early = session.execute("run.start", wait=True)["run"]
+    told = session.execute("run.status", run=early)
+    assert told["converged_on"] == ["pressure_drop"] and told["limit"] == 600
+    assert 100 <= told["iterations"] < 450, "the residuals reach their floor first"
+    session.execute("monitor.settle", on=False)
+    long = session.execute("run.start", wait=True)["run"]
+    full = session.execute("run.status", run=long)
+    assert full["iterations"] > told["iterations"]
+    values = [r["user_monitors"][0]["value"] for r in (told, full)]
+    assert values[0] == pytest.approx(values[1], rel=2e-3)

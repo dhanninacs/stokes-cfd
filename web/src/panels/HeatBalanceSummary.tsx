@@ -9,6 +9,8 @@ import { readHeatBalance, solvedRadiation, type HeatBalance } from "./radiationM
 export default function HeatBalanceSummary({ run }: { run: string | null }) {
   const execute = useStore((s) => s.execute);
   const transient = useStore((s) => run !== null && s.run.runs.find((r) => r.id === run)?.transient === true);
+  // Asked again when a run that was being solved ends: it has no balance before.
+  const state = useStore((s) => s.run.runs.find((r) => r.id === run)?.state);
   const radiating = useStore((s) => run !== null && solvedRadiation(s.run.runs.find((r) => r.id === run)));
   const shownTime = useStore((s) => (s.results.data !== null && s.results.data.run === run ? s.results.data.time : null));
   const time = transient ? shownTime : null;
@@ -26,7 +28,7 @@ export default function HeatBalanceSummary({ run }: { run: string | null }) {
     return () => {
       live = false;
     };
-  }, [run, time, radiating, execute]);
+  }, [run, state, time, radiating, execute]);
 
   if (answer === null) return null;
   return (

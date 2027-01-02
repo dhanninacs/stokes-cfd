@@ -165,7 +165,7 @@ def _validate_patches(snap: SolveSnapshot) -> None:
 def fixed_velocity(condition: PatchCondition) -> PatchCondition:
     """A volume-flow inlet as its mean velocity: the program refuses `flowRateInletVelocity`.
     The snapshot already does this for an engine that is not OpenFOAM's own (`exact_flow`); this
-    is for a snapshot built for the CPU engine and handed to this writer."""
+    is for a snapshot built for the CPU engine, handed to this writer."""
     if condition.volume_flow is None:
         return condition
     return dataclasses.replace(condition, volume_flow=None)

@@ -34,6 +34,8 @@ ALSO = (
     "mesh.edit_add",
     "mesh.edit_remove",
     "mesh.body_role",
+    "mesh.entry_set",
+    "mesh.entry_reset",
 )
 MOST = 12
 #: The project as it is, tried with the others unless it is left out.

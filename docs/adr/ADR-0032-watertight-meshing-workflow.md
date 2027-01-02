@@ -85,6 +85,10 @@ logical core (24 here).
    decimals. The dual's angle is the settings' feature angle, never below 70°.
 6. **cfMesh steps carry `threads`** (1–256, cfMesh utilities only); the agent sets
    `OMP_NUM_THREADS` for that process, always explicitly, so the user's `cores` bounds the run.
+   Since 2027-01-02 also `GOMP_SPINCOUNT=3000`, unless the host sets how its threads wait. Measured
+   on Linux with four cores and one small mesh: with other programs running 3.0 s instead of 82 s,
+   with none 0.85 s against 0.84 s. Threads that sleep at once (`OMP_WAIT_POLICY=passive`) took
+   2.0 s with nothing else running.
    MPI cfMesh (decomposed surface, `-parallel`) is not used.
 7. **Gmsh stays unbuilt** in this slice: `gmsh.exe` sits outside `FOAM_APPBIN`, which is the only
    place the native agent resolves tools, and tetMesh already covers tetrahedra. Wiring it means

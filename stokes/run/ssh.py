@@ -40,6 +40,7 @@ from stokes.run.ssh_hosts import (
     check_host,
     check_python,
     known_hosts_path,
+    ssh_program,
     strict_options,
 )
 
@@ -111,7 +112,8 @@ def ssh_options(host: SshHost, home: Path | None = None) -> list[str]:
     check_host(host.user, field="user")
     check_python(host.python)
     return [
-        "ssh",
+        # Windows' own client on Windows (`ssh_program` says why), else `ssh` on PATH.
+        ssh_program(),
         # **`-F none` FIRST: read NO configuration file** (Opus L2). Without it the user's own
         # `~/.ssh/config` is consulted - and measured on this tree, a `ProxyCommand` in it **ran a
         # command** while our `-o` list said nothing about proxies. `-F none` is the one option that
@@ -178,6 +180,11 @@ def run_remote(
     try:
         result = subprocess.run(  # noqa: S603 - argv list, no shell, explicit timeout
             argv,
+            # **No stdin, ever** (ADR-0062, the SSH run). Inherited, it is the app's own stdin, and
+            # Windows' ssh waits on it: once a runner had opened its tunnel, every later command in
+            # the same process (`cat session.json`, `kill -0`, `cat secret`) sat out the whole 30 s
+            # timeout. Measured: nine of ten attaches in one process failed; with this, none did.
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             timeout=timeout,
@@ -397,12 +404,19 @@ def check_agent_importable(host: SshHost, home: Path | None = None) -> None:
     )
 
 
-def start_agent(host: SshHost, home: Path | None = None) -> dict[str, Any]:
+def start_agent(
+    host: SshHost, home: Path | None = None, *, stale: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """Start the detached agent and wait for it to record itself. Returns the session record.
 
     **The wait is a poll for the file, not an exit code**: the agent detaches, so ssh returns
     as soon as the command is accepted, and the record is what proves it is up. Polling also
     covers the case where an agent is already running - the record is simply already there.
+
+    **``stale`` is a record already known to be unusable** (ADR-0062): the one `ensure_agent` read
+    and found dead. It is still on the host when the poll begins, so without this the first poll
+    returned it - the dead agent's port - before the new agent had written its own. A record equal
+    to it is not an answer and the poll goes on.
     """
     # **`$HOME` for the remote shell to expand, not the client's own path** (Opus H3). `start_agent`
     # already quoted this one, so it and `remote_session` disagreed: the agent wrote its record to
@@ -453,7 +467,7 @@ def start_agent(host: SshHost, home: Path | None = None) -> dict[str, Any]:
     deadline = time.monotonic() + START_TIMEOUT_S
     while time.monotonic() < deadline:
         record = remote_session(host, home)
-        if record is not None:
+        if record is not None and record != stale:
             return record
         time.sleep(0.25)
     raise SshError(
@@ -463,22 +477,69 @@ def start_agent(host: SshHost, home: Path | None = None) -> dict[str, Any]:
     )
 
 
-def ensure_agent(host: SshHost, home: Path | None = None) -> dict[str, Any]:
-    """Attach to the host's agent, starting one when there is none or the recorded one is gone.
+def running_agent(
+    host: SshHost, home: Path | None = None, record: dict[str, Any] | None = None
+) -> dict[str, Any] | None:
+    """The record of an agent that is running on the host and that this client can use, or None.
+
+    **Whoever started it** (ADR-0062): a detached agent an earlier client launched and a
+    supervised one a service manager owns leave the same `session.json`, and nothing here tells
+    them apart. What makes it usable is unchanged - the recorded pid is alive on the host - and
+    what makes it OURS is decided later by the mutual handshake against the host's 0600 secret,
+    never by this record.
 
     **A stale record is the same as none** (the spec's rule): the machine may have rebooted, and a
     session file naming a pid that no longer exists must not become a failure.
+
+    **An agent of another protocol version is refused by name**, not attached to and not replaced:
+    it may be running somebody's job, and a second agent in the same state folder would take its
+    record. The handshake would fail anyway, with a message that says nothing about versions.
     """
-    record = remote_session(host, home)
+    from stokes_agent.protocol import PROTOCOL_VERSION
+
+    if record is None:
+        record = remote_session(host, home)
+    if record is None:
+        return None
+    pid = record.get("pid")
+    if not isinstance(pid, int) or isinstance(pid, bool) or not remote_alive(host, pid, home):
+        return None
+    spoken = record.get("protocol")
+    if isinstance(spoken, int) and not isinstance(spoken, bool) and spoken != PROTOCOL_VERSION:
+        raise SshError(
+            f"the agent running on {host.name} (pid {pid}) speaks protocol {spoken} and this "
+            f"Stokes speaks {PROTOCOL_VERSION}. Update stokes_agent on {host.name} and restart "
+            f"the agent there: its service if it runs as one, otherwise stop that process once "
+            f"its jobs have finished.",
+            code="host.agent_protocol",
+        )
+    return record
+
+
+def ensure_agent(host: SshHost, home: Path | None = None) -> dict[str, Any]:
+    """Attach to the host's agent, starting one when there is none or the recorded one is gone.
+
+    **Attach first, launch second** (ADR-0062): `running_agent` answers for an agent this client
+    did not start as readily as for one it did, so a host whose agent runs as a service is never
+    asked to start another.
+    """
+    recorded = remote_session(host, home)
+    record = running_agent(host, home, recorded)
     if record is not None:
-        pid = record.get("pid")
-        if isinstance(pid, int) and remote_alive(host, pid, home):
-            return record
+        return record
+    return launch_agent(host, home, stale=recorded)
+
+
+def launch_agent(
+    host: SshHost, home: Path | None = None, *, stale: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """The launch path: check the host can import the agent, then start one detached."""
+    if stale is not None:
         log.info("the recorded agent is gone; starting a fresh one", extra={"host": host.name})
     # **Asked once, before anything is started.** An agent that cannot import never writes a log, so
     # this is the only place a useful message can come from.
     check_agent_importable(host, home)
-    return start_agent(host, home)
+    return start_agent(host, home, stale=stale)
 
 
 def read_secret(host: SshHost, home: Path | None = None) -> str:
@@ -1087,20 +1148,94 @@ def trust_host(
     kept = [line for line in existing.splitlines() if line.strip()]
     if key_line.strip() not in {line.strip() for line in kept}:
         kept.append(key_line)
-    # **Written whole, and atomically**: a partial file is a known_hosts ssh cannot parse, which
-    # reads as "every host is unknown".
-    body = "\n".join(kept) + "\n"
-    descriptor, name = tempfile.mkstemp(dir=target.parent, prefix=".known_hosts-")
-    with os.fdopen(descriptor, "w") as handle:
-        handle.write(body)
-    Path(name).chmod(0o600)
-    Path(name).replace(target)
+    _write_known_hosts(target, kept)
     return {
         "host": host.name,
         "fingerprint": seen,
         "replaced": bool(held) and replace,
         "written": key_line.split()[0],
     }
+
+
+def _write_known_hosts(target: Path, lines: list[str]) -> None:
+    """**Written whole, and atomically**: a partial file is a known_hosts ssh cannot parse, which
+    reads as "every host is unknown"."""
+    from stokes.model.persist import replace_with_retry  # lazy: only a write pays for it
+
+    descriptor, name = tempfile.mkstemp(dir=target.parent, prefix=".known_hosts-")
+    with os.fdopen(descriptor, "w") as handle:
+        handle.write("\n".join(lines) + "\n")
+    Path(name).chmod(0o600)
+    replace_with_retry(Path(name), target)
+
+
+def pin_host_key(host: SshHost, public_key: str, home: Path | None = None) -> None:
+    """Accept exactly ``public_key`` (``ssh-ed25519 AAAA...``) from this host, and no other key.
+
+    **For a key this computer made itself** and gave to a machine it started. Nothing is
+    read from the network, so there is no fingerprint for a person to compare: a machine that
+    presents another key is refused by ssh. Any key held for the same address belongs to a machine
+    that had the address before and is dropped. A host somebody else set up goes through
+    `trust_host`.
+    """
+    from stokes.run.ssh_hosts import known_hosts_path
+
+    words = public_key.split()
+    if len(words) < 2 or words[0] != "ssh-ed25519":
+        raise SshError(f"not an ed25519 public key for {host.name}", code="host.key_unknown")
+    target = known_hosts_path(home)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    held = target.read_text(encoding="utf-8") if target.is_file() else ""
+    if _held_keys(held, host):
+        held = _remove_with_ssh_keygen(target, host)
+    kept = [line for line in held.splitlines() if line.strip()]
+    _write_known_hosts(target, [*kept, f"{_known_name(host)} {words[0]} {words[1]}"])
+
+
+#: The mark of a known_hosts line that names a signer of host keys, not a host key.
+CA_MARK = "@cert-authority"
+
+
+def trust_signers(host: SshHost, signers: tuple[str, ...], home: Path | None = None) -> None:
+    """Accept this one host if it shows a host certificate signed by one of ``signers`` (ADR-0078).
+
+    For a machine of Stokes Cloud: its own key is new each time, and what is trusted is the
+    service's signature on it. ssh checks that the certificate is for this host's name and has not
+    run out. The lines name this address alone, so the signers are trusted for no other host.
+    """
+    from stokes.run.ssh_hosts import known_hosts_path
+
+    keys = [signer.split() for signer in signers]
+    if not keys or any(len(words) < 2 or words[0] != "ssh-ed25519" for words in keys):
+        raise SshError(f"no key to check {host.name} with", code="host.key_unknown")
+    forget_signers(host, home)
+    target = known_hosts_path(home)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    held = target.read_text(encoding="utf-8") if target.is_file() else ""
+    if _held_keys(held, host):
+        held = _remove_with_ssh_keygen(target, host)
+    kept = [line for line in held.splitlines() if line.strip()]
+    name = _known_name(host)
+    _write_known_hosts(target, [*kept, *(f"{CA_MARK} {name} {w[0]} {w[1]}" for w in keys)])
+
+
+def forget_signers(host: SshHost, home: Path | None = None) -> None:
+    """Drop what `trust_signers` wrote for this host. ``ssh-keygen -R`` leaves such lines alone."""
+    from stokes.run.ssh_hosts import known_hosts_path
+
+    target = known_hosts_path(home)
+    if not target.is_file():
+        return
+    held = target.read_text(encoding="utf-8").splitlines()
+    start = f"{CA_MARK} {_known_name(host)} "
+    kept = [line for line in held if line.strip() and not line.startswith(start)]
+    if len(kept) != len([line for line in held if line.strip()]):
+        _write_known_hosts(target, kept)
+
+
+def _known_name(host: SshHost) -> str:
+    """The host as known_hosts spells it: bare at port 22, else ``[host]:port``."""
+    return host.host if host.port == 22 else f"[{host.host}]:{host.port}"
 
 
 def _held_keys(text: str, host: SshHost) -> list[str]:

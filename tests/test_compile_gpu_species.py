@@ -252,6 +252,7 @@ def test_monitors_are_read_after_the_run() -> None:
 def test_the_agent_takes_the_case_and_reads_it_as_the_species_engine() -> None:
     from stokes_agent.extract import SPECIES_ENGINE, discovers, engine_of_steps
     from stokes_agent.flags import ALLOWED_FLAGS
+    from stokes_agent.gpu_lock import GPU_PROGRAMS
     from stokes_agent.jobs import ALLOWED_UTILITIES
     from stokes_agent.lint import lint_text
 
@@ -259,6 +260,7 @@ def test_the_agent_takes_the_case_and_reads_it_as_the_species_engine() -> None:
     for name, text in files.items():
         assert not lint_text(name, text), name
     assert "gpuSpeciesFoam" in ALLOWED_UTILITIES and ALLOWED_FLAGS["gpuSpeciesFoam"] == {}
+    assert "gpuSpeciesFoam" in GPU_PROGRAMS
     assert engine_of_steps(steps) == SPECIES_ENGINE and discovers(engine_of_steps(steps))
 
 

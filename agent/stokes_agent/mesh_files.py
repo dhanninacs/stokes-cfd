@@ -73,10 +73,23 @@ def write_formats(
             _run(program, ["convert", str(job_dir), "--standard-shapes", "-o", str(source)],
                  scratch, environment, stop)  # fmt: skip
         target = scratch / FORMATS[name]
-        _run(program, ["export", str(source), f"--{name}", str(target)], scratch, environment, stop)
+        solids = _solids(job_dir, fluent or {}) if name == "cgns" else []
+        _run(program, ["export", str(source), f"--{name}", str(target), *solids],
+             scratch, environment, stop)  # fmt: skip
         if not target.is_file():
             raise MeshFileError(f"no {FORMATS[name]} was written")
         yield target
+
+
+def _solids(job_dir: Path, zones: Mapping[str, Any]) -> list[str]:
+    """What tells StokesMesh which cell zones are solid: it refuses a name the mesh has not."""
+    from stokes_agent import fluent_mesh
+
+    named = zones.get("solids", [])
+    if not isinstance(named, list) or not named:
+        return []
+    found = sorted(fluent_mesh.zone_names(job_dir).intersection(map(str, named)))
+    return ["--solids", ",".join(found)] if found else []
 
 
 def _write_fluent(

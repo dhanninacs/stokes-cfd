@@ -13,6 +13,7 @@
 import type { NodeSummary, UncoveredAnswer } from "../api/types";
 import { roleOf, type Role } from "../panels/meshTaskPages/bodiesModel";
 import { isOperationNode, operationReads } from "../panels/bodySteps";
+import { zoneBodyIds } from "../panels/zonesModel";
 import { isModellingOperation } from "../state/implicitFields";
 import { KIND_WORDS, inlineValueOf, rowWords, type InlineValue } from "../setup/basicSets";
 
@@ -140,6 +141,17 @@ export function bodyRegions(tree: NodeSummary | null): Map<string, BodyRegion> {
   return out;
 }
 
+/**
+ * The bodies that only mark a zone: a zone names them and no region holds them (a rotor's volume, a filter's). The
+ * view draws them faint, for they lie in the fluid and would hide it, its faces included.
+ */
+export function zoneVolumes(tree: NodeSummary | null): Set<string> {
+  const named = zoneBodyIds(tree);
+  if (named.size === 0) return named;
+  const held = bodyRegions(tree);
+  return new Set([...named].filter((id) => !held.has(id)));
+}
+
 /** The body ids a region tag holds whole, from its stored members (JSON text, or already a list). */
 function wholeBodies(stored: unknown): string[] {
   let members: unknown = stored;
@@ -166,7 +178,7 @@ export function fluidBody(bodies: readonly Body[]): Body | null {
 
 /** What the Fluid card says under the name of a body beside the first fluid. */
 export function otherBodyLine(body: Body): string {
-  if (body.region === undefined) return "Not in the simulation";
+  if (body.region === undefined) return body.role === "solid" ? "Left out until it has a material" : "Not in the simulation";
   const kind = body.region.kind === "solid" ? "Solid" : "Fluid";
   return body.region.materialName === null ? `${kind} · no material` : `${kind} · ${body.region.materialName}`;
 }

@@ -25,6 +25,7 @@ import MeshMore from "./MeshMore";
 import { CompareMeshes } from "../../panels/MeshPicker";
 import FillPicker from "../../panels/FillPicker";
 import TwoDControls from "../../panels/TwoDControls";
+import EveryBody from "./EveryBody";
 import MeshAdvice from "../../panels/MeshAdvice";
 import MeshGradeLines from "../../panels/MeshGradeLines";
 import MeshPreparing from "../../panels/MeshPreparing";
@@ -45,6 +46,8 @@ export default function MeshCard({ step }: { step: GuidedStep }) {
   const action = useAction();
   const generate = useGenerateState();
   const preparing = useMeshContext((c) => c.busy && c.busyStep !== "");
+  // What stopped a press before there was a job to fail: bodies that overlap, a surface that is open.
+  const refused = useMeshContext((c) => c.error);
 
   const settings = useMemo(() => meshSettings(tree), [tree]);
   const view = useMemo(() => readResult(findMeshNodes(tree).result), [tree]);
@@ -194,6 +197,7 @@ export default function MeshCard({ step }: { step: GuidedStep }) {
           {noLayers.text}
         </Note>
       )}
+      <EveryBody settings={settings} mesher={mesherId} disabled={action.busy || active} configure={(values) => void action.run(() => configureMesh(values))} />
       {!imported && <TwoDControls settings={settings} disabled={action.busy || active} configure={(values) => void action.run(() => configureMesh(values))} />}
       {!imported && <label className="guided-field">
         <span>Cores</span>
@@ -242,6 +246,7 @@ export default function MeshCard({ step }: { step: GuidedStep }) {
         )}
       </div>
       {preparing && !active && <MeshPreparing />}
+      {!preparing && !active && <ErrorLine text={plainSentence(refused)} />}
       {!generate.enabled && !active && !preparing && <Note>{generate.reason}</Note>}
       {active && (
         <div className="mesh-bar" role="progressbar" aria-label="Mesh progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={indeterminate || progress.fraction === null ? undefined : Math.round(progress.fraction * 100)} data-indeterminate={indeterminate} data-tone="busy">

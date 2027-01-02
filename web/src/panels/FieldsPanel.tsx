@@ -53,7 +53,9 @@ import { copyTableText, saveTextFile } from "./monitorsExport";
 import { FLOW_UNITS, atTimeText, csvFileName, dropSymbol, csvText, monitorPressureUnits, monitorRows, pressureDrop, runForMonitors, tableText } from "./monitorsModel";
 import { useMonitorsAt } from "./monitorsAt";
 import ForcesReadout from "./monitors/ForcesReadout";
+import LesReadout from "./monitors/LesReadout";
 import MonitorReadings from "./monitors/MonitorReadings";
+import RunStability from "./RunStability";
 import TimeScopeChoice from "./TimeScopeChoice";
 import ExtremesSection from "./ExtremesReadout";
 import ProbePanel from "./ProbePanel";
@@ -511,6 +513,7 @@ export default function FieldsPanel({ section }: { section?: string } = {}) {
         <section className="mesh-section" aria-label="Monitors" data-ws="results-monitors">
           <div className="section-title">Monitors</div>
           <MonitorReadings run={shownRun} />
+          <RunStability run={shownRun} />
           <StreamsSummary run={shownRun?.id ?? null} />
           <HeatBalanceSummary run={shownRun?.id ?? null} />
           {rows.length > 0 ? (
@@ -565,6 +568,7 @@ export default function FieldsPanel({ section }: { section?: string } = {}) {
             </Button>
           </div>
           <ForcesReadout run={shownRun} />
+          <LesReadout run={shownRun} />
         </section>
       )}
 

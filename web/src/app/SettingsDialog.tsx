@@ -26,6 +26,7 @@ import { useStore } from "../state/store";
 import ComputeSection from "./ComputeSection";
 import FoldersSection from "./FoldersSection";
 import HostsSection from "./HostsSection";
+import CloudSection from "./CloudSection";
 import { ResetDialog } from "../workspace/Customise";
 import { useWorkspace } from "../workspace/store";
 import { chooseTheme } from "../workspace/theme";
@@ -341,6 +342,8 @@ function OptionControl({ option, state, write, note, onChild, onClose }: Control
       return <ComputeSection />;
     case "compute.remoteHosts":
       return <HostsSection />;
+    case "compute.cloud":
+      return <CloudSection />;
     case "folders.paths":
       return <FoldersSection />;
     case "workspace.presets":

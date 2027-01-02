@@ -59,6 +59,7 @@ def test_the_settings_parameters_are_the_briefs() -> None:
         "domain_part": "ref",
         "box": "array",
         "margin": "quantity",
+        "entries": "json",
         "max_cells": "int",
         "cores": "int",
         "speed": "enum",
@@ -136,6 +137,7 @@ def test_the_settings_parameters_are_the_briefs() -> None:
         "shared_faces": "bool",
         "core_rows": "int",
         "volume_fill": "enum",
+        "filler": "enum",
         "fill_growth": "number",
         "outer_box": "enum",
     }

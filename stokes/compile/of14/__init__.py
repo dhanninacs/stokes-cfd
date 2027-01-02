@@ -63,6 +63,7 @@ from stokes.compile.parallel import (
 )
 from stokes.compile.snapshot import (
     SolveSnapshot,
+    convected_gradient,
     gradient_schemes,
     laplacian_scheme,
     sn_grad_scheme,
@@ -79,11 +80,15 @@ from .boundaries import (
     velocity_field,
 )
 from .control import average_function, purge_write, stop_function, transient_write
+from .tolerance import linear_tolerance
 
 #: The dialect and its version. **`WRITER_VERSION` enters the run basis** (T-214): two runs whose
 #: cases differ only by this writer's output must not be confused for the same run.
 DIALECT = "of14"
-WRITER_VERSION = "of14/3"
+WRITER_VERSION = "of14/4"
+#: The same for the two GPU engines this writer serves. 2: SIMPLEC and gpuAMG (ADR-0054 addendum
+#: 2027-01-01), so a run solved the old way is shown as out of date.
+GPU_WRITER_VERSION = f"{WRITER_VERSION}+gpu/2"
 
 #: The engines this writer can express, as `stokes/engines` will name them.
 #: `gpu.simple` (ADR-0054) is the same case run by gpuSimpleFoam on the GPU (`gpu_simple`), and
@@ -398,7 +403,7 @@ def _fv_schemes(snap: SolveSnapshot) -> Dict:
     convection = "Gauss" if snap.transient else "bounded Gauss"
     div_schemes = [
         Entry("default", Word("none")),
-        Entry("div(phi,U)", Raw(f"{convection} linearUpwind grad(U)")),
+        Entry("div(phi,U)", Raw(f"{convection} linearUpwind {convected_gradient(snap)}")),
         Entry("div((nuEff*dev2(T(grad(U)))))", Raw("Gauss linear")),
     ]
     if "R" in momentum_model(snap.turbulence).fields:
@@ -539,15 +544,19 @@ def _steady_solution(snap: SolveSnapshot) -> Dict:
                         Entry(
                             "p",
                             Dict(
-                                pressure.gpu_solver(snap, 1e-06, 0.1)
+                                pressure.gpu_solver(
+                                    snap, linear_tolerance(snap.residual_target, 1e-06), 0.1
+                                )
                                 if pressure.on_gpu(snap) and not gpu_simple.on_gpu_simple(snap)
                                 else (
                                     Entry("solver", Word("GAMG")),
-                                    Entry("tolerance", 1e-06),
+                                    Entry(
+                                        "tolerance", linear_tolerance(snap.residual_target, 1e-06)
+                                    ),
                                     Entry("relTol", 0.1),
                                     Entry("smoother", Word("GaussSeidel")),
-                                    # gpuSimpleFoam solves p with AmgX, or with its own gpuAMG
-                                    # when asked (FoamWin win.17; ADR-0054).
+                                    # gpuSimpleFoam solves p with its own gpuAMG, or with AmgX
+                                    # when asked (ADR-0054).
                                     *(
                                         (gpu_simple.gpu_amg(snap),)
                                         if gpu_simple.on_gpu_simple(snap)
@@ -562,7 +571,9 @@ def _steady_solution(snap: SolveSnapshot) -> Dict:
                                 (
                                     Entry("solver", Word("smoothSolver")),
                                     Entry("smoother", Word("symGaussSeidel")),
-                                    Entry("tolerance", 1e-05),
+                                    Entry(
+                                        "tolerance", linear_tolerance(snap.residual_target, 1e-05)
+                                    ),
                                     Entry("relTol", 0.1),
                                 )
                             ),
@@ -575,11 +586,7 @@ def _steady_solution(snap: SolveSnapshot) -> Dict:
                 Dict(
                     (
                         Entry("nNonOrthogonalCorrectors", 2 if snap.non_orthogonal else 0),
-                        # gpuSimpleFoam refuses SIMPLEC (ADR-0054): plain SIMPLE, relaxed.
-                        Entry(
-                            "consistent",
-                            Word("no" if gpu_simple.on_gpu_simple(snap) else "yes"),
-                        ),
+                        Entry("consistent", Word("yes")),
                         Entry(
                             "residualControl",
                             Dict(
@@ -592,12 +599,7 @@ def _steady_solution(snap: SolveSnapshot) -> Dict:
                     )
                 ),
             ),
-            Entry(
-                "relaxationFactors",
-                gpu_simple.relaxation(snap)
-                if gpu_simple.on_gpu_simple(snap)
-                else _steady_relaxation(snap),
-            ),
+            Entry("relaxationFactors", _steady_relaxation(snap)),
         )
     )
 

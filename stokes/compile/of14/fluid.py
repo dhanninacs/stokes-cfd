@@ -35,21 +35,32 @@ from stokes.compile.snapshot import (
     THERMAL_KINDS,
     PatchCondition,
     SolveSnapshot,
+    convected_gradient,
     gradient_schemes,
     laplacian_scheme,
     sn_grad_scheme,
 )
 
-from . import fluid_thermo, gpu_fluid, gpu_species, radiation, start_velocity, turbulence
+from . import (
+    fluid_thermo,
+    gpu_fluid,
+    gpu_species,
+    radiation,
+    start_up,
+    start_velocity,
+    turbulence,
+)
 from . import pressure as gpu_pressure
 from . import species as species_writer
 from . import zones as zone_writer
 from .boundaries import closed, validate_openings, validate_patch, velocity_field
 from .control import average_function, purge_write, stop_function, transient_write
 from .time_functions import function1, start_value, uniform_fixed_value
+from .tolerance import linear_tolerance, pressure_tolerance
 
 #: Changes in thermodynamics, time controls and model fields invalidate earlier generated cases.
-WRITER_VERSION = "of14-fluid/7"  # 7: second-order energy convection (linearUpwind)
+#: 7: second-order energy convection (linearUpwind). 8: closed natural convection, relaxed anew.
+WRITER_VERSION = "of14-fluid/8"
 
 #: The one engine this writer expresses (ADR-0027 decision 1), and the species engine whose gas
 #: path it shares (ADR-0052): `species_writer` adds the mixture, chemistry and species fields.
@@ -123,6 +134,14 @@ def write(snap: SolveSnapshot, heat_target: float | None = None) -> dict[str, st
         written.update(_species_files(snap))
     if snap.cores > 1:
         written["system/decomposeParDict"] = decompose_par_dict(snap.cores)
+    if start_up.asked(snap):
+        thick = start_up.thicker(snap)
+        written["system/controlDict" + start_up.ENDING] = render_file(
+            "controlDict", _control_dict(thick, monitored=False), location="system"
+        )
+        written["constant/physicalProperties" + start_up.ENDING] = render_file(
+            "physicalProperties", _physical_properties(thick), location="constant"
+        )
     return written
 
 
@@ -166,6 +185,8 @@ def steps(snap: SolveSnapshot) -> list[dict[str, Any]]:
     run: list[dict[str, Any]] = []
     if snap.species is not None:
         run.append(species_writer.chemkin_step())
+    if start_up.asked(snap):
+        run += start_up.steps(solver_name(snap))
     if snap.cores > 1:
         run.append(decompose_step())
     end = snap.end_time if snap.transient else snap.iterations
@@ -277,6 +298,7 @@ def _validate(snap: SolveSnapshot) -> None:
                 details={"code": "compile.invalid", "patch": condition.name},
             )
     validate_openings(snap.patches)
+    start_up.validate(snap)
     if snap.initial is not None and snap.initial.potential:
         # potentialFoam writes a volume flux, and this solver reads a mass flux of the same name.
         raise CompileUnsupported(
@@ -397,8 +419,15 @@ def _word_or_refuse(text: str, what: str) -> None:
 # ---------------------------------------------------------------------- system/
 
 
-def _control_dict(snap: SolveSnapshot) -> Dict:
-    """Time and output controls; transient durations are physical seconds."""
+def _control_dict(snap: SolveSnapshot, *, monitored: bool = True) -> Dict:
+    """Time and output controls; transient durations are physical seconds. ``monitored`` is off for
+    the start-up's fluid, whose numbers are nobody's result."""
+    watched = (
+        *_monitors(snap),
+        *user_monitors.functions(snap),
+        *radiation.functions(snap),
+        *average_function(snap, fluid_thermo.energy_field(snap)),
+    )
     items: list[Any] = [
         Entry("solver", Word(solver_name(snap))),
         Entry("startFrom", Word("startTime")),
@@ -420,15 +449,7 @@ def _control_dict(snap: SolveSnapshot) -> Dict:
         # **Stop writes rather than kills** (`control.py`): always present, monitors or not.
         Entry(
             "functions",
-            Dict(
-                (
-                    stop_function(),
-                    *_monitors(snap),
-                    *user_monitors.functions(snap),
-                    *radiation.functions(snap),
-                    *average_function(snap, fluid_thermo.energy_field(snap)),
-                )
-            ),
+            Dict((stop_function(), *(watched if monitored else ()))),
         ),
     ]
     return Dict(tuple(items))
@@ -617,7 +638,7 @@ def _fv_schemes(snap: SolveSnapshot) -> Dict:
     energy = fluid_thermo.energy_field(snap)
     convection = "Gauss" if snap.transient else "bounded Gauss"
     on_gpu = gpu_fluid.on_gpu_fluid(snap)
-    momentum = gpu_fluid.MOMENTUM if on_gpu else "linearUpwind grad(U)"
+    momentum = gpu_fluid.MOMENTUM if on_gpu else f"linearUpwind {convected_gradient(snap)}"
     div_schemes = [
         Entry("default", Word("none")),
         Entry("div(phi,U)", Raw(f"{convection} {momentum}")),
@@ -659,16 +680,21 @@ def _fv_solution(snap: SolveSnapshot, heat_target: float | None = None) -> Dict:
     pressure = fluid_thermo.pressure_field(snap)
     energy = fluid_thermo.energy_field(snap)
     hydrostatic = _hydrostatic(snap)
+    pressure_stop = pressure_tolerance(snap, 1e-07)
+    transport_stop = 1e-07
+    if not snap.transient:
+        lowest = min(snap.residual_target, heat_target or snap.residual_target)
+        transport_stop = linear_tolerance(lowest, 1e-07)
 
     def pressure_solver(final: bool = False) -> Dict:
         whole_gpu = gpu_fluid.on_gpu_fluid(snap) or gpu_species.on_gpu_species(snap)
         if gpu_pressure.on_gpu(snap) and not whole_gpu:
-            return Dict(gpu_pressure.gpu_solver(snap, 1e-07, 0 if final else 0.1))
+            return Dict(gpu_pressure.gpu_solver(snap, pressure_stop, 0 if final else 0.1))
         return Dict(
             (
                 Entry("solver", Word("GAMG")),
                 Entry("smoother", Word("GaussSeidel")),
-                Entry("tolerance", 1e-07),
+                Entry("tolerance", pressure_stop),
                 Entry("relTol", 0 if final else 0.1),
                 # gpuFluidFoam (p_rgh) and gpuSpeciesFoam (p) solve with AmgX or their own
                 # gpuAMG and do not read the solver's name (as gpuSimpleFoam, ADR-0054).
@@ -681,7 +707,7 @@ def _fv_solution(snap: SolveSnapshot, heat_target: float | None = None) -> Dict:
             (
                 Entry("solver", Word("smoothSolver")),
                 Entry("smoother", Word("symGaussSeidel")),
-                Entry("tolerance", 1e-07),
+                Entry("tolerance", transport_stop),
                 Entry("relTol", 0 if final else 0.1),
             )
         )
@@ -742,6 +768,11 @@ def _fv_solution(snap: SolveSnapshot, heat_target: float | None = None) -> Dict:
     entries = [Entry("solvers", Dict(tuple(solvers))), Entry("PIMPLE", Dict(tuple(pimple)))]
     if not snap.transient:
         p_relax, eq_relax = _relaxation(snap)
+        u_relax = eq_relax
+        if heat_target is None and start_up.natural_convection(snap) and not snap.non_orthogonal:
+            # Measured with the start-up: Ra 1e5 in 750 iterations instead of 919, and Ra 1e6, which
+            # did not converge in 2,900 with the factors above, in 1,401.
+            p_relax, u_relax = 0.7, 0.3
 
         def chosen(user: float | None, own: float) -> float:
             return own if user is None else user  # the user's factor, else this writer's (ADR-0045)
@@ -761,7 +792,7 @@ def _fv_solution(snap: SolveSnapshot, heat_target: float | None = None) -> Dict:
                             "equations",
                             Dict(
                                 (
-                                    Entry("U", chosen(snap.relax_velocity, eq_relax)),
+                                    Entry("U", chosen(snap.relax_velocity, u_relax)),
                                     Entry(energy, chosen(snap.relax_energy, eq_relax)),
                                     Entry('".*"', chosen(snap.relax_turbulence, eq_relax)),
                                 )

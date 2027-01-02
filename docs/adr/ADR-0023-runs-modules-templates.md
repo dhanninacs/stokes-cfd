@@ -381,3 +381,111 @@ queued run waits for one point and not for the study.
 A waiting run has no record yet, because a record reads as a run in flight: **closing the project or
 the app drops the runs that have not started.** One thread starts the next run and lives only while one
 waits; it polls twice a second, since a refused start ends with no event.
+
+## Addendum (2027-01-02): a steady run ends when its numbers have settled
+
+Many turbulent runs never meet the residual target: they spend every iteration allowed while the
+numbers asked for have not moved for a thousand. On a cloud machine that is paid for.
+
+1. **`monitor.settle` turns the early end on in one step.** It watches the project's own monitors or,
+   with none, makes each flow's pressure drop (its flow rate where the pressure is given at both
+   ends) and, with heat, its outlet temperature. 0.2 % over 50 iterations, a temperature a twentieth
+   of that because it is read in kelvin. One undo step, one button, and a switch beside Rent, on
+   unless it is taken off.
+2. **`stop_rule` gains `watched`**: every watched number has settled and the residuals have stopped
+   moving, or the residual target is met, whichever is first. `any` would end a run at the first
+   number, `all` would wait for a target that is never met. Under it a number that never moved (a flow
+   rate that is given) is not waited for.
+3. **A number that keeps swinging has settled when its mean has.** Two stretches of 100 iterations, one
+   after the other: their means agree within the tolerance, the second swings at most a quarter wider,
+   and both cross their mean four times or more. The results show the average with its swing.
+4. **The residuals must stand still too.** A number can rest on its way: the heated step below held a
+   pressure drop of -7.4 Pa, where it ends at +2.8, for 150 iterations, moving as little as 0.57 % in
+   50, and its outlet temperature alone would have ended the run there. Its residuals were still on
+   the move. So each residual has to be under its target or have a mean over the last window
+   within 10 % of the window before. In the ten cases that was never so while an answer was wrong; at
+   20 % it was, in one.
+5. **The run says what it saved**: "pressure_drop settled at 308 of 2000 iterations".
+
+**Measured** (cfMesh cubes, one core, run to 2,000 iterations or a residual of 1e-9 and the rule
+applied to the recorded values by the agent's own class; the difference is the average the run would
+have reported against the mean of its last 400 iterations, or of its last quarter when it ended sooner):
+
+| Case | Cells | Ends at | Of | Target 1e-3 met at | Largest difference |
+|---|---|---|---|---|---|
+| Duct, laminar | 8,000 | 108 | 212 | 59 | 0.001 % |
+| Step, laminar | 15,020 | 103 | 218 | 54 | 0.001 % |
+| Bar in a channel, laminar | 23,128 | 100 | 218 | 44 | 0.001 % |
+| Heated duct, laminar | 8,000 | 132 | 2,000 | 83 | 0.001 % |
+| Contraction, k-epsilon | 11,220 | 201 | 2,000 | 152 | 0.001 % |
+| Duct, k-omega SST | 8,000 | 155 | 2,000 | never | 0.002 % |
+| Step, k-omega SST | 15,020 | 308 | 2,000 | never | 0.024 % |
+| Cube in a channel, k-omega SST | 10,264 | 138 | 2,000 | never | 0.001 % |
+| Bar in a channel, k-omega SST (swings) | 23,128 | 318 | 2,000 | never | 0.057 % |
+| Heated step, k-omega SST (swings) | 15,020 | 780 | 2,000 | never | 0.007 % |
+
+Where the residual target is met first, it still ends the run, so the rule changes nothing there.
+
+**And as a person would run them** (the default target 1e-3, up to 2,000 iterations, the linear
+solvers' tolerances that go with it), with the rule and without:
+
+| Case | Without | With | The number asked for, without and with |
+|---|---|---|---|
+| Duct, k-omega SST | 2,000, target not met | 158 | 38.302, 38.303 Pa |
+| Step, k-omega SST | 2,000, target not met | 310 | 6.5676, 6.5669 Pa |
+| Cube, k-omega SST | 2,000, target not met | 142 | 0.012393, 0.012393 N |
+| Bar, k-omega SST (swings) | 2,000, target not met | 273 | 0.02868, 0.02863 N |
+| Contraction, k-epsilon | 152 | 152 | 312.87 Pa |
+| Heated step, k-omega SST | 564 | 564 | 2.7902 Pa |
+
+**Limits.** These cases are small, and a large mesh takes more iterations to settle: a number that
+creeps by less than 0.2 % in 50 iterations, with its residuals level, is taken for settled however far
+it still has to go. A number near zero may never come within 0.2 % of itself; the run then goes on as
+before.
+
+**It cannot tell an unstable steady flow from a stable one, and nor can the residual target.** The step
+is a duct that widens on both sides alike. The evenly split flow solves the equations, but the jet
+leaves it for one wall. On 15,020 cells it does so within 500 iterations. On 61,472 cells the even flow
+stands from iteration 400 to 860, most of it with every residual under 1e-3: a default run ends at 359,
+"converged", at -7.36 Pa with both halves at 4.9 m/s, where 2,000 iterations give 0.02 Pa with 8.0 m/s
+on one side and 1.9 on the other. This rule would have ended it at 429, no better (issue #120).
+
+The GPU engines (`gpu.*`, `coupled.gpu`) read monitors only after the run, so they cannot end this way;
+`monitor.settle` refuses them by name, and the rent page says so.
+
+## Addendum 2027-01-02, second part: is a steady flow stable? (issue #120)
+
+A steady run can converge on a flow that solves the equations and is not stable (the limits above).
+`run.start start_from=<run> push=true` takes a converged run's fields, pushes the flow out of balance,
+solves again and has the agent compare the two velocity fields; `run.stability` gives the verdict.
+
+1. **The push is a shear of a tenth**: each cell's own velocity, 10 % more at one edge of the flow and
+   10 % less at the other, across both directions the flow does not go in
+   (`stokes_agent.steadiness`). Random numbers of the same size are damped at once: started with them, the
+   widening duct still ended at -7.35 Pa. Half the speed moves a stable flow's answer too (below).
+2. **The verdict compares the whole velocity field**, not the monitors: a pressure drop near zero has
+   no useful percentage. Under 1 % away the flow holds, above 5 % it does not.
+3. **It is asked for, not done by itself.** As a start for every steady run the shear would have cost the
+   cases that are stable: the contraction met its target in 152 iterations from potential flow, and not
+   within 700 from the sheared start.
+4. Only a converged, steady run of one region whose set-up has not changed is checked: the two runs differ
+   in the push alone.
+
+**Measured** (FoamWin 14, one core, residual target 1e-3, 10 % unless said):
+
+| Flow | Velocity field, away from where it was | The number asked for, before and after |
+|---|---|---|
+| Heated step, 61,472 cells, "converged" at 359 | **35.7 %** | -7.36, -0.08 Pa |
+| Contraction, k-epsilon | 0.07 % | 265.90, 265.92 Pa |
+| Duct, k-omega SST | 0.003 % | 32.553, 32.553 Pa |
+| Cube, k-omega SST | 0.005 % | 0.012393, 0.012392 N |
+| Duct, step and heated duct, laminar | 0.000, 0.069, 0.006 % | the same to 0.04 % |
+| Bar, k-omega SST, whose wake swings | 17.5 % | 0.02865, 0.02860 N |
+| Bar, pushed by half the speed | 25.8 % | 0.02865, 0.02836 N |
+
+The bar never stands still, pushed or not (16.7 % without a push), so `left` also means a flow with no
+steady state; the message says to solve in time where the numbers swing.
+
+**Limits.** A flow that holds against this push may still give way to another one: along the flow, or in
+time. The flow can end at either wall, and nothing says which one a real duct would choose. The agent reads
+the mesh and the velocity as text, up to 1 GiB a file.

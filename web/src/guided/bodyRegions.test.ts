@@ -1,7 +1,7 @@
 /** A body is what its region is (ADR-0042): two fluids and the solid between them, read from the tree. */
 import { describe, expect, it } from "vitest";
 import type { NodeSummary } from "../api/types";
-import { bodyRegions, fluidBody, otherBodyLine, readBodies, simulatedBodies } from "./guidedTree";
+import { bodyRegions, fluidBody, otherBodyLine, readBodies, simulatedBodies, zoneVolumes } from "./guidedTree";
 
 function node(type: string, name: string, path: string, params: NodeSummary["params"] = {}, children: NodeSummary[] = []): NodeSummary {
   return { id: `${type}:${name}`, type, name, status: "ok" as NodeSummary["status"], params, path, children_count: children.length, children };
@@ -58,7 +58,7 @@ describe("a body is what its region is", () => {
     expect(bracket?.role).toBe("solid");
     expect(bracket?.region).toBeUndefined();
     expect(simulatedBodies(bodies).map((b) => b.name)).not.toContain("bracket");
-    expect(otherBodyLine(bracket!)).toBe("Not in the simulation");
+    expect(otherBodyLine(bracket!)).toBe("Left out until it has a material");
   });
 
   it("keeps a left-out body left out whatever region holds it", () => {
@@ -72,5 +72,18 @@ describe("a body is what its region is", () => {
     const bodies = readBodies(exchanger());
     expect(otherBodyLine(bodies[1])).toBe("Fluid · Water");
     expect(otherBodyLine(bodies[2])).toBe("Solid · Aluminium");
+  });
+});
+
+describe("a body that only marks a zone", () => {
+  it("is one no region holds: a heated wall is a body of the run all the same", () => {
+    const tree = exchanger([node("part", "rotor", "/geometry/rotor")]);
+    const zone = (name: string, type: string, body: string) => node(type, name, `/regions/water/zones/${name}`, { body: `part:${body}` });
+    const regions = tree.children?.find((c) => c.path === "/regions");
+    const water = regions?.children?.[0];
+    if (water === undefined) throw new Error("no region");
+    water.children = [node("group", "zones", "/regions/water/zones", {}, [zone("turning", "rotating_zone", "rotor"), zone("heated", "heat_source", "wall")])];
+    expect([...zoneVolumes(tree)]).toEqual(["part:rotor"]);
+    expect(zoneVolumes(exchanger()).size).toBe(0);
   });
 });

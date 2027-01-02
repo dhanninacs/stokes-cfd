@@ -146,11 +146,28 @@ def test_tetrahedra_get_gradients_that_converge_on_them() -> None:
         made = write(dataclasses.replace(case, tetrahedral=True))["system/fvSchemes"]
         gradients = made.split("gradSchemes")[1].split("}")[0]
         assert re.search(rf"default +{rest};", gradients)
-        assert re.search(r"grad\(U\) +leastSquares;", gradients)
+        assert re.search(r"\bgrad\(U\) +leastSquares;", gradients)
+        # The convection limits it: a ball's tetrahedra blew up without
+        assert "limitedGrad(U)  cellLimited leastSquares 1;" in gradients
+        assert "div(phi,U)      bounded Gauss linearUpwind limitedGrad(U);" in made
+        assert "limitedGrad" not in write(case)["system/fvSchemes"]
         # A poor mesh keeps what it is known to be stable with
         both = write(dataclasses.replace(case, tetrahedral=True, non_orthogonal=True))
         poor = write(dataclasses.replace(case, non_orthogonal=True))
         assert both["system/fvSchemes"] == poor["system/fvSchemes"]
+
+
+@pytest.mark.parametrize("engine", ["gpu.simple", "gpu.fluid"])
+def test_the_gpu_programs_get_gradients_they_read_on_tetrahedra(engine: str) -> None:
+    """gpuSimpleFoam stops at `leastSquares` and `pointLinear`."""
+    from stokes.compile.snapshot import convected_gradient, gradient_schemes
+    from tests.test_compile_of14 import duct
+
+    snap = dataclasses.replace(duct(), tetrahedral=True, engine=engine)
+    schemes = dict(gradient_schemes(snap, rebuilt=engine == "gpu.fluid"))
+    assert schemes.pop("default") == "Gauss linear"
+    assert schemes == ({} if engine == "gpu.fluid" else {"grad(U)": "cellLimited Gauss linear 1"})
+    assert convected_gradient(snap) == "grad(U)"
 
 
 def test_the_mesh_check_says_whether_there_are_tetrahedra() -> None:
@@ -285,8 +302,8 @@ def test_the_executor_dispatches_by_snapshot() -> None:
 
 
 def test_the_version_and_basis() -> None:
-    assert fluid.WRITER_VERSION == "of14-fluid/7"
-    assert fluid.basis(elbow()) == "of14-fluid/7:of14.fluid:laminar"
+    assert fluid.WRITER_VERSION == "of14-fluid/8"
+    assert fluid.basis(elbow()) == "of14-fluid/8:of14.fluid:laminar"
 
 
 # ---------------------------------------------------------------- kOmegaSST (ADR-0028)

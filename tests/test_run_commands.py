@@ -234,6 +234,7 @@ def test_all_twenty_five_run_commands_are_registered() -> None:
         "run.time_ranges",
         "run.compare",
         "run.diagnose",
+        "run.stability",
     }
 
 

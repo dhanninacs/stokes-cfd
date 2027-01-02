@@ -133,6 +133,7 @@ def test_the_agent_takes_the_case_and_reads_it_as_the_reference_solver_s() -> No
     fields; the wall sensitivity is reconstructed from U and Ua (`stokes_agent.sensitivity`)."""
     from stokes_agent.extract import engine_of_steps, units_for
     from stokes_agent.flags import ALLOWED_FLAGS
+    from stokes_agent.gpu_lock import GPU_PROGRAMS
     from stokes_agent.jobs import ALLOWED_UTILITIES
     from stokes_agent.lint import lint_text
 
@@ -140,6 +141,7 @@ def test_the_agent_takes_the_case_and_reads_it_as_the_reference_solver_s() -> No
     for name, text in files.items():
         assert not lint_text(name, text), name
     assert "gpuAdjointFoam" in ALLOWED_UTILITIES and ALLOWED_FLAGS["gpuAdjointFoam"] == {}
+    assert "gpuAdjointFoam" in GPU_PROGRAMS
     cpu_steps = case_for(step(engine=adjoint.ENGINE))[1]
     assert engine_of_steps(steps) is None and engine_of_steps(cpu_steps) is None
     assert units_for(engine_of_steps(steps))["p"] == "m2/s2"

@@ -161,6 +161,23 @@ KNOWN: dict[str, Variable] = {
             "Q",
         ),
         Variable(
+            "eddyCells",
+            "Cells across the large eddies",
+            "Turbulence",
+            "The size of the large eddies over the size of the cells, from a steady run's k and ε "
+            "or ω. 5 or more is fine enough for an LES: it then resolves about 80 % of the "
+            "turbulent energy. Close to a wall it always falls to zero.",
+            "L/Δ",
+        ),
+        Variable(
+            "resolvedShare",
+            "Resolved turbulent energy",
+            "Turbulence",
+            "The share of the turbulent energy the LES resolved and did not model, from its time "
+            "averages. 0.8 or more is the usual aim.",
+            "M",
+        ),
+        Variable(
             "wallShearStress_mag",
             "Wall shear stress",
             "Wall",

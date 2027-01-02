@@ -322,6 +322,7 @@ def test_a_turning_shaft_drives_the_exact_profile_across_the_zones_edge(
 def test_a_paddle_is_where_it_turned_to(session: Any, tmp_path: Path, turbulence: str) -> None:
     """A 16 x 4 mm paddle turned by 45 degrees on a sliding mesh: the results show it there, with
     the fastest water at its tips."""
+    from stokes_agent.extract import cut_slice
     from tools.e2e_support import _output_part
 
     height, speed, time = 0.010, 5.0, np.pi / 4 / 5.0  # m, rad/s, s
@@ -356,7 +357,12 @@ def test_a_paddle_is_where_it_turned_to(session: Any, tmp_path: Path, turbulence
     mesh(session, flow, "snappy", "2 [mm]")
     settings = {"transient": True, "end_time": f"{time} [s]", "delta_t": f"{time / 50} [s]"}
     settings["turbulence"] = turbulence
-    solved = Solved(run(session, tmp_path, **settings), "")
+    case = run(session, tmp_path, **settings)
+    solved = Solved(case, "")
+    # A cut has the velocity (the reader dropped it for the coupling patches' leftovers)
+    cut = cut_slice(case, [0.0, 0.0, height / 2], [0.0, 0.0, 1.0])
+    assert cut["fields"]["U"].shape == cut["positions"].shape
+    assert float(cut["fields"]["U_mag"].max()) == pytest.approx(speed * 0.00825, rel=0.15)
     # The mesh: the paddle's points, from its own axes, lie on the paddle turned back
     patch = solved.mesh.patch("paddle")
     at = solved.faces[patch.start : patch.start + patch.size, :2]

@@ -99,6 +99,7 @@ from .jobpaths import (
 )
 from .lint import CELL_TO_REGION, Finding, is_mesh_path, lint_file, lint_job
 from .lint_external import ProbedInstall, lint_file_external, lint_job_external
+from .lost_numbers import NumberWatch
 from .parsers import PARSERS
 from .stopping import STOP_FILE, request_stop  # noqa: F401 - STOP_FILE: tests and clients
 
@@ -145,6 +146,7 @@ ALLOWED_UTILITIES = frozenset(
         # then set each back to `symmetry`. `foamDictionary`'s arguments are pinned to that one
         # edit of `constant/polyMesh/boundary` (`flags.py`).
         "improveSymmetryPlanes",
+        "renumberMesh",
         "foamDictionary",
         # **StokesMesh** (ADR-0070), the open-source fork of cfMesh: marks a surface's sharp edges,
         # and its tool for finished meshes and surfaces. Whole argument lists are matched
@@ -250,7 +252,14 @@ MAX_HEALTHY_LOG_BYTES = 512 * 1024 * 1024
 #: bounded the folder: a 500 MiB surface plus a case plus artifacts is over 1 GiB, and `job.create`
 #: accepted as many jobs as a client sent. 1 GiB is the owner's number and is comfortably above a
 #: real mesh case (the demo's 153 k-cell mesh is ~36 MiB).
+#:
+#: **This is the floor now, not the limit** (2027-01-02): a text mesh passes 1 GiB at about 5
+#: million cells. A host whose owner has set nothing gives one job half of its free disk
+#: (`max_job_bytes`), so two can never fill it, and the reserve below is kept besides.
 MAX_JOB_BYTES = 1024 * 1024 * 1024
+#: The most one job gets by the free disk alone; more than this is for the owner to set.
+MAX_UNSET_JOB_BYTES = 64 * 1024 * 1024 * 1024
+MAX_COPY_BYTES = 2 * 1024 * 1024 * 1024
 
 #: Free space that must remain AFTER a write, so a job cannot fill the disk it shares.
 #:
@@ -260,6 +269,54 @@ MAX_JOB_BYTES = 1024 * 1024 * 1024
 #: "the disk is full and nothing works" into a message naming the request and the room left.
 #: 1 GiB of reserve is enough for the OS, the log files and the editor to keep working.
 DISK_RESERVE_BYTES = 1024 * 1024 * 1024
+
+
+#: The largest chunk `job.upload_chunk` takes: one frame, as `job.put`'s.
+MAX_UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024
+#: The host owner's own limits (ADR-0062, M5), read from the agent's environment each time they
+#: are needed. **Host-side on purpose**: how much one job may hold is a decision about the host's
+#: disk, so it is set where the agent runs and a client can only ask what it is (`agent.info`).
+MAX_JOB_BYTES_ENV = "STOKES_AGENT_MAX_JOB_BYTES"
+MAX_FILE_BYTES_ENV = "STOKES_AGENT_MAX_FILE_BYTES"
+#: The bounds a configured limit is held to: at least a megabyte, at most a tebibyte.
+_LIMIT_BOUNDS = (1024 * 1024, 1024**4)
+
+
+def _env_bytes(name: str, default: int) -> int:
+    """A byte limit from the environment, or ``default`` when it is unset or not a whole number
+    inside `_LIMIT_BOUNDS`. A value that cannot be used is ignored, never guessed at."""
+    raw = os.environ.get(name, "").strip()
+    if not raw.isdigit():
+        return default
+    value = int(raw)
+    low, high = _LIMIT_BOUNDS
+    return value if low <= value <= high else default
+
+
+def _half_the_room() -> int:
+    """Half of what the jobs' disk has free beyond its reserve, at most `MAX_UNSET_JOB_BYTES`."""
+    place = default_root()
+    while not place.exists() and place != place.parent:
+        place = place.parent
+    return min((_free_bytes(place) - DISK_RESERVE_BYTES) // 2, MAX_UNSET_JOB_BYTES)
+
+
+def max_job_bytes() -> int:
+    """The most one job's folder may hold on this host: the owner's setting, else half the free
+    disk, and never under 1 GiB."""
+    return _env_bytes(MAX_JOB_BYTES_ENV, max(MAX_JOB_BYTES, _half_the_room()))
+
+
+def max_file_bytes() -> int:
+    """The most one staged file may be on this host: the owner's setting, else half of what a job
+    may hold by the disk, and never under 512 MiB."""
+    return _env_bytes(MAX_FILE_BYTES_ENV, max(MAX_FILE_BYTES, _half_the_room() // 2))
+
+
+def max_copy_bytes() -> int:
+    """The most a job may take over from another (its mesh, its last time): what one job may hold.
+    An owner's lower setting does not go under the 2 GiB this always allowed."""
+    return max(MAX_COPY_BYTES, max_job_bytes())
 
 
 def _free_bytes(path: Path) -> int:
@@ -298,6 +355,7 @@ MESHERS = frozenset(
         "generateBoundaryLayers",
         "polyDualMesh",
         "improveSymmetryPlanes",
+        "renumberMesh",
         "foamDictionary",
         "stokesmesh",
         # ADR-0042: `topoSet` rewrites the cell zones of the mesh the job just made, and
@@ -347,6 +405,13 @@ INNER_ZONE_OPS = ("fold_zones", "region_zones")
 #: The action that takes a solve's starting fields from a finished job of this agent
 #: (`stokes_agent.start_fields`, ADR-0022 addendum 2026-12-15). It names a job id, not a path.
 START_OP = "start_fields"
+#: How far a pushed flow ended from the one it was pushed away from (`stokes_agent.steadiness`,
+#: ADR-0023 addendum 2027-01-02). It names a job id, not a path.
+CHANGE_OP = "field_change"
+
+#: Solve a thicker fluid first and start from it (`stokes_agent.start_up`, ADR-0022 addendum
+#: 2027-01-01). It names a stage, `begin` or `end`, and no path: the two files are fixed.
+START_UP_OP = "start_up"
 
 #: One region's mesh taken from a finished job of this agent, where nothing it follows from has
 #: changed (ADR-0070). It names a job id and a region, not a path.
@@ -515,6 +580,12 @@ class JobTooLarge(JobError):
     """
 
     code = "agent.too_large"
+
+
+class JobGpuBusy(JobError):
+    """Every GPU on this host is held by another job (ADR-0062, M5). The job stays queued."""
+
+    code = "agent.gpu_busy"
 
 
 class JobNoSpace(JobError):
@@ -751,6 +822,10 @@ WIN19_MARKER = b"held for every fluid region"
 TRANSIENT_MARKER = b"COUPLED transient: ddt"
 #: The line it prints from win.20 on before a time loop over several fluid regions.
 WIN20_MARKER = b"Transient with several fluid regions"
+#: The line gpuSimpleFoam prints from win.22 on for `SIMPLE { consistent yes; }`; older ones refuse
+#: it ("SIMPLE consistent yes (SIMPLEC)"), after reading the whole mesh.
+SIMPLEC_MARKER = b", SIMPLEC (consistent)"
+_SIMPLEC = re.compile(r"^\s*consistent\s+(?:yes|on|true)\s*;", re.MULTILINE)
 #: `transient yes;` inside a `COUPLED` dictionary (the coupled writers put nothing else there).
 _TRANSIENT = re.compile(r"^\s*transient\s+yes\s*;", re.MULTILINE)
 #: A case that runs gpuSimpleFoam's coupled mode: a `COUPLED` dictionary in `system/fvSolution`.
@@ -783,7 +858,7 @@ def required_release(utility: str, job_dir: Path) -> tuple[bytes, str] | None:
     """The marker a step's program must carry and the FoamWin release that has it, or None:
     a foamMultiRun case (`regionSolvers`) needs win.19's coupledSimpleFoam (win.20's in time) or
     win.18's gpuSimpleFoam; gpuSimpleFoam's coupled mode or kOmegaSST on one region needs win.18;
-    coupledSimpleFoam in time on one region needs win.14."""
+    coupledSimpleFoam in time on one region needs win.14; gpuSimpleFoam's SIMPLEC needs win.22."""
     if utility not in COUPLED_RELEASE_PROGRAMS:
         return None
     if "regionSolvers" in _read_case_file(job_dir / "system" / "controlDict"):
@@ -792,9 +867,12 @@ def required_release(utility: str, job_dir: Path) -> tuple[bytes, str] | None:
         _read_case_file(job_dir / "system" / "fvSolution")
     ):
         return TRANSIENT_MARKER, "v14.0.0-win.14"
+    solution = _read_case_file(job_dir / "system" / "fvSolution")
+    coupled = bool(_COUPLED_DICT.search(solution))
+    if utility == "gpuSimpleFoam" and not coupled and _SIMPLEC.search(solution):
+        return SIMPLEC_MARKER, "v14.0.0-win.22"
     if utility == "gpuSimpleFoam" and (
-        bool(_COUPLED_DICT.search(_read_case_file(job_dir / "system" / "fvSolution")))
-        or "kOmegaSST" in _read_case_file(job_dir / "constant" / "momentumTransport")
+        coupled or "kOmegaSST" in _read_case_file(job_dir / "constant" / "momentumTransport")
     ):
         return WIN18_MARKER, "v14.0.0-win.18"
     return None
@@ -842,6 +920,8 @@ def _coupled_release_refusal(utility: str, resolved: str, job_dir: Path) -> dict
             what = "several fluid regions in time"
     elif required[0] == TRANSIENT_MARKER:
         what = "a transient (time-accurate) run"
+    elif required[0] == SIMPLEC_MARKER:
+        what = "the SIMPLEC method, which Stokes uses because it converges in fewer iterations"
     elif _COUPLED_DICT.search(_read_case_file(job_dir / "system" / "fvSolution")):
         what = "the coupled method on the GPU"
     else:
@@ -1093,10 +1173,16 @@ def _step_env(env: Mapping[str, str], step: Step) -> dict[str, str]:
     environment carries no OpenMP variable, and an unset one lets the runtime take every logical
     core - a cfMesh step on a 24-core host would ignore the `cores` the user chose. Setting `1`
     for a one-thread step keeps that true as well.
+
+    The threads also soon go to sleep while they wait, unless the engine's environment says how
+    they wait: GNU's runtime lets them spin 300,000 times, which makes a mesh many times slower as
+    soon as anything else runs on the host. 3,000 is as fast on a host with nothing else to do.
     """
     out = dict(env)
     if step.argv and step.argv[0] in THREADED_UTILITIES:
         out["OMP_NUM_THREADS"] = str(step.threads)
+        if "OMP_WAIT_POLICY" not in out:
+            out.setdefault("GOMP_SPINCOUNT", "3000")
     return out
 
 
@@ -1137,6 +1223,13 @@ class JobStore:
         self._stopping = False
         #: The external profile's view of each install, by engine id: read once per agent.
         self._installs: dict[str, ProbedInstall] = {}
+        #: The cards on this host, asked when a GPU job starts (`probe.gpus`, once per agent). An
+        #: attribute so a test names the cards instead of needing some.
+        self.gpus: Callable[[], list[dict[str, Any]]] = _probe_gpus
+        #: The device each running GPU job was given (`gpu_lock`), by job id.
+        self._gpu_of: dict[str, str] = {}
+        #: Held while a card is chosen, so two jobs starting together cannot both see it free.
+        self._gpu_mutex = threading.Lock()
         self.root.mkdir(parents=True, exist_ok=True)
         # 0o700: job folders hold case files, and a shared machine must not let others read them.
         with contextlib.suppress(OSError):
@@ -1258,10 +1351,11 @@ class JobStore:
         # **Refused BEFORE the folder exists** (Opus F6). Every check that can be made from the
         # request alone happens first, so a refusal leaves nothing to clean up and costs no disk.
         wanted = _total_bytes(files)
-        if wanted > MAX_JOB_BYTES:
+        limit = max_job_bytes()
+        if wanted > limit:
             raise JobTooLarge(
-                f"the case is {wanted} bytes, over the {MAX_JOB_BYTES}-byte limit for one job",
-                details={"bytes": wanted, "limit": MAX_JOB_BYTES},
+                f"the case is {wanted} bytes, over the {limit}-byte limit for one job",
+                details={"bytes": wanted, "limit": limit},
             )
         free = _free_bytes(self.root)
         if free - wanted < DISK_RESERVE_BYTES:
@@ -1439,6 +1533,22 @@ class JobStore:
         op = (step.action or {}).get("op")
         if op == START_OP:
             self._check_start_fields(step)
+            return
+        if op == CHANGE_OP:
+            if step.argv or step.parse is not None or step.ranks != 1 or step.threads != 1:
+                raise JobBadParams(f"step {step.name!r} is an action and runs no program")
+            if set(step.action or {}) != {"op", "job"}:
+                raise JobBadParams(f"step {step.name!r}: field_change takes a job")
+            self._start_source((step.action or {})["job"])
+            return
+        if op == START_UP_OP:
+            if step.argv or step.parse is not None or step.ranks != 1 or step.threads != 1:
+                raise JobBadParams(f"step {step.name!r} is an action and runs no program")
+            if set(step.action or {}) != {"op", "stage"} or (step.action or {})["stage"] not in (
+                "begin",
+                "end",
+            ):
+                raise JobBadParams(f"step {step.name!r}: start_up takes the stage begin or end")
             return
         if op == REUSE_OP:
             self._check_reuse(step)
@@ -1751,11 +1861,7 @@ class JobStore:
             self._check_copy_tree(source_dir, rel, source)
             size = tree_bytes(source)
             total += size
-            if total > MAX_FILE_BYTES * 4:
-                raise JobTooLarge(
-                    f"copy_from would copy {total} bytes, over the 2 GiB limit",
-                    details={"bytes": total},
-                )
+            self._check_copy_room(total, size)
             target = self._inside(job_dir, rel)
             target.parent.mkdir(parents=True, exist_ok=True)
             if source.is_dir():
@@ -1770,6 +1876,23 @@ class JobStore:
         if time_job is not None:
             copied.append(self._copy_latest_time(job_dir, time_job, total))
         return copied, trusted
+
+    def _check_copy_room(self, total: int, size: int) -> None:
+        """Refuse a copy past the host's limit, or one the disk has no room for. ``total`` is all
+        this job would have copied, ``size`` what is about to be."""
+        limit = max_copy_bytes()
+        if total > limit:
+            raise JobTooLarge(
+                f"copy_from would copy {total} bytes, over this host's {limit}-byte limit",
+                details={"bytes": total, "limit": limit},
+            )
+        free = _free_bytes(self.root)
+        if free - size < DISK_RESERVE_BYTES:
+            raise JobNoSpace(
+                f"copying {size} bytes would leave {free - size} free, under the "
+                f"{DISK_RESERVE_BYTES}-byte reserve; free some space and try again",
+                details={"bytes": size, "free": free, "reserve": DISK_RESERVE_BYTES},
+            )
 
     def _copy_latest_time(self, job_dir: Path, time_job: object, total: int) -> str:
         """Copy a finished run's newest written time folder into ``job_dir``; returns its name.
@@ -1802,11 +1925,8 @@ class JobStore:
                         f"{name} contains a symlink; refusing to copy it",
                         details={"path": name},
                     )
-        if total + tree_bytes(source) > MAX_FILE_BYTES * 4:
-            raise JobTooLarge(
-                "copy_from would copy more than the 2 GiB limit",
-                details={"bytes": total + tree_bytes(source)},
-            )
+        size = tree_bytes(source)
+        self._check_copy_room(total + size, size)
         shutil.copytree(source, job_dir / name, symlinks=True, dirs_exist_ok=True)
         return name
 
@@ -1910,9 +2030,9 @@ class JobStore:
         data = content.encode("utf-8") if isinstance(content, str) else content
         if not isinstance(data, bytes):
             raise JobBadParams(f"file {rel} content must be bytes or str")
-        if len(data) > MAX_FILE_BYTES:
+        if len(data) > max_file_bytes():
             raise JobTooLarge(
-                f"file {rel} is {len(data)} bytes, over the {MAX_FILE_BYTES} limit",
+                f"file {rel} is {len(data)} bytes, over the {max_file_bytes()} limit",
                 details={"path": rel, "bytes": len(data)},
             )
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -1968,9 +2088,9 @@ class JobStore:
                 f"offset {offset} does not match the {current} bytes already written",
                 details={"offset": offset, "size": current},
             )
-        if current + len(data) > MAX_FILE_BYTES:
+        if current + len(data) > max_file_bytes():
             raise JobTooLarge(
-                f"{path} would exceed {MAX_FILE_BYTES} bytes",
+                f"{path} would exceed {max_file_bytes()} bytes",
                 details={"path": path},
             )
         part.parent.mkdir(parents=True, exist_ok=True)
@@ -2016,6 +2136,15 @@ class JobStore:
             engine = self._engine_for(state.get("engine"))
             self._lint_or_refuse(self._lint_job(job_dir, engine, profile, _trusted_of(state)))
             steps = self._check_steps(self._steps_of(job, state), engine, profile)
+            # **A GPU job takes its card here, before it is `running`** (ADR-0062, M5): a refusal
+            # leaves the job queued and nothing launched.
+            card = self._take_gpu(job, job_dir, steps)
+            if card is not None:
+                state["gpu"] = {
+                    "device": card["device"],
+                    "name": card.get("name", ""),
+                    "since": _now(),
+                }
             state["state"] = "running"
             state["steps"][0]["state"] = "running"
             state["steps"][0]["started"] = _now()
@@ -2043,6 +2172,71 @@ class JobStore:
             self._jobs[job].thread = thread
         thread.start()
         return "running"
+
+    def _take_gpu(self, job: str, job_dir: Path, steps: list[Step]) -> dict[str, Any] | None:
+        """Lock a card for a job that needs one; None when it needs none or there is nothing to
+        count. `JobGpuBusy` when every card is held.
+
+        **A job needs a card** when a step runs a whole-GPU program, or a `foamRun` whose case
+        names a GPU solver (AmgX, gpuAMG) or GPU chemistry. A host where the probe finds no card,
+        or whose owner switched the lock off, is left as it was.
+        """
+        from . import gpu_lock
+
+        if not gpu_lock.enabled():
+            return None
+        needs = any(
+            step.argv
+            and (
+                step.argv[0] in gpu_lock.GPU_PROGRAMS
+                or wants_amgx(step.argv[0], job_dir)
+                or wants_gpu_amg(step.argv[0], job_dir)
+                or wants_gpu_chemistry(step.argv[0], job_dir)
+            )
+            for step in steps
+        )
+        if not needs:
+            return None
+        found = self.gpus()
+        if not gpu_lock.devices(found):
+            return None
+
+        def still_ours(other: str) -> bool:
+            with self._lock:
+                return other in self._gpu_of
+
+        with self._gpu_mutex:
+            card = gpu_lock.acquire(self.root, job, found, still_ours)
+            if card is not None:
+                with self._lock:
+                    self._gpu_of[job] = str(card["device"])
+        if card is None:
+            held = gpu_lock.holders(self.root, found)
+            names = ", ".join(f"GPU {item['device']} by job {item['job']}" for item in held)
+            raise JobGpuBusy(
+                f"every GPU on this host is in use ({names or 'held'}); the job stays queued, "
+                "start it again when one is free",
+                details={"job": job, "holders": held},
+            )
+        return card
+
+    def _environment(self, job: str, engine: EngineEnv, step: Step) -> dict[str, str]:
+        """A step's environment: the engine's, and the one card this job locked (`gpu_lock`)."""
+        environment = _step_env(engine.env, step)
+        with self._lock:
+            device = self._gpu_of.get(job)
+        if device is not None:
+            environment["CUDA_VISIBLE_DEVICES"] = device
+        return environment
+
+    def _release_gpu(self, job: str) -> None:
+        """Give the job's card back. Safe to call for a job that never held one."""
+        from . import gpu_lock
+
+        with self._lock:
+            held = self._gpu_of.pop(job, None)
+        if held is not None:
+            gpu_lock.release(self.root, job)
 
     def _steps_of(self, job: str, state: dict[str, Any]) -> list[Step]:
         """The steps a record holds, as `Step` objects. A malformed record is refused, not run."""
@@ -2128,6 +2322,8 @@ class JobStore:
         op = str(action.get("op"))
         from_another_job = {
             START_OP: self._run_start_fields,
+            CHANGE_OP: self._run_field_change,
+            START_UP_OP: self._run_start_up,
             REUSE_OP: self._run_reuse,
             SIZES_OP: self._run_sizes,
         }
@@ -2184,7 +2380,11 @@ class JobStore:
         action = step.action or {}
         if step.argv or step.parse is not None or step.ranks != 1 or step.threads != 1:
             raise JobBadParams(f"step {step.name!r} is an action and runs no program")
-        if set(action) != {"op", "job", "mode"} or action.get("mode") not in ("same", "map"):
+        if set(action) != {"op", "job", "mode"} or action.get("mode") not in (
+            "same",
+            "map",
+            "pushed",
+        ):
             raise JobBadParams(f"step {step.name!r}: start_fields takes a job and a mode")
         self._start_source(action.get("job"))
 
@@ -2218,7 +2418,12 @@ class JobStore:
         failure: dict[str, str] | None = None
         try:
             source, time = self._start_source(action.get("job"))
-            message = take_fields(job_dir, source, time, str(action.get("mode")))
+            mode = str(action.get("mode"))
+            message = take_fields(job_dir, source, time, "same" if mode == "pushed" else mode)
+            if mode == "pushed":
+                from .steadiness import push
+
+                message += "\n" + push(job_dir)
         except (StokesError, OSError) as exc:
             message = f"start fields: {exc}"
             failure = {"code": "agent.start_fields", "message": str(exc)}
@@ -2228,15 +2433,53 @@ class JobStore:
             log.debug("start-fields log not written")
         return ("done", None) if failure is None else ("failed", failure)
 
+    def _run_field_change(
+        self, job_dir: Path, step: Step, action: dict[str, Any]
+    ) -> tuple[str, dict[str, str] | None]:
+        """Compare the flow with the one it was pushed away from. **A failure is only noted**: the
+        solve is done and its results are good; the check then has no answer, and says so."""
+        from .steadiness import change
+
+        try:
+            source, before = self._start_source(action["job"])
+            after = _latest_time_dir(job_dir)
+            if after is None:
+                raise JobBadParams("the run wrote no time to compare")
+            found = change(job_dir, after, source, before)
+            said = f"velocity: {found['whole']:.3%} of the field, {found['worst']:.2%} at most"
+        except (StokesError, OSError, ValueError) as exc:
+            said = f"not compared: {exc}"
+        try:
+            (job_dir / f"log.{step.name}").write_text(said + "\n", encoding="utf-8")
+        except OSError:
+            log.debug("field-change log not written")
+        return "done", None
+
+    def _run_start_up(
+        self, job_dir: Path, step: Step, action: dict[str, Any]
+    ) -> tuple[str, dict[str, str] | None]:
+        """Put the thicker fluid in place, or the case's own back with its fields taken. A failure
+        ends the job: the real fluid would start from rest, which is what blew up."""
+        from .start_up import begin, end
+
+        try:
+            said = begin(job_dir) if action.get("stage") == "begin" else end(job_dir)
+            (job_dir / f"log.{step.name}").write_text(said + "\n", encoding="utf-8")
+        except (StokesError, OSError) as exc:
+            return "failed", {"code": "agent.start_up", "message": str(exc)}
+        return "done", None
+
     def _check_sizes(self, step: Step) -> None:
         """A `solution_sizes` action names a finished job, one of its fields and three numbers."""
         action = step.action or {}
         if step.argv or step.parse is not None or step.ranks != 1 or step.threads != 1:
             raise JobBadParams(f"step {step.name!r} is an action and runs no program")
-        if set(action) != {"op", "job", "field", "share", "smallest", "base"}:
+        if set(action) - {"coarsen"} != {"op", "job", "field", "share", "smallest", "base"}:
             raise JobBadParams(f"step {step.name!r}: solution_sizes takes a job, a field and sizes")
         if not isinstance(action["field"], str) or not _SIZES_FIELD_RE.fullmatch(action["field"]):
             raise JobBadParams(f"{action['field']!r} is not the name of a field")
+        if not isinstance(action.get("coarsen", False), bool):
+            raise JobBadParams("solution_sizes: coarsen is true or false")
         for name in ("share", "smallest", "base"):
             value = action[name]
             if isinstance(value, bool) or not isinstance(value, int | float) or not 0 < value < 1e6:
@@ -2252,7 +2495,8 @@ class JobStore:
         try:
             source, time = self._start_source(action["job"])
             numbers = [float(action[name]) for name in ("share", "smallest", "base")]
-            said = write_sizes(job_dir, source, time, str(action["field"]), *numbers)
+            grow = bool(action.get("coarsen", False))
+            said = write_sizes(job_dir, source, time, str(action["field"]), *numbers, coarsen=grow)
             (job_dir / f"log.{step.name}").write_text(said + "\n", encoding="utf-8")
         except (StokesError, OSError) as exc:
             return "failed", {"code": "agent.solution_sizes", "message": str(exc)}
@@ -2490,7 +2734,8 @@ class JobStore:
             return "failed", None, {"code": "agent.job", "message": f"cannot write the log: {exc}"}
         with handle:
             try:
-                process = _launch(argv, launch_dir, _step_env(engine.env, step), handle)
+                environment = self._environment(job, engine, step)
+                process = _launch(argv, launch_dir, environment, handle)
             except OSError as exc:
                 return "failed", None, {"code": "agent.job", "message": f"cannot start: {exc}"}
             try:
@@ -2652,7 +2897,8 @@ class JobStore:
         started: float,
         parser: _StepParser | None = None,
     ) -> tuple[str, int | None, dict[str, str] | None]:
-        """Wait for the process, streaming its log and enforcing the two limits.
+        """Wait for the process, streaming its log and enforcing the two limits; a solver
+        whose numbers are lost is stopped (`stokes_agent.lost_numbers`).
 
         **The stream is bounded** (FIXES-B B7). At most `LOG_READ_CHUNK_BYTES` of the log are read
         per pass, at most `LOG_RING_LINES` lines wait to be sent, and an event carries at most
@@ -2665,6 +2911,7 @@ class JobStore:
         pending: list[str] = []
         dropped = 0
         looked_at = 0  # the log's size when it was last found healthy past the limit
+        numbers = NumberWatch()
         while True:
             # Shutdown may race launch before its PID reaches the record. The worker
             # owns the process handle and closes that gap without trusting saved PIDs.
@@ -2675,6 +2922,7 @@ class JobStore:
             rc = process.poll()
             offset, lines, _ = self._read_new_lines(log_path, offset)
             dropped += self._take(job, step.name, pending, lines, parser)
+            numbers.feed(lines)
             now = time.monotonic()
             if (pending or dropped) and (
                 now - last_event >= LOG_EVENT_INTERVAL_S or rc is not None
@@ -2693,10 +2941,15 @@ class JobStore:
                 offset, tail, _ = self._read_new_lines(log_path, offset)
                 if tail:
                     dropped += self._take(job, step.name, pending, tail, parser)
+                    numbers.feed(tail)
                 # The cap holds for a step that already ended, too: one that wrote past it and
                 # exited between two checks was reported `done` with the whole log left on disk.
                 if not (log_path.exists() and log_path.stat().st_size > looked_at + MAX_LOG_BYTES):
                     break
+            elif numbers.lost is not None:
+                self._kill_group(process)
+                self._flush(job, step.name, pending, dropped, log_path, offset, parser)
+                return "failed", None, numbers.lost
             elif time.monotonic() - started > step.timeout_s:
                 self._kill_group(process)
                 self._flush(job, step.name, pending, dropped, log_path, offset, parser)
@@ -2732,10 +2985,24 @@ class JobStore:
                 )
             time.sleep(LOG_SIZE_CHECK_S / 10 if rc is None else 0)
         self._flush(job, step.name, pending, dropped, log_path, offset, parser)
+        return self._verdict(job_dir, step, rc, log_path, parser, numbers)
+
+    def _verdict(
+        self,
+        job_dir: Path,
+        step: Step,
+        rc: int,
+        log_path: Path,
+        parser: _StepParser | None,
+        numbers: NumberWatch,
+    ) -> tuple[str, int | None, dict[str, str] | None]:
+        """The final state of a step whose process ended by itself, and why when it failed."""
         # **143 is SIGTERM**, so a step that ended 143 while a cancel was asked for is
         # CANCELLED, not failed. Measured: a group killed during `foamRun` reports 143.
         if self._cancelling(job_dir):
             return "cancelled", rc, None
+        if numbers.lost is not None:  # it reached its own end, or its own error, first
+            return "failed", rc, numbers.lost
         if rc == 0 or (rc == 1 and _gmsh_without_netgen(step, job_dir, parser)):
             return "done", rc, None
         return (
@@ -3022,6 +3289,7 @@ class JobStore:
             if state is None:
                 with self._lock:
                     self._jobs.pop(job, None)
+                self._release_gpu(job)
                 return
             states = [step.get("state") for step in state.get("steps", [])]
             if state.get("state") == "interrupted":
@@ -3044,10 +3312,15 @@ class JobStore:
                 final = "failed"
             else:
                 final = "done"
+            # **The card goes back before the record says the job has ended**: its processes are
+            # gone by now, and a client that reads `done` and starts the next job at once must
+            # find the card free.
+            self._release_gpu(job)
             if final != "interrupted":
                 state["state"] = final
                 state["ended"] = _now()
                 state["error"] = failure
+                self._record_usage(state)
                 self._save(job_dir, state)
             with self._lock:
                 self._jobs.pop(job, None)
@@ -3528,6 +3801,14 @@ class JobStore:
                 "message": "the agent is shutting down",
             }
             self._save(job_dir, current)
+            self._record_usage(current)
+        self._release_gpu(job)
+
+    def _record_usage(self, state: dict[str, Any]) -> None:
+        """Append a job that has ended to the usage ledger (`usage`, ADR-0062 M7)."""
+        from . import usage
+
+        usage.record(self.root, state)
 
     # ------------------------------------------------------------------ artifacts
 
@@ -3718,6 +3999,13 @@ class _Running:
     """A job's thread, kept so `start` can refuse a second one."""
 
     thread: threading.Thread
+
+
+def _probe_gpus() -> list[dict[str, Any]]:
+    """The probe's cards, imported at the point of use (`probe.gpus` asks `nvidia-smi` once)."""
+    from .probe import gpus
+
+    return gpus()
 
 
 def _is_size(value: object) -> bool:

@@ -55,7 +55,7 @@ several solids turns the new part into a group of the same id. It is one undo st
 worker process, is journaled, and `geometry.import_step` is its alias (journals record the new
 name).
 
-| Format | Suffixes | Family | Reader (all in OCP, numpy or the standard library; no new dependency) | Units | Names and colours |
+| Format | Suffixes | Family | Reader (OCP, numpy or the standard library unless named) | Units | Names and colours |
 |---|---|---|---|---|---|
 | STEP | `.step .stp` | B-rep | `STEPCAFControl_Reader` (as today) | from the file | product names and solid colours (as today) |
 | IGES | `.iges .igs` | B-rep | `IGESCAFControl_Reader`, then the same XCAF walk as STEP | from the global section (unit flag), else mm with a warning in the result | entity names and colours |
@@ -63,7 +63,9 @@ name).
 | STL | `.stl` | mesh | `meshfile.read_stl` (T-017) | none: `units`, default mm | the binary header's `solid <name>`, or one body per ASCII `solid <name>` block |
 | OBJ | `.obj` | mesh | `meshfile.read_obj` (T-017) | none: `units`, default mm | `o` and `g` names; faces before any take the file stem |
 | 3MF | `.3mf` | mesh | `meshfile.read_3mf` (T-017) | the model's `unit` attribute (an unknown one is read as mm, with a warning) | object names; one body per build item; colours not in v1 |
-| Fluent mesh | `.msh` | mesh | `meshfile.read_fluent` (`stokes/mesh/fluent_file.py`, ADR-0070) | none: `units`, default m | one body per domain, one face per named zone; the zones, their types and the cell count are kept in the part's `meta["mesh_file"]` |
+| Fluent mesh | `.msh` | mesh | `meshfile.read_volume` (`stokes/mesh/fluent_file.py`, ADR-0070) | none: `units`, default m | one body per domain, one face per named zone; the zones, their types and the cell count are kept in the part's `meta["mesh_file"]` |
+| Nastran mesh | `.nas`, `.bdf` | mesh | `meshfile.read_volume` (`stokes/mesh/nastran_file.py`, ADR-0070) | none: `units`, default mm | one body per property of the solid elements, one face per property of the shells on them; names from ANSA's, HyperMesh's, Femap's or Patran's comments, else the property's number |
+| CGNS mesh | `.cgns` | mesh | `meshfile.read_volume` (`stokes/mesh/cgns_file.py`, h5py, ADR-0070) | `units`, else what the file says, else m with a note | one body per zone, or per set of cells its boundaries list; one face per boundary condition, named by its family or itself and typed by its `BCType` |
 
 - IGES bodies: the solids when the file has any (manifold solid B-reps, entity 186); otherwise
   one `shell` part for each shell or compound, and one part named from the file stem, with kind

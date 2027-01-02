@@ -379,6 +379,9 @@ def test_the_commands_do_not_include_the_ones_the_briefs_exclude(session: Sessio
         "mesh.body_role",
         # The cell estimate before anything runs (brief M-503): read-only, pure over the cached
         # snapshot, `values` tries sizes without saving them.
+        "mesh.entries",
+        "mesh.entry_reset",
+        "mesh.entry_set",
         "mesh.estimate",
         # The first-layer height from a target y+ (brief M-505): read-only, the region's material
         # evaluated at its reference temperature.
@@ -391,6 +394,14 @@ def test_the_commands_do_not_include_the_ones_the_briefs_exclude(session: Sessio
         "mesh.export",
         # Changes to the finished mesh: a plate, copies, a mirror half, a longer opening (ADR-0070).
         "mesh.adapt",
+        # The same in rounds, on a copy, until the answer stands still (#57); `adapt_use` is the one
+        # that changes the project, as one undo step.
+        "mesh.adapt_rounds",
+        "mesh.adapt_result",
+        "mesh.adapt_cancel",
+        "mesh.adapt_resume",
+        "mesh.adapt_remove",
+        "mesh.adapt_use",
         "mesh.use_zones",
         "mesh.edit_add",
         "mesh.edit_list",
@@ -405,6 +416,7 @@ def test_the_commands_do_not_include_the_ones_the_briefs_exclude(session: Sessio
         "mesh.trials",
         "mesh.try_use",
         "mesh.try_cancel",
+        "mesh.try_remove",
         "mesh.fit_cells",
         # First layer heights from a finished run's wall shear (#54), one undo step.
         "mesh.fit_layers",

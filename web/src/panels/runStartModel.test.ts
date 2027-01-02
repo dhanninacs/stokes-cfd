@@ -19,7 +19,7 @@ describe("where a run starts", () => {
     const runs = [run("a")];
     expect(startValue("inlets", "a", runs)).toBe(`${RUN_PREFIX}a`);
     expect(startValue("inlets", "gone", runs)).toBe("inlets");
-    expect(startValue(undefined, "", runs)).toBe("rest");
+    expect(startValue(undefined, "", runs)).toBe("automatic");
   });
 
   it("keeps the potential flow for the solver that reads it, and the temperature for the energy equation", () => {

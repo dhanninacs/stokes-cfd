@@ -348,7 +348,7 @@ def test_a_case_over_the_JOB_QUOTA_is_refused_before_anything_is_written(
 
     Refused from the request alone, so there is no folder to clean up.
     """
-    monkeypatch.setattr(jobs, "MAX_JOB_BYTES", 1024)
+    monkeypatch.setattr(jobs, "max_job_bytes", lambda: 1024)
     with pytest.raises(jobs.JobError) as caught:
         store.create({"system/x": "y" * 2048}, [Step("mesh", ("blockMesh",))])
     assert caught.value.code == "agent.too_large"
@@ -395,3 +395,47 @@ def test_the_staged_size_counts_UTF8_and_bytes_the_way_the_write_does() -> None:
     assert jobs._total_bytes({"a": b"abcd"}) == 4
     assert jobs._total_bytes({"a": "é"}) == 2  # two bytes, one character
     assert jobs._total_bytes({}) == 0
+
+
+# ---------------------------------------------------------------- numbers that are lost
+
+GOOD = (
+    "Time = {n}s\n\n"
+    "smoothSolver:  Solving for Ux, Initial residual = 0.1, Final residual = 0.001, "
+    "No Iterations 3\n"
+    "GAMG:  Solving for p, Initial residual = 0.2, Final residual = 0.002, No Iterations 4\n"
+    "ExecutionTime = 1 s  ClockTime = 1 s\n\n"
+)
+NAN = "GAMG:  Solving for p, Initial residual = {r}, Final residual = {r}, No Iterations 1000\n"
+
+
+@pytest.mark.parametrize("word", ["nan", "-nan", "-nan(ind)", "inf"])
+def test_a_solver_whose_numbers_are_lost_is_stopped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, word: str
+) -> None:
+    """It prints `nan` and would go on to its end, each iteration at its most sweeps."""
+    killed: list[bool] = []
+    monkeypatch.setattr(JobStore, "_kill_group", lambda self, process: killed.append(True))
+    text = GOOD.format(n=1) + GOOD.format(n=2) + "Time = 3s\n\n" + NAN.format(r=word) * 2
+    outcome, events, _ = drive_wait(tmp_path, text, StubProcess(None))
+    assert killed, "the solver was left running"
+    assert outcome[0] == "failed" and outcome[2] is not None
+    assert outcome[2]["code"] == "agent.diverged"
+    assert (outcome[2]["field"], outcome[2]["iteration"], outcome[2]["time"]) == ("p", "3", "3")
+    sent = [line for event in events for line in event["lines"]]
+    assert any(word in line for line in sent), "the log shows why"
+
+
+def test_a_step_that_ended_by_itself_on_lost_numbers_is_not_done(tmp_path: Path) -> None:
+    text = "  Time = 0.5s\n" + "hot  GAMG:  Solving for p_rgh, Initial residual = 0.3, "
+    text += "Final residual = nan, No Iterations 1000\n" + NAN.format(r="nan")
+    outcome, _, _ = drive_wait(tmp_path, text, StubProcess(0))
+    assert outcome[0] == "failed" and outcome[2] is not None
+    assert outcome[2]["field"] == "p_rgh" and outcome[2]["time"] == "0.5"
+
+
+def test_one_such_line_or_other_words_do_not_stop_a_run(tmp_path: Path) -> None:
+    """A line may be cut short; and `nan` in a file name or a warning is not a residual."""
+    text = GOOD.format(n=1) + NAN.format(r="nan") + "reading nan.stl\ninf\n" + GOOD.format(n=2)
+    outcome, _, _ = drive_wait(tmp_path, text, StubProcess(1))
+    assert outcome[0] == "done" and outcome[2] is None

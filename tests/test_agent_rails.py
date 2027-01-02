@@ -25,10 +25,14 @@ from stokes.mcp.server import StokesTools
 
 HUMAN_ONLY = {
     "host.add",
+    "host.keygen",
     "host.trust",
     "host.foamwin_install",
     "compute.add_install",
     "compute.set_confirm_python",
+    "service.open",
+    "service.sign_in",
+    "service.start",
 }
 
 
@@ -76,7 +80,7 @@ def test_the_mcp_tools_and_the_on_device_assistant_get_the_refusal(name: str) ->
 def test_the_on_device_assistant_is_refused_on_the_windows_own_session() -> None:
     """The app's one session serves the window and the assistant: the caller is per call."""
     session = Session(caller=caller_mod.GUI)
-    result = LocalTools(session).run({"command": "host.trust", "params": {}})
+    result = LocalTools(session).run({"command": "host.keygen", "params": {}})
     assert _reply(result)["error"]["details"]["caller"] == caller_mod.ON_DEVICE_ASSISTANT
     assert session.caller == caller_mod.GUI  # the window's calls are unchanged after
 

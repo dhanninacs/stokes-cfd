@@ -73,7 +73,9 @@ def average_function(snap: SolveSnapshot, energy_field: str | None = None) -> li
     """`#includeFunc fieldAverage(...)` for a transient run that asked for averages, else nothing.
 
     U and p always; the temperature with energy; `k` for a model that transports it, else `nut`
-    for any turbulence model - the averaged eddy viscosity is what an LES result is read with.
+    for any turbulence model - the averaged eddy viscosity is what an LES result is read with. An
+    LES also averages the squares of the swings (`UPrime2Mean`): the part of the turbulent energy
+    it resolved, which says whether its mesh was fine enough (`results.les_check`).
     """
     if not (snap.transient and snap.average):
         return []
@@ -85,10 +87,11 @@ def average_function(snap: SolveSnapshot, energy_field: str | None = None) -> li
         fields.append("k")
     elif spec.family != "laminar":
         fields.append("nut")
+    swings = ", prime2Mean=yes" if spec.family == "LES" else ""
     start = f", timeStart={snap.average_start:g}" if snap.average_start > 0 else ""
     return [
         FuncInclude(
-            f"fieldAverage({', '.join(fields)}{start})",
+            f"fieldAverage({', '.join(fields)}{swings}{start})",
             "time averages from Average from: UMean, pMean, ...",
         )
     ]

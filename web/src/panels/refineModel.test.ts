@@ -20,6 +20,12 @@ describe("the refinement regions' rows and outlines", () => {
     for (let i = 0; i < ball.length; i += 3) expect(Math.hypot(ball[i]! - 1, ball[i + 1]! - 1, ball[i + 2]! - 1)).toBeCloseTo(3);
   });
 
+  it("outlines a wake by its pieces", () => {
+    const piece = { shape: "box", min: [0, 0, 0], max: [1, 1, 1] };
+    expect(outlineOf({ shape: "wake", pieces: [piece, piece, { shape: "wake", pieces: [piece] }] }).length).toBe(2 * 12 * 6);
+    expect(outlineOf({ shape: "wake" })).toEqual([]);
+  });
+
   it("draws nothing for a near-face region or a shape with no numbers", () => {
     expect(outlineOf({ shape: "near", distance: 1 })).toEqual([]);
     expect(outlineOf({ shape: "box", min: [0, 0], max: null })).toEqual([]);
@@ -34,6 +40,8 @@ describe("the refinement regions' rows and outlines", () => {
   it("says which mesher cannot make a shape", () => {
     expect(shapeRefusal("snappy", "box")).toBe("");
     expect(shapeRefusal("gmsh", "near")).toBe("");
+    for (const shape of ["box", "sphere", "cylinder", "near", "wake"] as const) expect(shapeRefusal("filled", shape)).toBe("");
+    expect(shapeRefusal("filled", "taper")).toContain("cannot make this one");
     expect(shapeRefusal("gmsh", "sphere")).toContain("near boundaries only");
     expect(shapeRefusal("blockmesh", "near")).toContain("one cell size");
   });

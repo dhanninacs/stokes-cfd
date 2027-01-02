@@ -98,22 +98,31 @@ def unit_scale(units: str | None) -> float:
     return metres_per(units or DEFAULT_UNITS)
 
 
-# ------------------------------------------------------------------ Fluent
+# ------------------------------------------------------------------ volume meshes
 
 
 FLUENT_UNITS = "m"
 """What a Fluent mesh is in unless told: the file names no unit, and Fluent works in metres."""
 
 
-def read_fluent(path: str | Path, units: str | None = None) -> MeshModel:
-    """The domains of a Fluent volume mesh as bodies, with a face for each named zone."""
-    from stokes.mesh import fluent_file
+def read_volume(path: str | Path, units: str | None) -> MeshModel:
+    """The domains of a volume mesh as bodies, with a face for each named zone.
+
+    Without ``units`` the file's own are taken, and metres when it does not say them.
+    """
+    from stokes.mesh import fluent_file, volume_file
 
     source = Path(path)
-    unit_scale(units or FLUENT_UNITS)
+    notes: tuple[str, ...] = ()
     try:
-        ready = fluent_file.bodies(fluent_file.read(source))
-    except fluent_file.FluentFileError as exc:
+        if units is None:
+            units = volume_file.declared_units(source)
+        if units is None:
+            units = FLUENT_UNITS
+            notes = ("the file does not say its length unit; it was read in metres",)
+        unit_scale(units)
+        ready = volume_file.read_bodies(source)
+    except fluent_file.VolumeFileError as exc:
         raise GeometryFileError(
             f"cannot read {source.name}: {exc}", details={"path": str(source)}
         ) from exc
@@ -129,7 +138,7 @@ def read_fluent(path: str | Path, units: str | None = None) -> MeshModel:
                 facts=body.facts(),
             )
         )
-    return MeshModel(tuple(found), units or FLUENT_UNITS, ready.notes)
+    return MeshModel(tuple(found), units, (*notes, *ready.notes))
 
 
 # ------------------------------------------------------------------ STL

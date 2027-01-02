@@ -29,6 +29,7 @@ dependencies = [
   "pint>=0.24",
   "lark>=1.2",
   "cryptography>=43",
+  "h5py>=3.14",
 ]
 
 [project.optional-dependencies]
@@ -151,13 +152,13 @@ explicit_package_bases = true
 exclude = '^tools/(bench_.*|measure_browser_load|test_interactions|test_outline|test_gui_flow|test_mesh_find|fake_results)\.py$'
 
 [[tool.mypy.overrides]]
-module = ["pint", "pint.*", "lark", "lark.*", "msgpack", "piplicenses", "vtkmodules.*", "pyqtgraph", "pyqtgraph.*", "OCP", "OCP.*", "scipy", "scipy.*", "yaml", "wgpu", "wgpu.*", "cupy", "cupy.*", "cupyx", "cupyx.*", "nvmath", "nvmath.*", "nvidia", "nvidia.*", "PySide6", "PySide6.*"]
+module = ["pint", "pint.*", "lark", "lark.*", "msgpack", "piplicenses", "vtkmodules.*", "pyqtgraph", "pyqtgraph.*", "OCP", "OCP.*", "scipy", "scipy.*", "yaml", "h5py", "h5py.*", "wgpu", "wgpu.*", "cupy", "cupy.*", "cupyx", "cupyx.*", "nvmath", "nvmath.*", "nvidia", "nvidia.*", "PySide6", "PySide6.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
 # VTK-facing modules: the `vtkmodules.*` stubs type the C++ classes but not the free functions, so
 # `vtk_to_numpy` and friends read as untyped. The alternative is a `# type: ignore` on every call.
-module = ["stokes_agent.extract", "stokes_agent.fidelity", "stokes_agent.meshcut", "stokes_agent.walk"]
+module = ["stokes_agent.eddies", "stokes_agent.extract", "stokes_agent.fidelity", "stokes_agent.meshcut", "stokes_agent.walk"]
 disallow_untyped_calls = false
 
 [[tool.mypy.overrides]]
@@ -174,7 +175,7 @@ disallow_subclassing_any = false
 # VTK-facing modules whose `# type: ignore` comments answer VTK's own stubs. CI installs no `extract`
 # extra, so there `vtkmodules.*` is missing, every VTK name is Any and those comments are unused;
 # on a computer with VTK they are needed. Every other check stays on for these modules.
-module = ["stokes_agent.derived", "stokes_agent.trace", "stokes_agent.walk", "stokes_agent.sample", "stokes.post.streamlines", "stokes.post.triangulation"]
+module = ["stokes_agent.derived", "stokes_agent.gradient", "stokes_agent.trace", "stokes_agent.walk", "stokes_agent.sample", "stokes.post.streamlines", "stokes.post.triangulation"]
 warn_unused_ignores = false
 
 # ---------------------------------------------------------------- pytest

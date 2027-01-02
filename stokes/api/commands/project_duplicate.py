@@ -25,6 +25,8 @@ _COMPUTED = frozenset(
         "runs",
         "studies",
         "mesh-studies",
+        "coarse-start",
+        "brought-back",
         "mesh-trials",
         "logs",
         "cache/mesh",

@@ -15,6 +15,15 @@ class AgentError(StokesError):
     code = "agent.remote"
 
 
+class NoAgentAnswered(ProtocolError):
+    """Whatever is on the port did not begin the agent's handshake: nothing listening behind a
+    tunnel, or a different program. **Not a refusal** - a peer that answers the handshake and
+    fails it raises a plain `ProtocolError`, and a caller must be able to tell "this is not an
+    agent" from "this is an agent that would not have us" (ADR-0062)."""
+
+    code = "agent.no_answer"
+
+
 class AgentClient:
     def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         self._reader = reader
@@ -58,10 +67,16 @@ class AgentClient:
         nonce_c = handshake.new_nonce()
         writer.write(protocol.encode(protocol.hello_nonce(nonce_c, client_name)))
         await writer.drain()
-        reply = await asyncio.wait_for(protocol.read_message(reader), timeout=10)
+        try:
+            reply = await asyncio.wait_for(protocol.read_message(reader), timeout=10)
+        except (ProtocolError, ConnectionError) as exc:
+            # A frame that is not ours, or a connection dropped before one arrived: the same
+            # answer as no frame at all.
+            writer.close()
+            raise NoAgentAnswered("the agent did not answer the handshake") from exc
         if reply is None or reply.get("kind") != "hello" or not reply.get("nonce"):
             writer.close()
-            raise ProtocolError("the agent did not answer the handshake")
+            raise NoAgentAnswered("the agent did not answer the handshake")
         nonce_a = str(reply["nonce"])
         expected = handshake.agent_proof(secret, nonce_c, nonce_a)
         if not handshake.check_proof(expected, reply.get("proof")):

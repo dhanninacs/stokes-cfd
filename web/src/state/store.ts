@@ -673,7 +673,7 @@ export interface StokesState {
   refreshSetup(): void;
   /** `expected` is a refusal's code the caller asks in order to learn (a run with no openings): it still throws, but is not logged as an error. */
   /** `silent`: no console lines and no toast. `quiet`: no console lines for a success (UI bookkeeping), a failure still logged and shown. */
-  execute(method: string, params?: Record<string, unknown>, options?: { silent?: boolean; quiet?: boolean; expected?: string }): Promise<unknown>;
+  execute(method: string, params?: Record<string, unknown>, options?: { silent?: boolean; quiet?: boolean; expected?: string | readonly string[] }): Promise<unknown>;
   /**
    * Select a tree node (null: none). The pick follows the node (a part is a body pick, a tag picks its
    * members, anything else empties it) unless `keepPick` asks to leave the pick as it is.
@@ -1331,7 +1331,7 @@ export const useStore = create<StokesState>((set, get) => ({
       // code behind a disclosure, because a user needs to know what happened, not what we call it.
       const coded = err instanceof StokesApiError;
       const text = coded ? `${err.code}: ${err.message}` : (err as Error).message;
-      if (!coded || err.code !== options.expected) get().log("error", text);
+      if (!coded || !(options.expected ?? "").includes(err.code)) get().log("error", text);
       if (!options.silent) {
         get().pushToast("error", coded ? err.message : text, undefined, coded ? err.code : undefined);
       }

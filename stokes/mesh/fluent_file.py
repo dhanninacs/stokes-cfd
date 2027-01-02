@@ -58,7 +58,13 @@ _HEAD = re.compile(rb"\s*\(([^()]*)\)\s*")
 _ZONE = re.compile(rb'\s*\(\s*(\d+)\s+([\w-]+)\s+"?([^\s()"]+)"?[^()]*\)')
 
 
-class FluentFileError(StokesError):
+class VolumeFileError(StokesError):
+    """The file holds no volume mesh Stokes can read."""
+
+    code = "mesh.volume_file"
+
+
+class FluentFileError(VolumeFileError):
     """The file is not a Fluent mesh Stokes can read."""
 
     code = "mesh.fluent_file"

@@ -1,13 +1,13 @@
 /**
- * Importing a Fluent mesh (ADR-0070): the parts come in like any geometry, and once they are there the
- * file's own zones become the boundaries and regions (`mesh.use_zones`), and the mesh the one to run on.
+ * Importing a Fluent, Nastran or CGNS mesh (ADR-0070): the parts come in like any geometry, and once they are there
+ * the file's own zones become the boundaries and regions (`mesh.use_zones`), and the mesh the one to run on.
  */
 
 type Execute = (method: string, params?: Record<string, unknown>, options?: { silent?: boolean }) => Promise<unknown>;
 
 /** Whether a file is a mesh of cells, not a surface. */
 export function isVolumeMesh(path: string): boolean {
-  return path.toLowerCase().endsWith(".msh");
+  return /\.(msh|nas|bdf|cgns)$/i.test(path);
 }
 
 interface Zones {

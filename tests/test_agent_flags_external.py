@@ -126,6 +126,7 @@ def test_current_profile_lists_are_unchanged() -> None:
         # (`foamDictionary` is pinned to that one edit by `flags.py`).
         "improveSymmetryPlanes",
         "foamDictionary",
+        "renumberMesh",  # a finished mesh's cells, numbered for the solver; -noFields only
         # ADR-0070: StokesMesh; whole argument lists are matched (`flags.ARGV_PATTERNS`).
         "surfaceFeatureEdges",
         "stokesmesh",

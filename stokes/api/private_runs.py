@@ -77,12 +77,15 @@ def solve(
     force: bool,
     noted: Callable[[str], None],
     check: Callable[[], None],
+    start_from: str = "",
 ) -> dict[str, Any]:  # Any: `run.status`
     """Solve on the private project's mesh and wait: `run.status` of the finished run. ``host`` is
-    the mesh's, because the run starts from the mesh job there."""
+    the mesh's, because the run starts from the mesh job there; ``start_from`` is an earlier run
+    whose fields it starts with."""
     from stokes.run.store import RUN_TIMEOUT_S, RunStore
 
-    run = session.execute("run.start", force=force, host=host)
+    given = {"start_from": start_from} if start_from else {}
+    run = session.execute("run.start", force=force, host=host, **given)
     noted(str(run.get("job") or ""))
     if not run.get("reused"):
         RunStore.of(session).settle(RUN_TIMEOUT_S)

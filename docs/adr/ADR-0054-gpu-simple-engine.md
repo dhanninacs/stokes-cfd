@@ -50,3 +50,18 @@ pressure solver (`gpuAMG yes;` in the `p` dictionary), 1.5-4x faster than AmgX's
   gpuSimpleFoam. The difference is OpenFOAM's own dependence of the converged answer on the relaxation on a coarse
   mesh, not the GPU's; it shrinks as the mesh is refined (6e-4 on the 40k-cell duct).
 - Not supported: transient, energy, k-omega SST, other inlets. Those remain the incompressible and coupled engines'.
+
+## Addendum 2027-01-01: SIMPLEC and gpuAMG
+
+Decisions 2 and 4 change (issue #80).
+
+- **The case is the CPU engine's**: `consistent yes`, equations 0.9, pressure not relaxed. gpuSimpleFoam reads
+  SIMPLEC since 2026-12-20 (FoamWin win.22). Its README has pitzDailySteady converge in 329 iterations instead of 867.
+- **gpuAMG unless AmgX is asked for**, for `gpu.simple` and `gpu.pimple`, as the other GPU engines have it. The same
+  README: 34 s instead of 61 s for 3,000 iterations of `windAroundBuildingsPorous`, 185k cells.
+- **An older gpuSimpleFoam is refused before the run**, with the release that has it (`agent.engine_too_old`). It is
+  told apart by the line the new one prints for SIMPLEC. The agent does not rewrite the case to plain SIMPLE: the
+  case that runs would then not be the one compiled and hashed.
+- Runs made the old way are shown as out of date (`GPU_WRITER_VERSION`). A project that stored AmgX keeps it.
+- Both speeds are gpuSimpleFoam's own measurements on an RTX 4000 Ada. **Stokes' cases have not been timed yet**: that
+  needs a computer with an NVIDIA card.

@@ -60,7 +60,15 @@ keep the best. The project is not touched until the last step.
   with them as `as_set`. Say in `goals` what matters; without any, the best cells win.
 - `mesh.trials` has them best first, with what each `missed`, or the `error` of one that could not be meshed. Read these
   before the next round. **Change one or two things at a time**, or you will not know which helped.
+- The user sees the same table under Mesh > Compare meshes, also for a trial you started. `mesh.try_remove` deletes a
+  trial with its meshes; do that with the ones nobody needs, they take disk space.
 - A wall's own layers or a refinement go into `also`: `{"command": "mesh.refine_add", "params": {...}}`.
+- **What has no setting** can be set in the mesher's own dictionary: `mesh.entries` shows the file as it will be written, and
+  `{"command": "mesh.entry_set", "params": {"path": ["boundaryCellSize"], "value": 0.002}}` sets one word of it (lengths in
+  metres). Look in `mesh.settings` first: a setting is checked and explained, an entry is only checked to be a plain value, and
+  a word the mesher does not know changes nothing and says nothing. So compare the cells before and after. It wins over the
+  setting that writes the same word. `mesh.entry_reset` takes it back. Both work in a variant's `also`. `filled`, `structured` and
+  Gmsh have no such file.
 - `mesh.fit_cells` scales every size for about so many cells. After a finished mesh it is within some 15 %; the first time,
   from the estimate, it can be out by half.
 - Wrong y+: solve once, then `mesh.fit_layers` with the `y_plus` you want (1 resolves the wall, 30 to 100 with wall functions),
@@ -88,7 +96,7 @@ keep the best. The project is not touched until the last step.
 | Sharp edges inside one wall kept | `mark_edges` |
 | ... but not the dents of a scan or a casting | `shortest_edge`, a length; or `sharp_edges: "smooth"` on that wall's boundary |
 | Tiny steps and slivers of a careless CAD model gone | `surface_step: "pinch"`, `surface_step_size` |
-| Cells along a tilted wall and not at a slant to it | `align_cells: "along"` on that boundary, `mesher: "cfmesh"` |
+| Cells along a tilted wall and not at a slant to it | `align_cells: "along"` on that boundary, `mesher: "cfmesh"`; refined volumes lean with it, and with `separate_bodies` each body can have one |
 | Cells that end on a line with no sharp edge (a heater, a jet) | `"type": "patch"` in cad.build, then a boundary on it |
 | A 2D mesh, one or several bodies | slabs of one thickness; `mesher: "swept"`, `two_d: "planar"`, `separate_bodies` for several |
 | The same set-up on another model | mesh.recipe here, mesh.apply_recipe there |
@@ -105,6 +113,9 @@ keep the best. The project is not touched until the last step.
 | Fail rather than lose a sharp edge | `strict_features` |
 | Hexahedra only, or no polyhedra | `cell_finish: "all_hex"` or `"standard_shapes"` |
 
+**A porous block needs cells through it.** The solver spreads the jump at the block's two ends over a cell each, so a
+thick one reads low: 3 % with 15 cells through it, 1 % with 31 (a uniform duct, measured against Darcy's law).
+
 **Cells smaller than the part's flats:** a round face is cut into about 60 flats, and small cells copy them. Set
 `geometry.surface_detail` (`nodes`, `detail`: `"fine"` for 120, `"finest"` for 240) first when there are more than about 60
 cells round a circle. `mesh.generate` waits for the new surface, or says it is still being made: then wait for
@@ -120,6 +131,16 @@ its own name and type. Nothing is needed on the host.
 `mesher: "file"`: the run uses the file's own cells, so no size or layer setting applies. Then materials (`region.set`),
 inlet values (`boundary.set`) and `mesh.generate`. `undecided` in the answer names the zones that need `boundary.assign`.
 
+**A mesh from a Nastran file** (`.nas`, `.bdf`) comes in the same way; `units` unless it is in millimetres. Its solid elements are
+the cells and its shells the boundaries. The format has no boundary types, so a name with `inlet`, `outlet`, `symm` or `wall`
+in it decides, and the rest are `undecided`. Outside faces under no shell are the boundary `unnamed`.
+
+**A mesh from a CGNS file** (`.cgns`, kept in HDF5) comes in the same way, in the file's own unit, else metres; `units` if that is
+wrong. Plain elements, polyhedra and regular blocks are read. Boundaries have the file's names and types. Zones the file joins point
+to point are one mesh; where it does not say how they are joined each is a body by itself, and a note says so. CGNS has no word for
+a solid: only a body with `solid` in its name comes in as one, or one that StokesMesh (and so `mesh.export`) marked, and
+`mesh.use_zones` shows which.
+
 **From the surface mesh** (`mesher: "filled"`): each boundary's own size is the length of its triangles, `base_size` is the
 largest cube inside, and `fill_growth` how fast cells grow between the two. One body, one number of layers for every wall
 that has any, and no refined boxes. Prefer polyhedra to tetrahedra: in a slow pipe flow tetrahedra gave 3 to 6 % too much
@@ -127,11 +148,18 @@ friction at every cell size, polyhedra 0.1 %.
 **A body in a large box of air or water** (a tunnel, a room, open sea; nothing touches the box): with cubes inside, they go
 right up to the box by themselves, which saves cells and time. Draw the box square to x, y and z, and give no side of it
 layers. `outer_box: "surface"` turns that off. It needs FoamWin win.24 or later.
+**If Gmsh fails or is slow on a shape:** `filler: "own"` has StokesMesh make the tetrahedra itself, on all cores. It makes more
+cells from the same surface. FoamWin win.30 or later goes over to it by itself when Gmsh fails.
 
 **In one place:** `mesh.refine_add` with `shape`: `box`, `sphere`, `cylinder` (a ring with an `inner_radius`, a line with a
-`radius` of 0), `taper` (a wake or a jet), `body` (inside another
+`radius` of 0), `wake`, `taper` (a jet), `body` (inside another
 part), `slab` (thin cells at a plane), `directional` (a box whose cells are thin along one `axis` only), `edges` (along a boundary's edges, with `end_size` at the corners) or `near` (a
-boundary's faces). Left without numbers it is placed on the part.
+boundary's faces). Left without numbers it is placed on the part. The fill from a surface mesh takes `box`, `sphere`,
+`cylinder`, `wake` and `near`; snappyHexMesh those and `body`.
+**Behind a car, a building, a ball or a cylinder:** `shape: "wake"` with the body's boundary as `tag`. It goes the way the inlet
+blows, `lengths` body widths far (5 if left out), widening by `spread`, with `end_size` for larger cells at its end, and it follows
+the body when a parameter changes it. Set the inlet up first, or pass `direction`. Without it the wake of a ball came out a third too
+short. About 16 cells to a body width are enough for a laminar wake; 8 are not.
 
 **After the mesher:** `mesh.edit_add` with `kind`: `plate` (a wall of no thickness inside the flow), `mend` (bad cells round a
 `centre` made again, the rest untouched), `repeat` (copies in a
@@ -153,8 +181,20 @@ Lengths take a unit (`"0.2 [mm]"`) or an expression of the project's parameters 
 
 - A setting the mesher cannot honour is refused by name, never dropped. The error says which mesher can.
 - Most of these need StokesMesh on the host. `setup.readiness` and `mesh.advise` say whether it is there.
-- `mesh.adapt` after a run halves the cells where its field changes most and answers with the next calls: mesh, then solve
-  from that run. Repeat until the numbers you care about stop moving.
+- **`mesh.adapt_rounds` is the shortest way to an answer the mesh does not decide.** From a coarse mesh it solves, halves the cells where
+  the run changes most, and repeats on a copy of the project until the pressure drop (or the `outputs` you name) moves by less than
+  `tolerance`, 1 % by default. `mesh.adapt_result` has each round and a `verdict`; `mesh.adapt_use` takes the last one over;
+  `mesh.adapt_resume` goes on after a fault, or with more `rounds` or `max_cells`. Read its `cautions`: an answer that moves as far
+  each time will never settle, and a uniform speed at an inlet with a wall at its edge is the usual cause (`inlet_profile` `developed` cures it).
+- **Before a mesh study of a symmetric shape the flow widens or splits in, ask `run.stability`.** A steady run can converge on an evenly split flow that is not
+  stable, and a finer mesh can hold on to it where a coarse one does not. `next` in the reply starts the check; `left` means use the check's own result.
+- **What to refine at** is `field`: `wakes` (shear layers and separated flow, by the total pressure), `shocks` (by the Mach number), `heat`,
+  `free_surface`, or any field the run wrote. With `coarsen`, cells made small in an earlier round and not needed any more grow again.
+- `mesh.adapt` is one such round by hand: it answers with the next calls, mesh, then solve from that run.
+- **Before an LES**, run a steady k-epsilon or k-omega case on the same mesh and call `results.les_check`: it says in how much of the
+  volume 5 or more cells lie across the large eddies, how many cells the rest would take, and gives the `mesh.adapt` call (`field`
+  `eddies`) that refines there. Look at `cells_needed` before you do. After the LES the same command says how much of the turbulent
+  energy it resolved; turn `time_average` on for that, and let it average over many passes of the eddies.
 - `mesh.section` with `by_type` says what the cells on a plane are: shape, boundary layer (1 on the wall) and size, with
   the whole mesh's `counts` of each kind. A quick way to see whether layers and cubes came out where you wanted them.
 - One mesh is no proof. `mesh.study_create` runs three sizes and says how far the answer still moves.

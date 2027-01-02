@@ -101,6 +101,15 @@ def test_the_viscosity_is_read_from_the_case(
     assert derived.read_viscosity(tmp_path / "missing") == (None, None)
 
 
+def test_the_density_of_a_warmth_driven_fluid_is_read(tmp_path: Path) -> None:
+    (tmp_path / "constant").mkdir()
+    (tmp_path / "constant" / "physicalProperties").write_text(
+        "mixture { equationOfState { rho0 2.0; T0 300; beta 1e-3; } transport { mu 4e-3; Pr 1; } }",
+        encoding="utf-8",
+    )
+    assert derived.read_viscosity(tmp_path) == (pytest.approx(2e-3), 2.0)
+
+
 def test_a_case_gets_derived_fields_through_vtk(tmp_path: Path) -> None:
     """The one-hex case: U is uniform, so vorticity and the wall shear are zero, and every patch
     carries vorticity and Q while only the wall carries the stress and y+."""

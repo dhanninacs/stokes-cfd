@@ -357,3 +357,30 @@ def test_the_deepest_point_of_a_pipe_is_in_the_middle_of_its_wall() -> None:
     found = deepest_point(verts, tris, (-1.0, -1.0, 0.0, 1.0, 1.0, 3.0))
     assert found.point is not None and 0.15 < found.clearance <= 0.3
     assert 0.5 < math.hypot(found.point[0], found.point[1]) < 0.9
+
+
+def test_a_point_IN_a_face_of_the_part_is_not_taken() -> None:
+    """A tunnel of 24 x 16 x 16 round a ball, and the box grown by two cells: a row of the lattice
+    lies in the inlet, x = -8."""
+    box, sides = box_mesh(-8.0, -8.0, -8.0, 16.0, 8.0, 8.0)
+    ball, skin = sphere_mesh(0.0, 0.0, 0.0, 0.5)
+    verts = np.concatenate([np.asarray(box, dtype=float), np.asarray(ball, dtype=float)])
+    tris = np.concatenate([np.asarray(sides), np.asarray(skin) + len(box)])
+    grown = (-10.0, -10.0, -10.0, 18.0, 10.0, 10.0)
+    first = inside_point(verts, tris, grown)
+    assert first.point is not None and first.point[0] == pytest.approx(-8.0)
+    found = inside_point_or_coarse(verts, tris, grown)
+    assert found.point is not None and found.clearance > 1.0
+    assert -7.0 < found.point[0] < 15.0 and math.dist(found.point, (0.0, 0.0, 0.0)) > 1.5
+
+
+def test_a_part_much_thinner_than_the_grown_box_still_yields_a_point() -> None:
+    """A 2D slab in cells five times its thickness: the lattice of the box grown by whole cells has
+    no row in it, and the part was said not to be closed."""
+    vertices, faces = box_mesh(0.0, 0.0, 0.0, 35.0, 24.0, 0.2)
+    grown = (-2.0, -2.0, -2.0, 37.0, 26.0, 3.0)
+    assert not inside_point(vertices, faces, grown).found
+    found = inside_point_or_coarse(vertices, faces, grown)
+    assert found.point is not None and 0.0 < found.point[2] < 0.2
+    beyond = inside_point_or_coarse(vertices, faces, grown, outside=True)
+    assert beyond.point is not None and not 0.0 <= beyond.point[2] <= 0.2

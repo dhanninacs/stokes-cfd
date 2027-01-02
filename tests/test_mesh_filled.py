@@ -66,6 +66,14 @@ def test_it_is_offered_with_what_it_makes_and_needs() -> None:
     assert driver_for("filled") is filled and "filled" in SURFACE_MESHERS
 
 
+def test_what_makes_the_tetrahedra_is_named_only_when_it_is_chosen() -> None:
+    assert "--filler" not in argv(snap(), "fillVolume")
+    for way in ("gmsh", "own"):
+        assert argv(snap(controls=on(filler=way)), "fillVolume")[-2:] == ["--filler", way]
+    layered = snap(controls=on(filler="own", volume_fill="tetrahedra"))
+    assert argv(layered, "fillVolume")[-1] == "own"
+
+
 def test_the_surface_mesh_comes_first_with_each_boundarys_own_size() -> None:
     record = snap()
     assert set(filled.write(record)) == {"system/controlDict", filled.SURFACE_FILE}
@@ -89,6 +97,18 @@ def test_the_surface_mesh_comes_first_with_each_boundarys_own_size() -> None:
 def test_openings_beside_layers_are_as_fine_as_the_walls() -> None:
     text = " ".join(argv(snap(layer_counts={"walls": 3}), "remeshSurface"))
     assert "--length 0.0025 " in text and "--on" not in text
+
+
+def test_an_opening_away_from_the_layers_keeps_its_own_size() -> None:
+    """A tunnel's ends beside a small ball: 524,000 needless triangles (2027-01-01)."""
+    record = snap(layer_counts={"walls": 3})
+    text = record.stl_files[filled.SURFACE_FILE]
+    i = text.index("solid walls")
+    apart = text[:i] + text[i:].replace("vertex 0", "vertex 5").replace("vertex 1", "vertex 6")
+    far = snap(layer_counts={"walls": 3}, stl_files={filled.SURFACE_FILE: apart})
+    assert " ".join(argv(far, "remeshSurface")).endswith(
+        "--length 0.005 --angle 30 --growth 0.3 --on walls 0.0025"
+    )
 
 
 @pytest.mark.parametrize(
@@ -188,8 +208,34 @@ def test_what_it_does_in_any_case_may_be_asked_for() -> None:
     assert names(snap(controls=on(surface_step="pinch")))[1] == "pinchSurface"
 
 
-def test_a_refined_box_is_refused() -> None:
-    record = snap(refinement_regions=({"shape": "box"},))
+def test_refinements_reach_the_surface_mesh_and_the_fill() -> None:
+    places = (
+        {"shape": "box", "min": (-0.01, 0.0, 0.0), "max": (0.01, 0.02, 0.02), "size": 0.002},
+        {"shape": "sphere", "centre": (0.0, 0.0, -0.5), "radius": 0.01, "size": 0.001},
+        {"shape": "cylinder", "point1": (0, 0, 0), "point2": (0, 0, 1), "radius": 0, "size": 0.001},
+        {"shape": "near", "surface": "walls", "distance": 0.003, "size": 0.002},
+        {"shape": "sphere", "centre": (0.0, 0.0, 0.0), "radius": 0.01, "size": 0.005},  # the base
+    )
+    record = snap(refinement_regions=places)
+    filled.write(record)
+    words = [
+        *("--finer", "box:-0.01,0,0,0.01,0.02,0.02", "0.002"),
+        *("--finer", "ball:0,0,-0.5,0.01", "0.001"),
+        *("--finer", "cylinder:0,0,0,0,0,1,0.0005", "0.001"),
+        *("--finer", "near:walls,0.003", "0.002"),
+    ]
+    for step in ("remeshSurface", "fillVolume"):
+        said = argv(record, step)
+        first = said.index("--finer")
+        assert said[first : first + len(words)] == words
+        assert said.count("--finer") == 4 and "--growth" in said
+    bent = [*argv(record, "fillVolume")]
+    bent[bent.index("--finer") + 1] = "near:../walls,0.003"
+    assert not pinned(bent)
+
+
+def test_squares_have_one_size_so_no_place_is_refined() -> None:
+    record = snap(controls=on(volume_fill="hexahedra"), refinement_regions=({"shape": "box"},))
     with pytest.raises(MeshInvalid, match="cannot be refined in one place"):
         filled.write(record)
 

@@ -66,6 +66,9 @@ VOLUME_FILLS: tuple[str, ...] = (
     "hexahedra",
 )
 
+#: Which program makes the tetrahedra every one of them begins with (`filler`).
+FILLERS: tuple[str, ...] = ("automatic", "gmsh", "own")
+
 SURFACE_STEPS: tuple[str, ...] = ("none", "remesh", "wrap", "pinch", "clean")
 #: How the mesher that fills from a surface mesh treats a square box round everything.
 OUTER_BOXES: tuple[str, ...] = ("cubes", "surface")
@@ -369,6 +372,14 @@ def control_specs() -> tuple[ParamSpec, ...]:
             "tetrahedra between. In a slow pipe flow the three with tetrahedra gave 3 to 6 % too "
             "much friction at every size, polyhedra 0.1 %.",
         ),
+        choice(
+            "filler",
+            "Tetrahedra from",
+            FILLERS,
+            "Which program makes the tetrahedra the cells begin as. automatic: Gmsh, and "
+            "StokesMesh's own where Gmsh is missing or fails; gmsh; own: StokesMesh's own, on all "
+            "cores set, which makes more cells. The last two need FoamWin win.30 or later.",
+        ),
         number(
             "fill_growth",
             "Growth away from walls",
@@ -482,7 +493,8 @@ def align_cells_spec() -> ParamSpec:
         default=ALIGN_CELLS[0],
         choices=ALIGN_CELLS,
         doc="along: the grid is turned to this flat face and its longest side, so that a tilted "
-        "part is cut into cubes and not at a slant. One boundary at most; hex-dominant (cfMesh).",
+        "part is cut into cubes and not at a slant. One boundary of a body; with separate_bodies "
+        "each body can have its own. Hex-dominant (cfMesh).",
     )
 
 
@@ -719,6 +731,8 @@ def _fill(read: _Reader) -> dict[str, Any]:
     out: dict[str, Any] = {"with": way}
     if way in ("poly_hexcore", "hexcore") and read.word("outer_box", OUTER_BOXES) == "surface":
         out["outer_box"] = "surface"
+    if (filler := read.word("filler", FILLERS)) != "automatic":
+        out["filler"] = filler
     if growth := read.number("fill_growth", 1.0):
         out["growth"] = growth
     if way in ("poly_hexcore", "hexcore", "hexahedra"):
@@ -885,6 +899,15 @@ def number_text(value: float) -> str:
 ALIGNED_FILE = "constant/geometry/aligned.stl"
 
 
+def turned_here(snap: Any) -> bool:
+    """Whether Stokes turns the part itself (`stokes.mesh.turned`) and not the program: something
+    is placed about it by coordinates."""
+    controls = getattr(snap, "controls", None) or {}
+    regions = getattr(snap, "refinement_regions", ()) or ()
+    placed = "sizes_from" in controls or any(r["shape"] != "near" for r in regions)
+    return placed and "align_with" in controls
+
+
 def surface_steps(
     controls: dict[str, Any], snap: Any, surface: str, marked: str
 ) -> list[dict[str, Any]]:
@@ -918,7 +941,8 @@ def surface_steps(
     if along := controls.get("align_with"):
         # In a file of its own: what is compared with the finished mesh stays where the part is
         argv = [TOOL, "surface-align", surface, "-o", ALIGNED_FILE, "--patch", str(along)]
-        steps.append({"name": "alignSurface", "argv": argv, "timeout_s": 900})
+        if not turned_here(snap):  # else it is staged, turned
+            steps.append({"name": "alignSurface", "argv": argv, "timeout_s": 900})
         surface = ALIGNED_FILE
     if controls.get("mark_edges"):
         angle = number_text(float(getattr(snap, "feature_angle", 30.0) or 30.0))

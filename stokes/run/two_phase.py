@@ -74,7 +74,7 @@ def with_two_fluids(
     from stokes.run.snapshot import _boundary_for, _domain_part, _material_of
 
     project = session.require_project()
-    if str(settings.params.get("initial_fields") or "rest") == "inlets":
+    if str(settings.params.get("initial_fields") or "automatic") == "inlets":
         raise refuse(
             "a free surface starts at rest or from given values, not from the inlets' mean "
             "velocity, which would move both fluids at once: change Starting fields",

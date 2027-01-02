@@ -1,5 +1,5 @@
-"""The gpu.simple engine (ADR-0054): the incompressible case for gpuSimpleFoam, with SIMPLE in place
-of SIMPLEC, `inletOutlet` at outlets, gpuAMG on request, and a refusal by name for what
+"""The gpu.simple engine (ADR-0054): the incompressible case for gpuSimpleFoam, SIMPLEC as on the
+CPU, with `inletOutlet` at outlets, gpuAMG unless AmgX is asked for, and a refusal by name for what
 gpuSimpleFoam does not implement."""
 
 from __future__ import annotations
@@ -13,22 +13,25 @@ from stokes.compile.of14 import steps, write
 from stokes.compile.snapshot import PatchCondition
 from stokes.engines.catalogue import engine
 from tests.test_compile_of14 import _turbulent, duct
+from tests.test_solver_relaxation import relaxation
 
 
 def _gpu(**overrides: object):  # type: ignore[no-untyped-def]
     return dataclasses.replace(duct(), engine="gpu.simple", **overrides)
 
 
-def test_the_case_is_plain_simple_relaxed() -> None:
+def test_the_case_is_the_cpu_engines_simplec() -> None:
     fv = write(_gpu())["system/fvSolution"]
-    assert "consistent      no;" in fv
-    assert "fields" in fv and "0.3" in fv and "0.7" in fv
+    assert "consistent      yes;" in fv
+    # the equations by 0.9 and the pressure not at all, as the CPU engine has it
+    assert relaxation(fv) == relaxation(write(duct())["system/fvSolution"])
+    assert "fields" not in relaxation(fv) and "0.9" in relaxation(fv)
     assert "solver          GAMG;" in fv and "AmgX" not in fv
 
 
-def test_the_users_factors_replace_simples() -> None:
+def test_the_users_factors_replace_its_own() -> None:
     fv = write(_gpu(relax_pressure=0.2, relax_velocity=0.5))["system/fvSolution"]
-    assert "0.2" in fv and "0.5" in fv and "0.3" not in fv
+    assert "p 0.2" in relaxation(fv) and "U 0.5" in relaxation(fv)
 
 
 def test_an_outlet_is_inlet_outlet() -> None:
@@ -37,7 +40,7 @@ def test_an_outlet_is_inlet_outlet() -> None:
     assert "pressureInletOutletVelocity" in write(duct())["0/U"]
 
 
-@pytest.mark.parametrize(("chosen", "written"), [("gpu_amg", "yes"), ("gpu", "no"), (None, "no")])
+@pytest.mark.parametrize(("chosen", "written"), [("gpu_amg", "yes"), ("gpu", "no"), (None, "yes")])
 def test_the_p_dictionary_always_says_which_gpu_solver(chosen: str | None, written: str) -> None:
     """Never left to the program: its default is AmgX in some builds and gpuAMG in others."""
     fv = write(_gpu(pressure_solver=chosen))["system/fvSolution"]
