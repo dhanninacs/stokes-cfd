@@ -931,6 +931,8 @@ class RunStore:
         #
         # A run that genuinely did not work is still not asked: `failed` and `cancelled` have no
         # solved case to extract from, so the request would only add a refused round trip.
+        from stokes.run.bring_back import after_run, begun
+
         failure = self.fetch_fields(run_id) if final in FIELD_STATES else ""
         if final in FIELD_STATES and found.engine == EXTERNAL_ENGINE:
             self._adopt_case_mesh(found)
@@ -951,6 +953,7 @@ class RunStore:
             # run that worked.
             error=failure or _error_text(status, final),
             updated=datetime.now(UTC).isoformat(timespec="seconds"),
+            brought=begun(self._session, found) if final in FIELD_STATES else {},
         )
         self._emit(
             "run.finished",
@@ -962,9 +965,7 @@ class RunStore:
                 "converged_on": converged_on,
             },
         )
-        if final in FIELD_STATES and found.bring_back:
-            from stokes.run.bring_back import after_run
-
+        if final in FIELD_STATES:
             after_run(self._session, self, found)
 
     # ------------------------------------------------------------------ names

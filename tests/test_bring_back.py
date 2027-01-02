@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -55,6 +56,24 @@ def test_the_case_comes_home_when_the_run_ends(
     assert (place / "system/controlDict").is_file()
     assert (place / "constant/polyMesh/points").is_file()
     assert "Written times taken along: latest" in (place / "README.txt").read_text()
+
+
+def test_a_run_never_looks_finished_before_its_case_is_on_the_way(
+    session: Session, host: AgentHost, saved: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, run = RunStore.of(session), _run(session, "latest")
+    seen: list[tuple[str, str]] = []
+    update = store.update
+
+    def watched(ident: str, **changes: Any) -> RunRecord | None:
+        found = update(ident, **changes)
+        if found is not None:
+            seen.append((found.state, found.brought.get("state", "")))
+        return found
+
+    monkeypatch.setattr(store, "update", watched)
+    _finish(session, run.id)
+    assert ("done", "") not in seen and ("done", "running") in seen
 
 
 def test_a_fetch_that_fails_is_on_the_record_and_the_run_stays_done(
