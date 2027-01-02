@@ -25,6 +25,8 @@ from pathlib import Path
 
 import numpy as np
 
+from .foamascii import inner_neighbours
+
 #: The most bytes of one mesh file read: a 10 M-cell mesh's `owner` is about 150 MB as text.
 MAX_BYTES = 2_000_000_000
 
@@ -125,7 +127,7 @@ def prune_zones(case_dir: Path, openings: dict[str, list[str]]) -> str:
     """Keep each zone named in `openings` to the pieces that reach one of its patches; a report."""
     mesh = Path(case_dir) / "constant" / "polyMesh"
     owner = _label_list(mesh / "owner")
-    neighbour = _label_list(mesh / "neighbour")
+    neighbour = inner_neighbours(_label_list(mesh / "neighbour"))
     patches = _patches(mesh / "boundary")
     head, zones, tail = _zones(mesh / "cellZones")
     n_cells = int(max(owner.max(initial=-1), neighbour.max(initial=-1))) + 1
