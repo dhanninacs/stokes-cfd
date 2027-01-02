@@ -68,6 +68,7 @@ from typing import IO, Any
 from stokes.errors import StokesError
 from stokes.log import fields, get_logger
 
+from . import mpi_launch
 from .engine_env import (
     EngineEnv,
     UnknownEngine,
@@ -2084,7 +2085,7 @@ class JobStore:
                     outcome, error = self._run_action(job_dir, step, profile)
                     rc = None
                 else:
-                    outcome, rc, error = self._run_step(
+                    outcome, rc, error = self._launch_step(
                         job, job_dir, index, step, engine, total, profile
                     )
                 self._set_step(job_dir, index, outcome, rc)
@@ -2387,6 +2388,31 @@ class JobStore:
         except OSError:
             log.debug("flatten log not written")
         return "done", None
+
+    def _launch_step(
+        self,
+        job: str,
+        job_dir: Path,
+        index: int,
+        step: Step,
+        engine: EngineEnv,
+        total: int,
+        profile: str | None = None,
+    ) -> tuple[str, int | None, dict[str, str] | None]:
+        """`_run_step`, made again when the MPI launcher itself broke off before the program said
+        a word (`stokes_agent.mpi_launch`)."""
+        for attempt in range(1, mpi_launch.ATTEMPTS + 1):
+            ended = self._run_step(job, job_dir, index, step, engine, total, profile)
+            broke_off = step.ranks > 1 and mpi_launch.gave_up(job_dir / f"log.{step.name}")
+            if ended[0] != "failed" or not broke_off:
+                break
+            log.warning(
+                "the MPI launcher broke off before the program started",
+                extra=fields(job=job, step=step.name, attempt=attempt),
+            )
+            if attempt < mpi_launch.ATTEMPTS:
+                time.sleep(mpi_launch.PAUSE_S * attempt)
+        return ended
 
     def _run_step(
         self,
