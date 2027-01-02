@@ -85,6 +85,7 @@ from stokes_agent.derived import (  # noqa: E402 - after the logger, as the modu
     VOLUME_FIELDS,
     radiative_flux,
 )
+from stokes_agent.faceless import clear_faceless  # noqa: E402 - the same
 from stokes_agent.turned import SIDES, lay_on_drawn, turn_at  # noqa: E402 - the same
 
 #: `bytes[8]`, so the file starts with a readable tag and the version is in the name.
@@ -1045,6 +1046,7 @@ def open_case(
         raise ValueError(f"{marker} is a symbolic link, not a case marker")
     if not marker.exists():
         marker.touch()
+    clear_faceless(case_dir)  # a sliding mesh's leftovers, which cost the reader the whole field
     reader = vtkOpenFOAMReader()
     reader.SetFileName(str(marker))
     reader.UpdateInformation()  # the patch names are known only after this
@@ -1293,6 +1295,7 @@ def cut_plane(
     mesh = _internal_mesh(reader)
     if mesh is not None and any(name in fields for name in DERIVED_FIELDS):
         _add_volume_fields(mesh)
+        _add_eddy_fields(mesh, Path(reader.GetFileName()).parent)
     if mesh is None:
         empty = np.zeros((0, 3), dtype="float32")
         return (
@@ -1355,6 +1358,18 @@ def _add_volume_fields(mesh: Any) -> Any:
         return None
 
 
+def _add_eddy_fields(mesh: Any, case_dir: Path) -> dict[str, np.ndarray]:
+    """Whether the cells are small enough for an LES, on the mesh's points (`eddies`). **Never
+    fatal**, like `_add_volume_fields`."""
+    from stokes_agent.eddies import add_eddy_fields
+
+    try:
+        return add_eddy_fields(mesh, case_dir)
+    except Exception:
+        log.warning("the check for an LES could not be computed", exc_info=True)
+        return {}
+
+
 def _add_wall_fields(
     case_dir: Path,
     engine: str | None,
@@ -1386,6 +1401,7 @@ def _add_wall_fields(
         volume_points = volume_points.reshape(-1, 3)
         span = float(np.linalg.norm(volume_points.max(axis=0) - volume_points.min(axis=0)))
         curl, q = derived.vorticity_and_q(grad)
+        eddies = _add_eddy_fields(mesh, case_dir)
         nu, rho = derived.read_viscosity(case_dir)
         kinds = _patch_types(case_dir)
         grad_t = derived.scalar_gradient(mesh, "T") if engine == ENERGY_ENGINE else None
@@ -1398,6 +1414,7 @@ def _add_wall_fields(
             found["vorticity"] = curl[index].astype(np.float32)
             found["vorticity_mag"] = np.linalg.norm(curl[index], axis=1).astype(np.float32)
             found["Q"] = q[index].astype(np.float32)
+            found.update({name: values[index] for name, values in eddies.items()})
             tris = triangles.get(patch["name"])
             if kinds.get(patch["name"]) != "wall" or nu is None or tris is None:
                 continue
@@ -2022,6 +2039,8 @@ def cut_iso(
         mesh = _internal_mesh(reader)
         if mesh is None:
             return _empty_iso(field, value, time_used)
+        if field in ("eddyCells", "resolvedShare"):
+            _add_eddy_fields(mesh, case_dir)
         return contour_surface(mesh, field, value, time_used, fields)
 
 

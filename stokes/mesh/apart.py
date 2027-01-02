@@ -292,7 +292,7 @@ def _shared_walls(
     corners}``, the rest of its skin by surface name (openings left out), and the tags that are
     walls. Then the pairs of regions that share a wall, in name order.
 
-    Refuses fluids that touch, and a body that meets no other."""
+    Refuses fluids that touch, bodies that overlap, and a body that meets no other."""
     import numpy as np
 
     from stokes.mesh import snapshot as base
@@ -304,17 +304,26 @@ def _shared_walls(
         classify,
         columns_of,
     )
+    from stokes.mesh.overlap import shared_space
     from stokes.model import registry
 
     base_size = float(base._params(settings, registry)["base_size"])
     meshes, ids, skin, holder = _skins(session, tree, held, base_size)
-    verdicts = classify(meshes, skin, base_size, columns_of(meshes, base_size))
+    columns = columns_of(meshes, base_size)
+    verdicts = classify(meshes, skin, base_size, columns)
 
     walls: list[dict[int, Any]] = [{} for _ in held]
     pairs: set[tuple[str, str]] = set()
     for index, (is_interface, neighbour) in enumerate(verdicts):
         positions, triangles = meshes[index]
         corners = positions[triangles[skin[index]]]
+        for other in shared_space(corners, neighbour, index, columns, base_size):
+            both = [held[index][2][0], held[other][2][0]]
+            raise MeshInvalid(
+                f"the bodies {both[0].name!r} and {both[1].name!r} overlap: move one until they "
+                "only touch, or cut it out of the other (Combine, Subtract)",
+                details={"code": "mesh.bodies_overlap", "parts": [str(p.id) for p in both]},
+            )
         for other in np.unique(neighbour[is_interface]).tolist():
             facing = corners[is_interface & (neighbour == other)]
             few = len(facing) < max(MIN_SHARED, STRAY_SHARE * int(is_interface.sum()))

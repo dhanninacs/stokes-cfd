@@ -62,7 +62,7 @@ def test_the_gpu_simple_writer() -> None:
     )
     block = relaxation(incompressible_write(snap)["system/fvSolution"])
     own = defaults("gpu.simple", turbulent=True)
-    assert number(block, "p") == own["relax_pressure"]
+    assert "fields" not in block and own["relax_pressure"] == 1.0
     assert number(block, "U") == own["relax_velocity"]
 
 

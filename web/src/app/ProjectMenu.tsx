@@ -47,7 +47,7 @@ interface FormatSpec {
   suffixes: string[];
   /** "brep" (STEP, IGES, BREP) or "mesh" (STL, OBJ, 3MF). */
   family: string;
-  /** "file" when the file declares its units, "param" when the import's `units` names them. */
+  /** "file" when the file declares its units, "param" when the import's `units` names them, "either" when it may declare them. */
   units: string;
 }
 
@@ -75,6 +75,8 @@ const FALLBACK_FORMATS: FormatSpec[] = [
   { id: "obj", label: "OBJ", suffixes: [".obj"], family: "mesh", units: "param" },
   { id: "3mf", label: "3MF", suffixes: [".3mf"], family: "mesh", units: "file" },
   { id: "fluent", label: "Ansys Fluent mesh", suffixes: [".msh"], family: "mesh", units: "param" },
+  { id: "nastran", label: "Nastran mesh", suffixes: [".nas", ".bdf"], family: "mesh", units: "param" },
+  { id: "cgns", label: "CGNS mesh", suffixes: [".cgns"], family: "mesh", units: "either" },
 ];
 
 const DEFAULT_UNITS = "mm";
@@ -125,7 +127,7 @@ const PROMPTS: Partial<Record<Prompt, { title: string; label: string; placeholde
     title: "Import geometry",
     label: "Geometry file",
     placeholder: "C:\\parts\\bracket.step",
-    help: "The path of a STEP, IGES, BREP, STL, OBJ, 3MF, DXF or Fluent .msh file on the machine the server runs on.",
+    help: "The path of a STEP, IGES, BREP, STL, OBJ, 3MF, DXF, Fluent .msh, Nastran .nas or CGNS .cgns file on the machine the server runs on.",
     confirm: "Import",
   },
   units: {

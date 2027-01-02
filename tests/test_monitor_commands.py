@@ -437,3 +437,76 @@ def test_job_forces_answers_and_refuses(tmp_path: Path) -> None:
     for bad in ({"density": 0.0}, {"region": "../x"}, {"time": "../10"}):
         with pytest.raises(StokesError):
             asyncio.run(server._job_forces(**{"job": "j_1", "nu": 0.1, "density": 2.0, **bad}))
+
+
+# ---------------------------------------------------------------- end when settled
+
+
+def test_settle_makes_the_monitors_a_flow_suggests_in_one_step(
+    duct: tuple[Session, Path], session: Session
+) -> None:
+    start = len(list(Journal.read(duct[1])))
+    said = session.execute("monitor.settle")
+    assert said == {"on": True, "monitors": ["pressure_drop"], "made": ["pressure_drop"]}
+    listed = session.execute("monitor.list")
+    only = listed["monitors"][0]
+    settled = {"stop": True, "tolerance": 0.002, "window": 50, "problem": ""}
+    assert listed["stop_rule"] == "watched" and settled.items() <= only.items()
+    snap = built(session)
+    assert (snap.stop_rule, snap.user_monitors[0].tolerance) == ("watched", 0.002)
+    records = list(Journal.read(duct[1]))[start:]
+    session.execute("history.undo")
+    after = session.execute("monitor.list")
+    assert (after["monitors"], after["stop_rule"]) == ([], "any")
+    replay(session, records)
+    found = session.execute("monitor.list")["monitors"]
+    assert [m["id"] for m in found] == [only["id"]], "a journal makes the same monitor"
+
+
+def test_settle_watches_the_monitors_there_are_and_lets_go_again(session: Session) -> None:
+    drop(session, name="mine", tolerance=0.1)
+    said = session.execute("monitor.settle", tolerance=0.004, window=30)
+    assert (said["monitors"], said["made"]) == (["mine"], [])
+    mine = session.execute("monitor.list")["monitors"][0]
+    assert (mine["stop"], mine["tolerance"], mine["window"]) == (True, 0.004, 30)
+    assert session.execute("monitor.settle", on=False)["monitors"] == []
+    listed = session.execute("monitor.list")
+    assert (listed["monitors"][0]["stop"], listed["stop_rule"]) == (False, "any")
+
+
+def test_a_temperature_is_held_to_a_twentieth(session: Session) -> None:
+    session.execute("solve.configure", values={"energy": True, "engine": "of14.fluid"})
+    try:
+        said = session.execute("monitor.settle")
+        assert said["made"] == ["pressure_drop", "T_outlet"]
+        found = {m["name"]: m["tolerance"] for m in session.execute("monitor.list")["monitors"]}
+        assert found == pytest.approx({"pressure_drop": 0.002, "T_outlet": 0.0001})
+    finally:
+        session.execute(
+            "solve.configure", values={"energy": False, "engine": "of14.incompressibleFluid"}
+        )
+
+
+@pytest.mark.parametrize(
+    ("given", "why"),
+    [
+        ({"tolerance": 1.5}, "between 0 and 1"),
+        ({"window": 1}, "2 iterations or more"),
+        ({"node_ids": ["x"]}, "not free node ids"),
+    ],
+)
+def test_settle_refuses_what_it_cannot_use(
+    session: Session, given: dict[str, Any], why: str
+) -> None:
+    with pytest.raises(StokesError, match=why):
+        session.execute("monitor.settle", **given)
+    assert session.execute("monitor.list")["monitors"] == []
+
+
+def test_a_run_that_cannot_be_watched_says_so(session: Session) -> None:
+    session.execute("solve.configure", values={"engine": "gpu.simple"})
+    try:
+        with pytest.raises(StokesError, match="only after it has finished"):
+            session.execute("monitor.settle")
+    finally:
+        session.execute("solve.configure", values={"engine": "of14.incompressibleFluid"})

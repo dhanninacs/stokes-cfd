@@ -70,7 +70,7 @@ def _parts(project: Any, domain_part: Any) -> list[tuple[str, str, Node]]:
     if first is None or facts_of(first) is None:
         raise _refuse(
             "this mesher uses the mesh a file brought, and the part has none: import a Fluent "
-            ".msh file, or choose another mesher"
+            ".msh, a Nastran .nas or .bdf or a CGNS .cgns file, or choose another mesher"
         )
     source = first.params.get("source")
     every = [

@@ -22,6 +22,8 @@ summary.
 |---|---|---|
 | CAD files (STEP, IGES, STL, OBJ, 3MF) | `stokes.geometry` | size limits, OCCT reader errors mapped to typed errors, tessellation in a worker with a timeout, never trust names in the file for paths |
 | Fluent mesh files (`.msh`) | `stokes.mesh.fluent_file` | 4 GiB; every section's claimed size is checked against the bytes that follow, every index against the mesh; names are made into words before they reach the tree or a case |
+| Nastran mesh files (`.nas`, `.bdf`) | `stokes.mesh.nastran_file` | 4 GiB, lines of 4 KiB; every number is parsed and every point an element names is looked up; `INCLUDE` is refused, so no other file is opened; names are made into words before they reach the tree or a case |
+| CGNS mesh files (`.cgns`) | `stokes.mesh.cgns_tree` | 4 GiB, and 16 GiB of values unpacked, added up before they are read; only plain links inside the file are followed, values kept in another file are refused, and so is any filter HDF5 would load a plug-in for; every index is checked against the mesh; names are made into words before they reach the tree or a case. HDF5 itself parses the file, so h5py is kept current |
 | Mesh files staged by a client | `stokes_agent.lint` | up to 8 MiB scanned as text; `points`, `faces`, `owner`, `neighbour` and `cellZones` of `constant/polyMesh` may be larger (2 GiB) and are then read whole against a closed set of bytes: after the header, digits, signs, brackets and white space, and for `cellZones` words and braces. No `#`, `$`, quote or slash can pass (`lint_large_mesh`) |
 | OpenFOAM dictionaries, logs, `postProcessing` data | `stokes.compile` parser, agent log parsers | grammar-based parsing, line-length and file-size limits, no regex on unbounded input without anchors |
 | Agent protocol frames | `stokes_agent.protocol` | length prefix checked against `MAX_FRAME` before reading, msgpack with `raw=False` and `strict_map_key`, schema check per method |
@@ -68,7 +70,7 @@ for one stricter rule: reserved include components are judged folded, so `#inclu
 `polyDualMesh` to `jobs.ALLOWED_UTILITIES`, each with no flags. `polyDualMesh` is the one utility
 with a positional argument (`flags.POSITIONAL`): one feature angle, 0 to 180 with at most three
 decimals, matched in full and taken once. A cfMesh step may carry `threads` (1 to 256); the
-agent sets `OMP_NUM_THREADS` in that process's environment only, and refuses `threads` on any
+agent sets `OMP_NUM_THREADS` and `GOMP_SPINCOUNT` in that process's environment only, and refuses `threads` on any
 other utility and on every external step.
 
 **The adjoint of ADR-0038** adds `adjointShapeOptimisationFoam` (Foundation 14's own solver) to
@@ -148,6 +150,18 @@ OpenFOAM binaries themselves.
 - Logs, journals, crash bundles and error messages are scrubbed of tokens
   and keys by construction (never logged) and checked by a test that greps
   the log output of a session for known secret shapes.
+
+## Stokes Cloud (ADR-0078)
+
+- The user signs in on the account site, in their own browser (PKCE, `state` and `iss` checked, an answer only on
+  `127.0.0.1`). Stokes sees no password and no payment details, and no command takes or returns a token.
+- The renewing token is in the system's credential store or in memory, never in a file. It changes at every use. No error,
+  log line, event or journal holds a token.
+- HTTPS only, no redirects, bounded replies, and every field of a reply is checked before it is used. An id is one plain
+  word, because it becomes part of a path and a host name.
+- A machine is used only when its name is one of the service's and its host key has the service's signature for that name.
+  Each machine has a login key of its own, deleted with it.
+- `service.sign_in`, `service.start` and `service.open` are `human_only`. The pages `service.open` can open are fixed.
 
 ## LLM agents
 

@@ -35,6 +35,10 @@ runs `gmsh` (GPL) for the tetrahedra. Stokes starts `stokesmesh` with an argumen
 A boundary's own size is the length of its triangles. The base size is the largest cube inside. The
 lengths grow away from a finer boundary, on the surface and inward, at the rate `fill_growth`.
 
+A refinement (a box, a ball, a cylinder, or the space near a boundary) is the largest size inside
+it, for the triangles there as well as the cells, and sizes grow away from it at the same rate. The
+word for it, `--finer`, is in FoamWin from win.26 on.
+
 ## Purity
 
 Like every driver this runs nothing and touches no disk: a snapshot in, case files and steps out.
@@ -43,6 +47,7 @@ Like every driver this runs nothing and touches no disk: a snapshot in, case fil
 from __future__ import annotations
 
 import dataclasses
+import functools
 import math
 import re
 from typing import Any
@@ -52,7 +57,7 @@ from stokes.mesh.controls import TOOL, number_text, surface_steps
 from stokes.mesh.errors import MeshInvalid
 
 #: Bumped when any emitted text or argument changes; it enters the mesh basis.
-DRIVER_VERSION = "filled/2"  # 2: openings beside layers are as fine as the walls
+DRIVER_VERSION = "filled/3"  # 3: only openings that meet a wall with layers are as fine as it
 
 #: The meshers this driver serves, and the programs they launch.
 MESHERS: tuple[str, ...] = ("filled",)
@@ -169,6 +174,37 @@ def _box(snap: Any) -> tuple[str, ...]:
     return () if snap.controls.get("surface_step") else sides
 
 
+def _meetings(snap: Any) -> dict[str, set[str]] | None:
+    """For every boundary, the ones it has a corner in common with; None when the triangles do not
+    say."""
+    parts = [(f"{z.name}/", b) for z, b in zip(snap.zones, snap.apart, strict=True)]
+    found: dict[str, set[str]] = {}
+    for prefix, body in parts if snap.apart else [("", snap)]:
+        corners = _corners(str(body.stl_files.get(SURFACE_FILE, "")))
+        names = [str(s.name) for s in body.surfaces]
+        if any(name not in corners for name in names):
+            return None
+        for name in names:
+            found[prefix + name] = {
+                prefix + other for other in names if not corners[name].isdisjoint(corners[other])
+            }
+    return found
+
+
+@functools.lru_cache(maxsize=4)
+def _corners(text: str) -> dict[str, frozenset[str]]:
+    """Each solid's corners, as written: one tessellation writes a shared corner the same twice."""
+    found: dict[str, set[str]] = {}
+    current: set[str] = set()
+    for line in text.splitlines():
+        word, _, rest = line.strip().partition(" ")
+        if word == "solid":
+            current = found.setdefault(rest.strip(), set())
+        elif word == "vertex":
+            current.add(rest)
+    return {name: frozenset(points) for name, points in found.items()}
+
+
 def _angle(snap: Any) -> str:
     return number_text(float(getattr(snap, "feature_angle", 30.0) or 30.0))
 
@@ -180,12 +216,16 @@ def _lengths(snap: Any, growth: str) -> list[str]:
     box = _box(snap)  # its triangles are not used, so they are as large as they come
     lengths |= dict.fromkeys(box, max(base, *lengths.values()))
     # Layers end on the openings. With larger triangles there than on the walls the mesher leaves
-    # flat cells at the rim (2026-12-27), so an opening is no coarser than the finest such wall.
-    layered = [lengths[name] for name, _, n in _boundaries(snap) if n > 0]
+    # flat cells at the rim (2026-12-27), so an opening is no coarser than the finest such wall it
+    # meets. A tunnel's inlet does not meet the ball in it: as fine as the ball, the two ends of
+    # one tunnel took 524,000 triangles (2027-01-01).
+    layered = [name for name, _, n in _boundaries(snap) if n > 0]
     if layered:
+        meets = _meetings(snap)
         for name, surface, _ in _boundaries(snap):
             if str(surface.patch_type) != "wall" and name not in box:
-                lengths[name] = min(lengths[name], *layered)
+                beside = [lengths[w] for w in layered if meets is None or w in meets[name]]
+                lengths[name] = min([lengths[name], *beside])
     longest = max(lengths.values())
     if (snap.controls.get("fill") or {}).get("with") == "hexahedra":
         return ["--length", number_text(longest), "--angle", _angle(snap), "--quads"]
@@ -194,10 +234,37 @@ def _lengths(snap: Any, growth: str) -> list[str]:
         smallest = float(snap.controls["smallest_size"])
         argv += ["--bend", number_text(float(bend)), "--shortest", number_text(smallest)]
     finer = [(name, size) for name, size in lengths.items() if size < longest * (1.0 - 1e-9)]
-    if finer:
+    places = _places(snap)
+    if finer or places:
         argv += ["--growth", growth]
     for name, size in finer:
         argv += ["--on", name, number_text(size)]
+    return argv + places
+
+
+def _places(snap: Any) -> list[str]:
+    """The refinements in the tool's words. One that asks for no less than the base size changes
+    nothing and is left out; the precheck says so."""
+
+    def numbers(*values: Any) -> str:
+        return ",".join(number_text(float(v)) for v in values)
+
+    argv: list[str] = []
+    for region in snap.refinement_regions:
+        size, shape = float(region["size"]), region["shape"]
+        if size >= float(snap.base_size):
+            continue
+        if shape == "near":
+            # With several bodies a boundary's name alone means it on every body that has it
+            where = f"near:{region['surface']},{numbers(region['distance'])}"
+        elif shape == "box":
+            where = f"box:{numbers(*region['min'], *region['max'])}"
+        elif shape == "sphere":
+            where = f"ball:{numbers(*region['centre'], region['radius'])}"
+        else:  # a radius of 0 is the cells along a line, which are as wide as they are large
+            radius = float(region["radius"]) or 0.5 * size
+            where = f"cylinder:{numbers(*region['point1'], *region['point2'], radius)}"
+        argv += ["--finer", where, number_text(size)]
     return argv
 
 
@@ -214,11 +281,14 @@ def _fill(snap: Any, way: str, growth: str, own: dict[str, Any]) -> list[str]:
     argv += ["--with", FILLS[way], *_layers(snap)]
     if box := _box(snap):
         argv += ["--square", ",".join(box)]
+    if not snap.apart:  # one program makes both meshes of several bodies, and was told already
+        argv += _places(snap)
     argv += ["--largest", number_text(float(snap.base_size)), "--growth", growth]
     argv += ["--rows", str(int(own.get("rows") or 2)), "--cores", str(checked_cores(snap.cores))]
     # A little inside the limits checkMesh is judged by, so that what is repaired also passes
     argv += ["--non-orthogonality", number_text(0.95 * float(snap.max_non_ortho))]
-    return [*argv, "--skewness", number_text(0.9 * float(snap.max_skewness))]
+    argv += ["--skewness", number_text(0.9 * float(snap.max_skewness))]
+    return [*argv, "--filler", str(own["filler"])] if own.get("filler") else argv
 
 
 def _layers(snap: Any) -> list[str]:
@@ -306,12 +376,6 @@ def _validate(snap: Any) -> None:
                 "mesher does not write; choose hex-dominant (cfMesh)",
                 surface=str(surface.name),
             )
-    if snap.refinement_regions:
-        raise MeshInvalid(
-            "filling from the surface mesh takes its sizes from the boundaries, so it cannot be "
-            "refined in one place: give a boundary a smaller size, or choose hex-dominant (cfMesh)",
-            details={"code": "mesh.refinement_unsupported", "mesher": "filled"},
-        )
     _validate_layers(snap)
     _one_count({int(n) for n in snap.layer_counts.values() if int(n) > 0})
 
@@ -323,6 +387,8 @@ def _one_size(snap: Any) -> None:
         why = "bodies that share their faces cannot have squares on them"
     elif snap.controls.get("curvature_angle"):
         why = "their squares have one size, so cells cannot follow the curvature"
+    elif snap.refinement_regions:
+        why = "their squares have one size, so they cannot be refined in one place"
     elif len({float(s.requested) or float(snap.base_size) for s in snap.surfaces}) > 1:
         why = "their squares have one size: give every boundary the same"
     if why:

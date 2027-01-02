@@ -65,7 +65,7 @@ describe("settings presentation taxonomy", () => {
       ["Run limits", ["iterations", "residual_target"]],
       ["Relaxation", ["relax_pressure", "relax_velocity", "relax_turbulence", "relax_energy", "relax_radiation"]],
       ["Output", ["write_interval"]],
-      ["Execution", ["host", "cores", "pressure_solver"]],
+      ["Execution", ["host", "cores", "pressure_solver", "bring_back"]],
       ["Result slice", ["slice_origin", "slice_normal"]],
     ]);
     expect(fieldsOf(SOLVER_SETTINGS_SECTIONS)).toHaveLength(new Set(fieldsOf(SOLVER_SETTINGS_SECTIONS)).size);
@@ -171,7 +171,7 @@ describe("settings presentation taxonomy", () => {
     const fields = fieldsOf(MESH_SETTINGS_SECTIONS);
     expect(fields).toEqual([
       "mesher", "domain", "domain_part", "box", "margin", "two_d", "plane", "thickness", "wedge_angle",
-      "separate_bodies", "shared_faces", "volume_fill", "fill_growth", "outer_box", "sweep_layers", "sweep_ratio", "sweep_thin", "along_size",
+      "separate_bodies", "shared_faces", "volume_fill", "filler", "fill_growth", "outer_box", "sweep_layers", "sweep_ratio", "sweep_thin", "along_size",
       "base_size", "surface_size", "max_cells",
       "curvature_angle", "curvature_source", "gap_cells", "part_gap_cells", "triangle_cells", "smallest_size", "largest_gap", "sticky_gap", "size_rows", "keep_thin_passages", "open_touching",
       "mark_edges", "shortest_edge", "surface_step", "surface_step_size", "wrap_gap", "wrap_centre", "wrap_size", "clean_holes", "clean_pieces", "fit_passes", "fit_step", "fit_move", "fit_smoothing", "feature_angle",

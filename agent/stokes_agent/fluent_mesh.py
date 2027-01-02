@@ -248,6 +248,11 @@ def read(case: Path) -> FoamMesh:
 # -------------------------------------------------------------------------------------- zones
 
 
+def zone_names(case: Path) -> set[str]:
+    """The names of a case's cell zones that hold any cell."""
+    return set(_zones(case / "constant" / "polyMesh" / "cellZones", 2**62))
+
+
 def zone_name(name: str, taken: set[str]) -> str:
     """A name Fluent takes: small letters, digits and a few marks, a letter first, each once."""
     word = re.sub(r"[^a-z0-9_.+\-]+", "-", name.strip().lower()).strip("-.+") or "zone"

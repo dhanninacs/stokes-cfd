@@ -962,6 +962,10 @@ class RunStore:
                 "converged_on": converged_on,
             },
         )
+        if final in FIELD_STATES and found.bring_back:
+            from stokes.run.bring_back import after_run
+
+            after_run(self._session, self, found)
 
     # ------------------------------------------------------------------ names
 
@@ -1173,7 +1177,7 @@ class RunStore:
         it twice would let one clobber the other. `fields` stays empty in that case,
         `run.failed_extract` is emitted, and the unusable file is removed.
         """
-        from stokes.run.artifacts import fetch_artifact
+        from stokes.run.artifacts import extract_fields, fetch_artifact
         from stokes.run.hosts import HostRegistry
 
         record = self.record(run_id)
@@ -1191,10 +1195,9 @@ class RunStore:
             incoming = path.with_name(path.name + ".next")
             # One extraction at a time: the agent keeps one artifact per job (`extract_lock`).
             with self.extract_lock:
-                summary = runner.call(
-                    "extract.fields",
-                    job=record.job,
-                    surfaces_job=record.mesh_job or record.job,
+                summary = extract_fields(
+                    runner,
+                    record,
                     slice=self.slice_plane(),
                     timeout=EXTRACT_FIELDS_TIMEOUT_S,
                     **extra,
@@ -2473,7 +2476,7 @@ class RunStore:
             # **The folder it was loaded from, remembered on the record.** `_write` prefers it, so a
             # record closed out AFTER the session moved to another project still lands in the folder
             # it belongs to (Opus review item 11).
-            record.origin = folder
+            record.origin = entry
             with self._lock:
                 self._records[record.id] = record
                 self._order.append(record.id)
@@ -2616,12 +2619,18 @@ class RunStore:
             )
 
     def project_closed(self) -> None:
-        """Detach: forget every record, and the scratch folder if the project was never saved."""
+        """Detach: forget every record, let go of the field files, and delete the scratch folder if
+        the project was never saved. **The files too**: Windows does not delete one that is still
+        mapped, so a closed project's folder could not be removed."""
         with self._lock:
+            views = [view for _stamp, view, _header in self._field_views.values()]
+            self._field_views.clear()
             self._order.clear()
             self._records.clear()
             self._history.clear()
             self._history_reads.clear()
+        for view in views:
+            self._close_view(view)
         scratch = self._session.__dict__.get("_run_scratch")
         if scratch is not None and self._session.project_path is None:
             shutil.rmtree(scratch, ignore_errors=True)
@@ -2759,6 +2768,12 @@ class RunStore:
         except (TypeError, ValueError):
             return 0.0
 
+    def note_step(self, run_id: str, step: str) -> None:
+        """What a run with no job yet is doing (its coarse start), told like a job's own step."""
+        with self._lock:
+            self._live_state(run_id, step=step, fraction=0.0)
+        self._emit("run.progress", {"run_id": run_id, "step": step, "fraction": 0.0})
+
     def _live_state(self, run_id: str, **fields: Any) -> None:
         """The step and fraction, which are live rather than part of the record."""
         if not hasattr(self, "_live"):
@@ -2771,7 +2786,11 @@ def _shown(record: RunRecord) -> dict[str, Any]:
     """A record as `run.status` and `run.list` answer it: what is on disk, plus each opening's mean
     pressure in Pa (`p_mean_pa`) for an incompressible run whose density is known."""
     data = record.to_dict()
-    data["monitors"] = monitors_in_pascals(data.get("monitors"), pressure_density(record))
+    density = pressure_density(record)
+    data["monitors"] = monitors_in_pascals(data.get("monitors"), density)
+    if record.coarse.get("monitors"):
+        shown = monitors_in_pascals(record.coarse["monitors"], density)
+        data["coarse"] = {**record.coarse, "monitors": shown}
     return data
 
 

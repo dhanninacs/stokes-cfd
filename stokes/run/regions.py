@@ -201,7 +201,7 @@ def _chosen_starts(
 
     shared = (
         number(params.get("initial_temperature"))
-        if str(params.get("initial_fields") or "rest") == "values"
+        if str(params.get("initial_fields") or "automatic") == "values"
         else 0.0
     )
     part_of = {str(region.get("name")): str(region.get("part")) for region in regions}

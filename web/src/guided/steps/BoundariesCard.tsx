@@ -294,7 +294,7 @@ function Item({ row, action, context, profiles, node, kind, chosen, empty = fals
           ) : (
             <ValueBox className="guided-bnd-temp" label={`${row.word} temperature`} unit="K" value={row.temperature} fail={action.fail} onCommit={(n) => void action.run(() => setBoundaryValue(targets, "temperature", n))} />
           ))}
-        {temperature && toggle("temperature", "temperature")}
+        {temperature && <span className="guided-bnd-temp-varies">{toggle("temperature", "temperature")}</span>}
         {species && row.composition !== null && (
           <CompositionBox label={`${row.word} composition`} value={row.composition} onCommit={(text) => void action.run(() => setBoundaryValue(targets, "composition", text))} />
         )}
@@ -520,11 +520,11 @@ export default function BoundariesCard({ step }: { step: GuidedStep }) {
       {loose > 0 && fluidId !== null && open.ids.length > 0 && (
         <ul className="guided-bnds" aria-label="Faces not assigned yet" data-ws="guided-unassigned">
           {open.ids.map((id) => {
-            const on = pickedHere.length === 1 && pickedHere[0] === id;
+            const on = pickedHere.includes(id);
             return (
               <li key={id} className="guided-bnd" data-ws="guided-unassigned-face">
                 <span className="guided-face-name">{faceRowText(id, looks.get(id))}</span>
-                <button type="button" className="btn no-drag" aria-pressed={on} disabled={action.busy} onClick={() => useStore.getState().pickFace(fluidId, id, "replace")}>
+                <button type="button" className="btn no-drag" aria-pressed={on} disabled={action.busy} title="Shift-click picks it with the others" onClick={(e) => useStore.getState().pickFace(fluidId, id, e.shiftKey ? "add" : e.ctrlKey || e.metaKey ? "toggle" : "replace")}>
                   Pick
                 </button>
               </li>

@@ -195,6 +195,19 @@ def test_setup_check_names_a_zone_that_cannot_run(duct: Any) -> None:
     ]
     assert len(found) == 1
     assert "power" in found[0]["message"]
+    assert found[0]["suggestion"].startswith("give duct_heat a ")
+
+
+def test_the_way_out_of_a_zones_problem_is_what_the_reason_says() -> None:
+    from stokes.physics.zones.checks import _way_out
+    from stokes.physics.zones.support import sliding_refusal
+
+    turning = sliding_refusal("of14.incompressibleFluid", transient=False, several=False)
+    assert turning is not None
+    said = _way_out(f"it {turning}", "rotating zone", "rotor")
+    assert said.startswith("rotor: make the run transient, or ")
+    assert _way_out("give it a speed", "rotating zone", "rotor") == "give rotor a speed"
+    assert _way_out("a wall crosses it", "filter", "core") == "change the filter core, or delete it"
 
 
 # ------------------------------------------------------------------------------- the curve

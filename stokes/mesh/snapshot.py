@@ -295,10 +295,19 @@ def _two_d_sides(
 
 
 def snapshot_for(session: Session, settings: Node, *, project: Project | None = None) -> Any:
-    """The snapshot the configured mesher needs, with the finer settings that are on (ADR-0070).
+    """The snapshot the configured mesher needs, with the finer settings that are on (ADR-0070) and
+    the words of its own dictionary that were set by hand.
 
     **The one entry point callers should use.**
     """
+    from stokes.mesh.entries import with_entries
+
+    snap = _with_controls(session, settings, project)
+    return with_entries(snap, settings.params.get("entries"))
+
+
+def _with_controls(session: Session, settings: Node, project: Project | None) -> Any:
+    """The snapshot with the finer settings that are on (ADR-0070)."""
     import dataclasses
 
     from stokes.mesh.controls import controls_of, refuse_unsupported
@@ -330,7 +339,7 @@ def snapshot_for(session: Session, settings: Node, *, project: Project | None = 
     if fixed and "smallest_size" in controls:
         controls["fixed_sizes"] = fixed["fixed"]
     if along := walls_wishing(tree, names, "align_cells", ("along",)):
-        controls["align_with"] = _aligned_with(snap, along["along"])
+        controls["align_with"] = _aligned_with(snap, along["along"], controls)
     if own_heights := wall_heights(tree, getattr(snap, "layer_counts", None) or {}):
         controls["wall_layers"] = own_heights
     controls |= _edits(tree, snap, mesher)
@@ -342,7 +351,8 @@ def snapshot_for(session: Session, settings: Node, *, project: Project | None = 
         controls.setdefault("sizes_from", "exact")
     controls |= _solution_sizes(session, snap, str(own.get("host") or "local"), controls)
     if bodies := getattr(snap, "apart", ()):
-        snap = dataclasses.replace(snap, apart=_controls_of_bodies(bodies, own, controls))
+        whose = [str(zone.name) for zone in snap.zones]
+        snap = dataclasses.replace(snap, apart=_controls_of_bodies(bodies, own, controls, whose))
         if snap.shared_faces:
             # The bodies are one mesh: it is the whole record that is written
             controls["mark_edges"] = True
@@ -366,20 +376,45 @@ def snapshot_for(session: Session, settings: Node, *, project: Project | None = 
     return dataclasses.replace(snap, controls=controls)
 
 
-def _aligned_with(snap: Any, names: Any) -> str:
-    """The one boundary the cells are lined up with. The grid is turned for it, so nothing else may
-    be placed by coordinates."""
-    if len(names) > 1:
+def _aligned_with(snap: Any, names: Any, controls: dict[str, Any]) -> Any:
+    """The boundary the cells are lined up with: one name, or one for each body that has one where
+    the bodies are meshed apart (``{body: boundary}``)."""
+    shapes = {str(r["shape"]) for r in getattr(snap, "refinement_regions", ()) or ()} - {"near"}
+    apart: tuple[Any, ...] = getattr(snap, "apart", ()) or ()
+    if getattr(snap, "shared_faces", False):
+        apart = ()
+    several = bool(getattr(snap, "zones", ())) or bool(getattr(snap, "inner_zones", ()))
+    what = ""
+    if apart and shapes:
+        what = "refined volumes where there are several bodies"
+    elif several and not apart:
+        what = "several bodies, unless each is meshed by itself (separate_bodies)"
+    elif getattr(snap, "two_d", None):
+        what = "a 2D mesh"
+    elif "directional" in shapes:
+        what = "cells made thin one way in a box"
+    elif "solution" in shapes:
+        what = "cells sized by a run"
+    elif (shapes or "curvature_source" in controls) and "surface_step" in controls:
+        what = "a surface that is prepared first, where volumes or sizes of its own are refined"
+    if what:
         raise MeshInvalid(
-            f"cells can be lined up with one boundary, not with {', '.join(names)}",
+            f"cells lined up with a boundary do not go with {what}: remove one of the two",
             details={"code": "mesh.control_unsupported", "settings": ["align_cells"]},
         )
-    placed = [r for r in getattr(snap, "refinement_regions", ()) or () if r["shape"] != "near"]
-    several = getattr(snap, "zones", ()) or getattr(snap, "inner_zones", ())
-    if placed or several or getattr(snap, "two_d", None):
-        what = "refined volumes" if placed else "several bodies" if several else "a 2D mesh"
+    if not apart:
+        return _only(names)
+    own = {
+        zone.name: [n for n in names if n in {str(s.name) for s in body.surfaces}]
+        for zone, body in zip(snap.zones, apart, strict=True)
+    }
+    return {body: _only(found) for body, found in own.items() if found}
+
+
+def _only(names: Any) -> str:
+    if len(names) > 1:
         raise MeshInvalid(
-            f"cells lined up with a boundary do not go with {what} yet: remove one of the two",
+            f"cells can be lined up with one boundary of a body, not with {', '.join(names)}",
             details={"code": "mesh.control_unsupported", "settings": ["align_cells"]},
         )
     return str(names[0])
@@ -579,7 +614,10 @@ def _edits(tree: Any, snap: Any, mesher: str) -> dict[str, Any]:  # Any: Project
 
 
 def _controls_of_bodies(
-    bodies: tuple[Any, ...], own: dict[str, Any], controls: dict[str, Any]
+    bodies: tuple[Any, ...],
+    own: dict[str, Any],
+    controls: dict[str, Any],
+    names: list[str] | None = None,
 ) -> tuple[Any, ...]:
     """Bodies meshed one at a time (`stokes.mesh.apart`), each with the settings its own type of
     mesh has a use for."""
@@ -588,8 +626,12 @@ def _controls_of_bodies(
     from stokes.mesh.controls import controls_of, refuse_unsupported
 
     out = []
-    for body in bodies:
-        mine = {k: v for k, v in controls.items() if k not in ("sweep", "layered_tetrahedra")}
+    along = controls.get("align_with", {})
+    for number, body in enumerate(bodies):
+        kept = ("sweep", "layered_tetrahedra", "align_with")
+        mine = {k: v for k, v in controls.items() if k not in kept}
+        if names and names[number] in along:
+            mine["align_with"] = along[names[number]]
         mine |= controls_of({**own, "mesher": body.mesher})
         if body.mesher in ("cfmesh", "cfmesh_tet", "cfmesh_poly"):
             # The two sides of a shared wall have to be the same wall: a rounded edge is not.
@@ -613,6 +655,7 @@ def _refined_shapes(session: Session, snap: Any, project: Project | None) -> tup
     from stokes.mesh.drivers.refine_entries import body_file
     from stokes.mesh.refinements import refuse_shapes
 
+    snap = _with_wakes(session, snap, project)
     regions = tuple(getattr(snap, "refinement_regions", ()) or ())
     refuse_shapes(regions, str(snap.mesher))
     finer = ("taper", "body", "slab", "edges", "solution", "directional")
@@ -634,6 +677,28 @@ def _refined_shapes(session: Session, snap: Any, project: Project | None) -> tup
         solid = Solid(str(region["name"]), np.asarray(points, dtype=np.float32)[triangles])
         files[f"constant/geometry/{body_file(region)}"] = ascii_stl_text(solid)
     return dataclasses.replace(snap, stl_files=files), True
+
+
+def _with_wakes(session: Session, snap: Any, project: Project | None) -> Any:
+    """The record, and those of the bodies meshed apart, with every wake as the volumes it is."""
+    import dataclasses
+
+    from stokes.mesh.wakes import worked_out
+
+    regions = tuple(getattr(snap, "refinement_regions", ()) or ())
+    if not any(region["shape"] == "wake" for region in regions):
+        return snap
+    tree = project if project is not None else session.require_project()
+
+    def done(one: Any) -> Any:
+        domain = getattr(one, "domain_bbox", None) or one.bbox
+        found = worked_out(session, tree, one.refinement_regions, float(one.base_size), domain)
+        return dataclasses.replace(one, refinement_regions=found)
+
+    snap = done(snap)
+    if apart := getattr(snap, "apart", ()):
+        snap = dataclasses.replace(snap, apart=tuple(done(body) for body in apart))
+    return snap
 
 
 def _built_for(  # noqa: PLR0911 - one return per kind of mesher

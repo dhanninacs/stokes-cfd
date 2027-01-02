@@ -81,9 +81,12 @@ def test_every_ssh_invocation_verifies_the_host_key(tmp_path: Path) -> None:
     assert "StrictHostKeyChecking=yes" in joined
     assert "BatchMode=yes" in joined
     assert "IdentitiesOnly=yes" in joined
-    # **Quoted**, so a state folder with a space - which a Windows user name produces - reaches
-    # ssh as one value (Opus round 3, item 6d).
-    assert f'UserKnownHostsFile="{known_hosts_path(tmp_path)}"' in joined
+    # The known_hosts path; quoted only when it has a space (`test_ssh_host_trust`), since a
+    # quoted word without one is misread by Git for Windows' ssh.
+    from stokes.run.ssh_hosts import known_hosts_option
+
+    assert known_hosts_option(known_hosts_path(tmp_path)) in options
+    assert str(known_hosts_path(tmp_path)) in joined
     assert str(tmp_path / "id") in joined
     # And never the permissive spellings, in any argument.
     for banned in ("StrictHostKeyChecking=no", "accept-new", "=ask"):

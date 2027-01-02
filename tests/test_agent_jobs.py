@@ -448,7 +448,7 @@ def test_put_is_refused_once_the_job_has_started(tmp_path: Path, env: EngineEnv)
 def test_a_file_over_the_limit_is_refused(
     tmp_path: Path, env: EngineEnv, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(jobs, "MAX_FILE_BYTES", 16)
+    monkeypatch.setattr(jobs, "max_file_bytes", lambda: 16)
     fake_utility(env, "exit 0")
     store = make_store(tmp_path)
     with pytest.raises(Exception, match="over the 16 limit"):

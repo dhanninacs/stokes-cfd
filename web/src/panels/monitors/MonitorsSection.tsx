@@ -73,20 +73,35 @@ export default function MonitorsSection() {
               <Plus size={13} aria-hidden="true" />
               Add monitor
             </Button>
+            {list.canStop && !(stopping && list.stopRule === "watched") && (
+              <Button
+                disabled={action.busy}
+                data-ws="monitor-settle"
+                title={
+                  list.monitors.length > 0
+                    ? "Ends the run when every monitor above has settled, and the residuals with them, or at the residual target if that comes first."
+                    : "Watches each flow's pressure drop, and its outlet temperature with heat. The run ends when they have settled, and the residuals with them, or at the residual target if that comes first."
+                }
+                onClick={() => void action.run(() => execute("monitor.settle", {}, { silent: true }))}
+              >
+                End the run when settled
+              </Button>
+            )}
           </div>
         )}
         {(editing === "new" || edited !== null) && <MonitorEditor key={editing} monitor={edited} list={list} boundaries={boundaries} regions={regions} onDone={close} />}
         {!list.duringRun && <Note tip="This solver cannot evaluate monitors while it solves, so they are read from the final fields and cannot stop the run.">Read after the run</Note>}
         {stopping && (
-          <div title="Any: the residual target or the first settled monitor ends the run. All: it waits for every one of them.">
-            <span className="muted">Stop the run at</span>
-            <Chips<"any" | "all">
+          <div title="First to settle: the residual target or any one monitor ends the run. All settled: every monitor and the residuals, or the residual target. All and residuals: it waits for both.">
+            <span className="muted">End the run at</span>
+            <Chips<"any" | "watched" | "all">
               label="How the stops combine"
               value={list.stopRule}
               busy={action.busy}
               choices={[
-                { value: "any", label: "Any target" },
-                { value: "all", label: "All targets" },
+                { value: "any", label: "First to settle" },
+                { value: "watched", label: "All settled" },
+                { value: "all", label: "All and residuals" },
               ]}
               onChange={(rule) => void action.run(() => configureSolve({ values: { stop_rule: rule } }))}
             />

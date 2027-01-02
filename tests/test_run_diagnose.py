@@ -75,6 +75,7 @@ def test_a_small_wobble_is_not_one() -> None:
             ["FOAM FATAL ERROR:", "Negative initial temperature"],
         ),
         ("", ["GAMG:  Solving for p, Initial residual = nan, Final residual = nan"]),
+        ("agent.diverged: the residual of p was no longer a number in iteration 223", []),
     ],
 )
 def test_the_signs_of_a_blow_up(error: str, lines: list[str]) -> None:
@@ -232,3 +233,26 @@ def test_nothing_is_judged_while_the_history_is_on_its_way(
     monkeypatch.setattr(RunStore, "_history_from_host", lambda _self, _record: True)
     found = session.execute("run.diagnose", run=run)
     assert found["loading"] and found["cause"] == "none" and found["fixes"] == []
+
+
+def test_what_the_solver_said_is_given_whole_and_without_where_it_was_raised() -> None:
+    """OpenFOAM breaks a sentence over lines; the first alone read "Patches a and b are potentially
+    not geometrically"."""
+    lines = [
+        "--> FOAM FATAL ERROR: ",
+        "",
+        "Patches a and b are potentially not geometrically ",
+        "similar enough to be coupled.",
+        "",
+        "The distance between the centres of these patches is 0.003.",
+        "",
+        "Check that the patches are geometrically similar.",
+        "",
+        "    From function Foam::cyclicTransform::cyclicTransform(const Foam::word&)",
+        "FOAM exiting",
+    ]
+    assert diagnose.fatal_line(lines) == (
+        "Patches a and b are potentially not geometrically similar enough to be coupled. "
+        "The distance between the centres of these patches is 0.003."
+    )
+    assert diagnose.fatal_line([lines[0], "no 0/U", "", "    From function x"]) == "no 0/U"

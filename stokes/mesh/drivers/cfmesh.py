@@ -80,6 +80,7 @@ from stokes.mesh.controls import (
     finish_steps,
     number_text,
     surface_steps,
+    turned_here,
 )
 from stokes.mesh.drivers.refine_entries import (
     CFMESH_NUDGE,
@@ -90,6 +91,7 @@ from stokes.mesh.drivers.refine_entries import (
 )
 from stokes.mesh.edge_sizes import SIZES_FILE
 from stokes.mesh.errors import MeshInvalid
+from stokes.mesh.turned import turned
 from stokes.mesh.two_d import FRONT_AND_BACK
 
 #: Bumped when any emitted text changes; it enters the mesh basis.
@@ -168,6 +170,8 @@ def write(snap: Any) -> dict[str, str]:
     if snap.apart:
         return _write_bodies(snap)
     _validate(snap)
+    if turned_here(snap):
+        snap = turned(snap, SURFACE_FILE, GEOMETRY_FOLDER)
     from stokes.mesh.drivers.blockmesh import _control_dict
 
     files = {"system/controlDict": _control_dict()}

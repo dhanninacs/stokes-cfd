@@ -202,6 +202,7 @@ class FoamRunExecutor:
         resume_job: str = "",
         start_job: str = "",
         start_mode: str = "same",
+        mesh_source: Any = None,  # Any: the Runner protocol
     ) -> dict[str, Any]:
         """Write the case, create the job, subscribe, and start it.
 
@@ -217,13 +218,27 @@ class FoamRunExecutor:
 
         **`start_job` starts a new case from a finished run's last fields** (`run.start`'s
         ``start_from``): the case keeps its own conditions and takes that run's cell values, on the
-        same mesh (``start_mode`` ``same``) or through `mapFieldsPar` on another (``map``).
+        same mesh (``start_mode`` ``same``) or through `mapFieldsPar` on another (``map``). With
+        ``pushed`` its velocity is pushed out of balance first, and compared after the solve.
         """
         files, steps = case_for(snap)
         if resume_job or start_job:
             steps = free_surface_writer.without_fill(steps)  # the surface is already there
         copy_from: dict[str, Any] | None = None
-        if mesh_job:
+        relayed: dict[str, bytes] = {}
+        if mesh_job and mesh_source is not None:
+            # **The mesh is on another host** (ADR-0060): it comes through this computer and goes
+            # up with the case, since `copy_from` only reaches jobs of the solving agent.
+            if resume_job:
+                raise SolveInvalid(
+                    "a run can only be resumed on the host that ran it", code="run.no_resume"
+                )
+            from stokes.run.mesh_relay import relay_mesh
+            from stokes.run.upload import host_job_limit
+
+            # What one job may hold is the SOLVING host's own limit (ADR-0062 M5).
+            relayed = relay_mesh(mesh_source, mesh_job, host_job_limit(runner.call))
+        elif mesh_job:
             copy_from = {"job": mesh_job, "paths": ["constant/polyMesh"]}
             if snap.regions:
                 # **Every region's own mesh, and where each cell of the whole mesh went**
@@ -242,17 +257,27 @@ class FoamRunExecutor:
             files["system/controlDict"] = resume_control_text(files["system/controlDict"])
             copy_from["latest_time_from"] = resume_job
         if start_job:
-            steps = start_steps(files, start_job, start_mode) + steps
+            steps = start_steps(files, start_job, start_mode, quick=maps_quickly(snap)) + steps
+            if start_mode == "pushed":
+                steps.append(
+                    {
+                        "name": "fieldChange",
+                        "argv": [],
+                        "timeout_s": 900,
+                        "action": {"op": "field_change", "job": start_job},
+                    }
+                )
         # **`staging.stage`**: a case carrying a large staged surface goes up in chunks through
         # `job.put`, so a solver run does not hit the agent's 32 MiB `job.create` cap either.
         created = staging.stage(
             runner.call,
-            files,
+            {**files, **relayed},
             steps=steps,
             install=engine,
             label=run.id,
             copy_from=copy_from,
             timeout=300.0,
+            reconnect=getattr(runner, "reconnect", None),
         )
         job = str(created["job"])
         self._store.bind_job(run.id, job)
@@ -633,9 +658,26 @@ def _last_values(runner: Any, job: str, path: str, count: int) -> list[float] | 
 MAP_FIELDS_DICT = Dict((Entry("patchMap", Raw("()")), Entry("cuttingPatches", Raw("()"))))
 
 
-def start_steps(files: dict[str, str], job: str, mode: str) -> list[dict[str, Any]]:
+#: From this many cells on, a steady run's start is mapped by the nearest cell.
+QUICK_MAP_CELLS = 50_000
+
+
+def maps_quickly(snap: SolveSnapshot) -> bool:
+    """Whether another mesh's fields go over by the nearest cell. Weighing the cells' overlap takes
+    longer than the solve it saves on a large mesh (192 s for 351,000 cells, against 8 s). On a
+    small one it costs little and is the better start; a run in time keeps it, since its start is
+    part of its answer."""
+    return not snap.transient and snap.cells >= QUICK_MAP_CELLS
+
+
+def start_steps(
+    files: dict[str, str], job: str, mode: str, *, quick: bool = False
+) -> list[dict[str, Any]]:
     """The steps that give a case a finished run's last fields before anything else runs; on
-    another mesh also `mapFieldsPar` and its dictionary, added to ``files``."""
+    another mesh also `mapFieldsPar` and its dictionary, added to ``files``. ``pushed``: the same
+    mesh, and the flow pushed out of balance (`stokes_agent.steadiness`).
+
+    ``quick`` maps by the nearest cell (`maps_quickly`)."""
     steps: list[dict[str, Any]] = [
         {
             "name": "startFields",
@@ -657,6 +699,7 @@ def start_steps(files: dict[str, str], job: str, mode: str) -> list[dict[str, An
                     "-sourceTime",
                     "latestTime",
                     "-noLagrangian",
+                    *(("-mapMethod", "nearest") if quick else ()),
                 ],
                 "timeout_s": 3600,
             }

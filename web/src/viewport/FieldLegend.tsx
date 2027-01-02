@@ -290,8 +290,10 @@ export function FieldLegend() {
   const atTime = useMonitorsAt(monitorRun);
   const drop = useMemo(() => (monitorRun === null ? null : pressureDrop(atTime.monitors, monitorPressureUnits(atTime.monitors, fieldUnits(data, "p")))), [monitorRun, atTime.monitors, data]);
   const when = atTimeText(monitorRun?.transient === true, atTime.at, atTime.last, monitorRun?.endTime ?? null);
+  // While a new run is under way and nothing is open, the last run's drop would read as the new one's.
+  const waiting = data === null && runs.some((r) => r.state === "running" || r.state === "queued");
   const readout =
-    stage === "Results" && drop !== null ? (
+    stage === "Results" && drop !== null && !waiting ? (
       // The solver's own drop and the run's density when the server converted it, so the tooltip can show both.
       <DropReadout value={drop.kinematic ?? drop.value} inlet={drop.inlet} outlet={drop.outlet} units={drop.kinematic === undefined ? drop.units : "m2/s2"} density={monitorRun?.density ?? null} when={when} />
     ) : null;

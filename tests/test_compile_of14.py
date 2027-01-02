@@ -15,6 +15,7 @@ The engine test that reproduces that run is `tests/engine/test_compile_of14_engi
 from __future__ import annotations
 
 import dataclasses
+import re
 from pathlib import Path
 
 import pytest
@@ -561,9 +562,9 @@ def test_the_dialect_and_basis() -> None:
     run even
     when the snapshot is identical."""
     assert DIALECT == "of14"
-    assert WRITER_VERSION == "of14/3"
+    assert WRITER_VERSION == "of14/4"
     assert ENGINES == ("of14.incompressibleFluid", "gpu.simple", "gpu.pimple")
-    assert basis(duct()) == "of14/3:of14.incompressibleFluid:laminar"
+    assert basis(duct()) == "of14/4:of14.incompressibleFluid:laminar"
 
 
 def test_importing_the_writer_pulls_in_nothing_heavy() -> None:
@@ -643,7 +644,7 @@ def test_transient_controls_write_an_adaptive_step_physical_write_times_and_aver
     )["system/controlDict"]
     assert "adjustTimeStep  yes;" in tuned and "maxCo           0.8;" in tuned
     assert "writeControl    adjustableRunTime;" in tuned and "writeInterval   0.05;" in tuned
-    assert "#includeFunc fieldAverage(U, p, nut, timeStart=0.2)" in tuned
+    assert "#includeFunc fieldAverage(U, p, nut, prime2Mean=yes, timeStart=0.2)" in tuned
     fixed = write(_turbulent(**les, write_time=0.05))["system/controlDict"]
     assert "writeControl    runTime;" in fixed, "a fixed step writes on runTime"
 
@@ -653,3 +654,14 @@ def test_a_steady_run_ignores_the_transient_controls() -> None:
     control = steady["system/controlDict"]
     assert "adjustTimeStep" not in control and "fieldAverage" not in control
     assert "writeControl    timeStep;" in control
+
+
+@pytest.mark.parametrize("target", [1e-3, 1e-5, 1e-6, 1e-8])
+def test_no_equation_is_left_unsolved_above_the_residual_target(target: float) -> None:
+    """A linear tolerance above the target stops the velocity before the run may end: a cavity ran
+    to its last iteration that way (2027-01-01)."""
+    snap = dataclasses.replace(duct(), residual_target=target)
+    text = write(snap)["system/fvSolution"]
+    limits = [float(v) for v in re.findall(r"tolerance\s+([0-9.e-]+);", text)]
+    assert len(limits) == 2
+    assert all(1e-10 <= v <= target / 10 * 1.001 for v in limits)

@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from tests import cgns_block, nastran_block
 from tests.fluent_block import write_block
 
 pytestmark = [pytest.mark.engine, pytest.mark.slow]
@@ -73,9 +74,15 @@ def _imported(session: Any, source: Path) -> dict[str, Any]:  # Any: JSON
     return {entry["name"]: entry["id"] for entry in (*made["regions"], *made["boundaries"])}
 
 
-def test_a_flow_gives_the_same_pressure_drop_as_blockmesh(tmp_path: Path) -> None:
-    source = tmp_path / "duct.msh"
-    write_block(source, (40, 10, 10), (0.04, 0.01, 0.01))
+@pytest.mark.parametrize("suffix", ["msh", "nas", "cgns"])
+def test_a_flow_gives_the_same_pressure_drop_as_blockmesh(tmp_path: Path, suffix: str) -> None:
+    source = tmp_path / f"duct.{suffix}"
+    if suffix == "msh":
+        write_block(source, (40, 10, 10), (0.04, 0.01, 0.01))
+    elif suffix == "cgns":
+        cgns_block.write_block(source, (40, 10, 10), (0.04, 0.01, 0.01))
+    else:
+        nastran_block.write_block(source, (40, 10, 10), (40.0, 10.0, 10.0), style="large")
     ours = _session(tmp_path, "file")
     ids = _imported(ours, source)
     ours.execute("region.set", region=ids["water"], material=_material(ours, "oil", "fluid", OIL))

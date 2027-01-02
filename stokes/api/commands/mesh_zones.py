@@ -48,8 +48,8 @@ def _bodies(ctx: CommandContext, ref: str) -> list[Node]:
         )
     if not parts or any(facts_of(part) is None for part in parts):
         raise MeshInvalid(
-            f"{node.name} did not come from a mesh file: import a Fluent .msh with "
-            "geometry.import first",
+            f"{node.name} did not come from a mesh file: import a Fluent .msh, "
+            "a Nastran .nas or .bdf or a CGNS .cgns with geometry.import first",
             details={"code": "mesh.not_a_mesh_file", "node": node.path},
         )
     return parts
@@ -61,7 +61,7 @@ def _bodies(ctx: CommandContext, ref: str) -> list[Node]:
         ParamDef(
             "node",
             "string",
-            description="The part or group geometry.import made of a Fluent .msh file: id or path.",
+            description="The part or group geometry.import made of a mesh file: id or path.",
         ),
     ),
 )

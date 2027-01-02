@@ -6,15 +6,15 @@ iteration on the GPU. It reads the case `foamRun` reads, so the incompressible w
 with three differences measured on Stokes' own duct (2026-12-11, kEpsilon and realizableKE, 40k
 cells: the converged fields matched `foamRun`'s to 0.07 % in U and 0.4 % in p, in 3 s against 15 s):
 
-1. **SIMPLE, not SIMPLEC.** Every FoamWin release up to win.21 has a gpuSimpleFoam that refuses
-   `consistent yes`, so the case relaxes the pressure (0.3) and the equations (0.7), the steady
-   tutorial's SIMPLE factors; the user's `relax_*` replace them (ADR-0045). gpuSimpleFoam's `main`
-   reads SIMPLEC since 2026-12-20 (checked against foamRun to 1e-11 on pitzDailySteady); the case
-   moves to it once a FoamWin release carries it and the agent can tell the two builds apart.
+1. **A solver that has SIMPLEC.** The case is the incompressible engine's own: `consistent yes`, the
+   equations relaxed by 0.9 and the pressure not at all. gpuSimpleFoam reads it since 2026-12-20,
+   FoamWin v14.0.0-win.22; older ones refuse it, and the agent says so before the run
+   (`stokes_agent.jobs.required_release`). Until 2027-01 the case was plain SIMPLE (0.3 and 0.7).
+   gpuSimpleFoam's README has pitzDailySteady converge in 329 iterations this way, 867 the other.
 2. **`inletOutlet` at a pressure outlet** for U, in place of `pressureInletOutletVelocity`, which
    gpuSimpleFoam does not implement. The two are the same while no flow comes back in.
-3. **The pressure solver** is AmgX unless the user picks gpuAMG (`pressure_solver: gpu_amg`; FoamWin
-   v14.0.0-win.17). `gpuAMG yes;` or `gpuAMG no;` is always written in the `p` dictionary: the
+3. **The pressure solver** is gpuAMG unless the user picks AmgX (`pressure_solver: gpu`), as for the
+   other GPU engines. `gpuAMG yes;` or `gpuAMG no;` is always written in the `p` dictionary: the
    programs' own default differs between builds, and must not replace what the case asks for.
 
 Everything gpuSimpleFoam does not implement is refused here by name rather than left to stop the
@@ -54,9 +54,6 @@ PATCH_TYPES = frozenset({"patch", "wall", "symmetry", "symmetryPlane"})
 #: patches, and `mappedWall` on the fluid side of a conjugate interface. ADR-0055.
 COUPLED_KINDS: tuple[str, ...] = (*KINDS, "empty")
 COUPLED_PATCH_TYPES = PATCH_TYPES | {"empty", "mappedWall"}
-#: SIMPLE's factors when the user sets none: the steady tutorials' pressure and equations.
-RELAX_PRESSURE = 0.3
-RELAX_EQUATIONS = 0.7
 
 
 def on_gpu_simple(snap: SolveSnapshot) -> bool:
@@ -64,11 +61,11 @@ def on_gpu_simple(snap: SolveSnapshot) -> bool:
 
 
 def gpu_amg(snap: SolveSnapshot) -> Entry:
-    """`gpuAMG yes|no;` in a pressure solver's dictionary, for this engine and `gpu.pimple`: AmgX
-    unless gpuAMG is asked for (ADR-0054 decision 4). Always written: gpuPimpleFoam's own default
-    became gpuAMG on 2026-12-20 and gpuSimpleFoam's is to follow, which would have replaced a
-    chosen AmgX without a word."""
-    return Entry("gpuAMG", Word("yes" if snap.pressure_solver == "gpu_amg" else "no"))
+    """`gpuAMG yes|no;` in a pressure solver's dictionary, for this engine and `gpu.pimple`: gpuAMG
+    unless AmgX is asked for (ADR-0054 addendum 2027-01-01; 34 s against 61 s for 3,000 iterations
+    of `windAroundBuildingsPorous` in gpuSimpleFoam's README). Always written, so that a program's
+    own default never replaces the choice."""
+    return Entry("gpuAMG", Word("no" if snap.pressure_solver == "gpu" else "yes"))
 
 
 def _refuse(
@@ -159,18 +156,5 @@ def outlet_velocity() -> Dict:
             Entry("type", Word("inletOutlet")),
             Entry("inletValue", Raw("uniform (0 0 0)")),
             Entry("value", Raw("uniform (0 0 0)")),
-        )
-    )
-
-
-def relaxation(snap: SolveSnapshot) -> Dict:
-    """SIMPLE's factors, the user's in place of each where set (ADR-0045)."""
-    p = RELAX_PRESSURE if snap.relax_pressure is None else snap.relax_pressure
-    u = RELAX_EQUATIONS if snap.relax_velocity is None else snap.relax_velocity
-    others = RELAX_EQUATIONS if snap.relax_turbulence is None else snap.relax_turbulence
-    return Dict(
-        (
-            Entry("fields", Dict((Entry("p", p),))),
-            Entry("equations", Dict((Entry("U", u), Entry('".*"', others)))),
         )
     )

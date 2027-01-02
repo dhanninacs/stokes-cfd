@@ -9,8 +9,9 @@ import { useMemo, useState } from "react";
 import type { NodeSummary } from "../api/types";
 import { readSetupContext } from "../setup/basicSets";
 import { useStore } from "../state/store";
+import { useMeshContext } from "./meshRun";
 import { configureSolve, useRunContext } from "./runControl";
-import { RUN_PREFIX, START_CHOICES, startFields, startRefusal, startRunLabel, startRuns, startValue } from "./runStartModel";
+import { BRING_CHOICES, BRING_TIP, RUN_PREFIX, START_CHOICES, startFields, startRefusal, startRunLabel, startRuns, startValue } from "./runStartModel";
 // The `.tsx` is required: `./SchemaFields` would case-match `schemaFields.ts` on Windows and macOS.
 import SchemaFields from "./SchemaFields.tsx";
 import "./runPanel.css";
@@ -51,6 +52,8 @@ export default function RunStart({ settings, disabled, className }: { settings: 
     useRunContext.setState({ startFrom: "" });
     void save("initial_fields", next).catch(() => undefined);
   };
+  const away = useMeshContext((c) => c.hosts.some((h) => h.name !== "local"));
+  const bring = typeof settings?.params.bring_back === "string" ? settings.params.bring_back : "results";
   const names = startFields(energy).filter((name) => schema?.properties[name] !== undefined);
 
   return (
@@ -94,6 +97,23 @@ export default function RunStart({ settings, disabled, className }: { settings: 
       {(errors.initial_fields ?? "") !== "" && (
         <p role="alert" className="mesh-error">
           {errors.initial_fields}
+        </p>
+      )}
+      {away && (
+        <label className={className} title={BRING_TIP}>
+          <span>Bring back</span>
+          <select className="field" aria-label="Bring back" value={bring} disabled={disabled} onChange={(e) => void save("bring_back", e.target.value).catch(() => undefined)} data-ws="run-bring-back">
+            {BRING_CHOICES.map((choice) => (
+              <option key={choice.value} value={choice.value}>
+                {choice.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {errors.bring_back !== undefined && errors.bring_back !== "" && (
+        <p role="alert" className="mesh-error">
+          {errors.bring_back}
         </p>
       )}
     </>

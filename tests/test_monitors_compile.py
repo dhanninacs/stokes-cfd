@@ -304,6 +304,74 @@ def test_all_also_waits_for_the_residuals(tmp_path: Path) -> None:
     assert watch.check({"p": 1e-4, "Ux": 1e-4}) == ["drop"]
 
 
+def _level(watch: MonitorWatch, rows: int = 100, **residuals: float) -> MonitorWatch:
+    """The watch after that many iterations with these residuals."""
+    for _ in range(rows):
+        watch.saw(residuals or {"p": 1.0})
+    return watch
+
+
+def test_watched_waits_for_every_monitor_but_not_for_the_target(tmp_path: Path) -> None:
+    rule = _stop("watched")
+    other = {**rule["monitors"][0], "name": "other", "folder": "mon_other"}
+    rule["monitors"].append(other)
+    watch = _level(MonitorWatch(tmp_path, rule))
+    _write(tmp_path, [0, 5, 3, 2, 2.0, 2.001, 2.0])
+    assert watch.check({"p": 1.0}) == [], "the other has nothing to say yet"
+    folder = tmp_path / "postProcessing" / "mon_other" / "0"
+    folder.mkdir(parents=True)
+    still = "".join(f"{i}\t7.0\n" for i in range(8))
+    (folder / "fieldValueDelta.dat").write_text(still, encoding="utf-8")
+    # A number that is given never moves: it is not waited for, and alone it says nothing
+    assert watch.check({"p": 1.0}) == ["drop"]
+    rule["monitors"] = [other]
+    assert _level(MonitorWatch(tmp_path, rule)).check({}) == []
+
+
+def test_watched_is_not_taken_in_by_a_number_that_rests_on_its_way(tmp_path: Path) -> None:
+    """The pressure drop stands still while the flow is still changing: the residuals say so."""
+    _write(tmp_path, [0, 5, 3, 2, 2.0, 2.001, 2.0])
+
+    def said(*stretches: float, rule: str = "watched") -> list[str]:
+        watch = MonitorWatch(tmp_path, _stop(rule))
+        window = _stop()["monitors"][0]["window"]
+        for level in stretches:
+            _level(watch, rows=window, p=level, k=2e-2)
+        return watch.check({})
+
+    assert said(3e-2, 3.1e-2) == ["drop"], "level above the target is as far as it goes"
+    assert said(3e-2, 2e-2) == [], "still falling"
+    assert said(2e-2, 3e-2) == [], "rising: another state is on its way"
+    assert said(3e-2, 2e-2, rule="any") == ["drop"], "the first number to settle, as it says"
+    assert said() == [], "no residual read yet"
+    watch = MonitorWatch(tmp_path, {**_stop("watched"), "residual_target": 1e-3})
+    _level(watch, rows=50, p=5e-4)
+    _level(watch, rows=50, p=1e-5)
+    assert watch.check({}) == ["drop"], "under the target it may fall as it likes"
+
+
+def test_a_swing_about_a_mean_that_stands_still_has_settled(tmp_path: Path) -> None:
+    import math
+
+    def said(rule: str, values: list[float]) -> list[str]:
+        _write(tmp_path, values)
+        return _level(MonitorWatch(tmp_path, _stop(rule, tolerance=0.01, window=10))).check({})
+
+    def wave(grow: float = 0.0, drift: float = 0.0) -> list[float]:
+        return [
+            0.0,
+            *(10 + drift * i + (0.5 + grow * i) * math.sin(1.3 * i + 0.4) for i in range(60)),
+        ]
+
+    assert said("watched", wave()) == ["drop"]
+    assert said("any", wave()) == [], "only where every number is watched"
+    assert said("watched", wave()[:45]) == [], "two stretches, after the first window"
+    assert said("watched", wave(grow=0.05)) == [], "it swings wider and wider"
+    assert said("watched", wave(drift=0.05)) == [], "its mean still moves"
+    slow = [10 + 8 * math.exp(-i / 25) for i in range(60)]
+    assert said("watched", [0.0, *slow]) == [], "a slow approach crosses no mean twice"
+
+
 def test_heat_waits_for_its_own_target_where_there_are_solids(tmp_path: Path) -> None:
     _write(tmp_path, [0, 5, 3, 2, 2.0, 2.001, 2.0])
     watch = MonitorWatch(tmp_path, {**_stop("all"), "heat_target": 1e-5})

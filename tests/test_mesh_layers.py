@@ -291,7 +291,7 @@ def test_a_stored_zero_under_the_withdrawn_parameter_reads_as_empty_at_load(
     assert part.params["refinement"] == 2  # untouched by the migration
     saved = save_project(loaded, folder)
     stored = json.loads((saved / "project.json").read_text(encoding="utf-8"))
-    assert stored["schema_version"] == SCHEMA_VERSION == 3
+    assert stored["schema_version"] == SCHEMA_VERSION == 4
 
     # And the post-package spelling: a version-3 file with 0 keeps it as an explicit none.
     folder3 = tmp_path / "new.stokes"

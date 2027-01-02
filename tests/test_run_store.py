@@ -1038,3 +1038,21 @@ def test_a_running_step_moves_a_queued_run_to_running(store: RunStore) -> None:
     assert store.record(record.id).state == "running"
     store.runner_event(record.id, "job.state", {"job": "j_mine", "state": "done", "step": "solve"})
     assert store.record(record.id).state == "running"
+
+
+def test_a_change_to_a_run_of_a_reopened_project_is_kept(tmp_path: Path) -> None:
+    """It was written to `runs/record.json`, beside the run's folder, where nothing reads it."""
+    place = tmp_path / "again.stokes"
+    first = Session()
+    first.execute("project.new", name="again")
+    first.execute("project.save", path=str(place))
+    RunStore.of(first).add(RunRecord(id="r_00000001", state="done", name="before"))
+    second = Session()
+    store = RunStore.of(second)
+    second.execute("project.open", path=str(place))
+    store.update("r_00000001", name="after")
+    assert not (place / "runs" / "record.json").exists()
+    third = Session()
+    store = RunStore.of(third)
+    third.execute("project.open", path=str(place))
+    assert [record["name"] for record in store.all_records()] == ["after"]

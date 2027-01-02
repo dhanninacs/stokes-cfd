@@ -1,0 +1,13 @@
+.run-elsewhere {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.run-elsewhere:hover {
+  text-decoration: underline;
+}

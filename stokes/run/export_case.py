@@ -181,11 +181,22 @@ def write_files(export: Export, files: Mapping[str, str | bytes]) -> None:
 # -------------------------------------------------------------------------------------- the README
 
 
+#: The start of natural convection (`stokes_agent.start_up`), for a person to do by hand.
+_START_UP = {
+    "begin": "# keep system/controlDict and constant/physicalProperties aside, and put their "
+    ".startUp copies in their place",
+    "end": "# put the two files back, copy the fields of the last time written over those of 0, "
+    "and delete that time",
+}
+
+
 def command_line(step: Mapping[str, Any], extra: Sequence[str] = ()) -> str:  # Any: JSON
     """One job step as the line a person types; a file action in words."""
     argv = [str(word) for word in step.get("argv") or []]
     if not argv:
         action = step.get("action") or {}
+        if action.get("op") == "start_up":
+            return _START_UP.get(str(action.get("stage")), "#")
         words = [action.get("op"), action.get("source"), action.get("target")]
         return "# " + " ".join(str(word) for word in words if word)
     ranks = int(step.get("ranks") or 1)
@@ -241,3 +252,11 @@ __all__ = [
     "write_files",
     "write_readme",
 ]
+
+
+def windows_flags(utility: str, folder: Path) -> list[str]:
+    """The `-libs` the agent adds when it launches this utility here (FoamWin only), so the
+    README's line is the one that ran; the unquoted form, which every shell passes on."""
+    from stokes_agent.jobs import _launch_libs, _mpi_libs
+
+    return _mpi_libs(_launch_libs(utility, folder))

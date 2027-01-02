@@ -708,7 +708,7 @@ def _physics(report: _Report, node: Node, spec: ConditionSpec) -> None:
             "warning",
             f"{node.name} still has the default temperature of 300 K; set the temperature it "
             "should have",
-            suggestion="set the temperature in the value panel",
+            suggestion=f"set the temperature of {node.name}: it still has the default 300 K",
             nodes=(node.id,),
             fix=_edit(node.id),
         )

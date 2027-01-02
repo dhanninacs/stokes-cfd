@@ -88,6 +88,7 @@ def test_the_settings_type_registers_under_solver() -> None:
         "relax_energy",
         "pressure_solver",
         "cores",
+        "bring_back",
         "adjoint_objective",
         "adjoint_outlets",
         "slice_origin",

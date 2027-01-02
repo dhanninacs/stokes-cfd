@@ -113,6 +113,16 @@ def _settings(project: Any) -> dict[str, Any]:  # Any: Project
     }
 
 
+def _way_out(why: str, what: str, name: str) -> str:
+    """What to do about ``why``; many reasons end in it ("...: make the run transient, or ...")."""
+    if why.startswith("give it "):
+        return f"give {name} {why.removeprefix('give it ')}"
+    said = why.rpartition(": ")[2]
+    if said != why and said.startswith(("make ", "turn it on", "choose ", "give ", "set ")):
+        return f"{name}: {said}"
+    return f"change the {what} {name}, or delete it"
+
+
 def add_findings(project: Any, report: Any) -> None:  # Any: Project, the check's report
     """`setup.zone_invalid` for each zone with a problem."""
     for zone in placed_zones(project):
@@ -123,7 +133,7 @@ def add_findings(project: Any, report: Any) -> None:  # Any: Project, the check'
                 "setup.zone_invalid",
                 "error",
                 f"the {what} {zone.node.name}: {why}",
-                suggestion=f"change the {what} {zone.node.name}, or delete it",
+                suggestion=_way_out(why, what, zone.node.name),
                 nodes=(zone.node.id,),
             )
 

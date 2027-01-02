@@ -23,6 +23,7 @@
  */
 
 import { GeometryHttpError, type StokesClient } from "../api/client";
+import { zoneVolumes } from "../guided/guidedTree";
 import { assignPatchNames, type PartNode } from "../state/parts";
 import { useStore, type StokesState } from "../state/store";
 import { asBodies, parseGeometry, type ParsedGeometry } from "./geometry";
@@ -105,10 +106,10 @@ interface Slot {
 }
 
 
-export function styleOf(node: PartNode): PartStyle {
+export function styleOf(node: PartNode, volumes?: ReadonlySet<string>): PartStyle {
   // **`simulate` travels with the other display facts** (T-222): the viewport fades a body the user
   // left out, and it has to be told, because the scene never reads the model.
-  return { color: node.color, visible: node.visible, opacity: node.opacity, simulate: node.simulate };
+  return { color: node.color, visible: node.visible, opacity: node.opacity, simulate: node.simulate && volumes?.has(node.id) !== true };
 }
 
 function styleKey(style: PartStyle): string {
@@ -147,6 +148,9 @@ export class PartsController {
   private nodeIndex: { nodes: readonly PartNode[]; byId: Map<string, PartNode> } | null = null;
   private readonly unsubscribe: () => void;
   private lastNodes: readonly PartNode[] | null = null;
+  /** The bodies that only mark a zone, drawn faint (`zoneVolumes`), and the tree they were read from. */
+  private volumes: ReadonlySet<string> = new Set();
+  private volumesOf: StokesState["tree"] = null;
   /** Single fetches under way. */
   private inflight = 0;
   /** Batch requests under way. */
@@ -218,12 +222,12 @@ export class PartsController {
     }
     // The part nodes changed: colour, visibility and opacity may have, and so may names (a rename,
     // another part with the same name arriving). None needs a new mesh.
-    if (partNodes !== this.lastNodes) {
+    if (partNodes !== this.lastNodes || this.volumesMoved(state.tree)) {
       this.lastNodes = partNodes;
       for (const node of partNodes) {
         const slot = this.slots.get(node.id);
         if (!slot || !this.scene.hasSource(node.id)) continue;
-        const style = styleOf(node);
+        const style = styleOf(node, this.volumes);
         const key = styleKey(style);
         if (key === slot.style) continue;
         slot.style = key;
@@ -417,7 +421,8 @@ export class PartsController {
     const groups = parsed.groups.map((g) => g.name);
     const wasMulti = this.multi.has(slot.id);
     this.setMulti(slot.id, groups);
-    const style = styleOf(node);
+    this.volumesMoved(useStore.getState().tree);
+    const style = styleOf(node, this.volumes);
     slot.style = styleKey(style);
     this.scene.setSource(slot.id, asBodies(parsed.groups), this.namesFor(partNodes).get(slot.id) ?? groups, style);
     // Only a part with several groups can move another part's name; the usual one cannot.
@@ -429,6 +434,16 @@ export class PartsController {
   }
 
   /** The part nodes by id, remembered while the list is the same: a 4,500-part load looks each one up. */
+  /** Reads the zones' volumes again when the tree moved; true when they are others. */
+  private volumesMoved(tree: StokesState["tree"]): boolean {
+    if (tree === this.volumesOf) return false;
+    this.volumesOf = tree;
+    const found = zoneVolumes(tree);
+    const same = found.size === this.volumes.size && [...found].every((id) => this.volumes.has(id));
+    this.volumes = found;
+    return !same;
+  }
+
   private nodesById(partNodes: readonly PartNode[]): Map<string, PartNode> {
     if (this.nodeIndex?.nodes !== partNodes) this.nodeIndex = { nodes: partNodes, byId: new Map(partNodes.map((n) => [n.id, n])) };
     return this.nodeIndex.byId;

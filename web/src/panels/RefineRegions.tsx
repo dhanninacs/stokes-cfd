@@ -59,14 +59,15 @@ export default function RefineRegions({ mesher, disabled }: { mesher: string; di
   );
 
   const boundaries = useMemo(() => {
-    const out: { tag: string; name: string }[] = [];
+    const out: { tag: string; name: string; wall: boolean }[] = [];
     const visit = (node: NonNullable<typeof tree>): void => {
-      if (node.type === "boundary" && typeof node.params.tag === "string") out.push({ tag: node.params.tag, name: node.name });
+      if (node.type === "boundary" && typeof node.params.tag === "string") out.push({ tag: node.params.tag, name: node.name, wall: node.params.kind === "wall" });
       for (const child of node.children ?? []) visit(child);
     };
     if (tree !== null) visit(tree);
     return out;
   }, [tree]);
+  const walls = boundaries.filter((b) => b.wall);
 
   // The parts that are not meshed themselves: one drawn only to refine inside it.
   const bodies = useMemo(() => {
@@ -119,6 +120,13 @@ export default function RefineRegions({ mesher, disabled }: { mesher: string; di
       disabled: shapeRefusal(mesher, "body") !== "",
       description: shapeRefusal(mesher, "body") || `Smaller cells everywhere inside ${name}`,
       onSelect: () => void add({ shape: "body", body: id }),
+    })),
+    ...walls.map(({ tag, name }) => ({
+      id: `wake-${tag}`,
+      label: `Wake behind ${name}`,
+      disabled: shapeRefusal(mesher, "wake") !== "",
+      description: shapeRefusal(mesher, "wake") || `Smaller cells round ${name} and behind it along the flow`,
+      onSelect: () => void add({ shape: "wake", tag }),
     })),
     ...boundaries.map(({ tag, name }) => ({
       id: `near-${tag}`,

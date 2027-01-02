@@ -18,7 +18,10 @@ NAME = "from_solution"
             "field",
             "string",
             required=False,
-            description="The field to follow: U (default), T, p, k, or another the run wrote.",
+            description="What to follow: wakes (shear layers and wakes, by the total pressure), "
+            "shocks (by the Mach number), heat, free_surface; or a field the run wrote: U "
+            "(default), T, p, k; or eddies: cells fine enough for an LES, from a steady run "
+            "(results.les_check).",
         ),
         ParamDef(
             "share",
@@ -33,6 +36,13 @@ NAME = "from_solution"
             required=False,
             description="No cell is asked to be smaller: '0.2 [mm]'. Default: base size / 8.",
         ),
+        ParamDef(
+            "coarsen",
+            "boolean",
+            required=False,
+            description="Cells an earlier round made small and that are not needed any more may "
+            "grow again. Default: as the refinement has it, at first no.",
+        ),
     ),
 )
 def mesh_adapt(
@@ -41,12 +51,14 @@ def mesh_adapt(
     field: str | None = None,
     share: float | None = None,
     smallest: Any = None,  # Any: a quantity's text or a number
+    coarsen: bool | None = None,
 ) -> dict[str, Any]:
     """Refine the mesh where a finished run's field changes most from cell to cell.
 
     Sets one refinement named from_solution, or points the one there at the newer run; cells
     refined before stay so. Answers `next`: mesh again, then solve again from that run. Repeat until
-    the numbers you care about stop moving. Needs a cfMesh type with StokesMesh, and one body.
+    the numbers you care about stop moving, or let mesh.adapt_rounds do that. Needs a cfMesh type
+    with StokesMesh, and one body.
     """
     from stokes.mesh.refinements import refinement_nodes
     from stokes.run.store import RunStore
@@ -64,6 +76,8 @@ def mesh_adapt(
         values["field"] = field
     if share is not None:
         values["share"] = share
+    if coarsen is not None:
+        values["coarsen"] = coarsen
     settings = project.find("/mesh/settings")
     base = settings.params.get("base_size") if settings is not None else None
     node = next((n for n in refinement_nodes(project) if n.params.get("shape") == "solution"), None)

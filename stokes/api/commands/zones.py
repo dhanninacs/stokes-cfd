@@ -381,7 +381,8 @@ def zone_create(
         )
     else:
         group_id = group.id
-    stem = f"{part.name}_{kind.split('_', maxsplit=1)[0]}"
+    word = kind.split("_")[1 if kind == HEAT_EXCHANGER else 0]  # "heat" is the source's
+    stem = f"{part.name}_{word}"
     chosen = plan.free(name, group_id) if name is not None else plan.unique(stem, group_id)
     added = plan.add(group_id, kind, chosen, {"body": part.id, **params}, node_id=node_id)
     if placed == INSIDE:

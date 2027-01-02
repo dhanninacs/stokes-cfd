@@ -342,6 +342,86 @@ def test_volumes_are_the_hand_calculated_ones() -> None:
     assert bounds_of(rod) == pytest.approx((0.0, 0.4, 0.4, 1.0, 0.6, 0.6))
 
 
+def test_a_wake_goes_round_the_body_and_widens_behind_it() -> None:
+    """A 2 x 1 x 1 m body at the origin, the flow along +x: its width is 1 m, and five of them are
+    four pieces of 1.25 m, each half a margin and a tenth of its distance wider."""
+    import numpy as np
+
+    from stokes.mesh.wakes import pieces
+
+    corners = np.array([[x, y, z] for x in (0, 2) for y in (0, 1) for z in (0, 1)], dtype=float)
+    record = {
+        "node": "n",
+        "name": "refine_1",
+        "size": 0.1,
+        "end_size": 0.2,
+        "direction": (3.0, 0.0, 0.0),
+        "lengths": 5.0,
+        "spread": 0.1,
+    }
+    made = pieces(record, corners)
+    assert [p["shape"] for p in made] == ["box"] * 5
+    assert made[0]["min"] == pytest.approx((-0.25, -0.25, -0.25))
+    assert made[0]["max"] == pytest.approx((2.0, 1.25, 1.25))
+    assert made[1]["min"] == pytest.approx((2.0, -0.375, -0.375))
+    assert made[4]["max"] == pytest.approx((7.0, 1.75, 1.75))
+    assert [round(p["size"], 4) for p in made] == [0.1, 0.1, 0.126, 0.1587, 0.2]
+    # In a part 1 m high, z from 0 to 1, that height is not a width: the 1 m across y is one still,
+    # and a body 3 m across y is then 3 m wide
+    room = np.array([[x, y, z] for x in (-9, 9) for y in (-9, 9) for z in (0, 1)], dtype=float)
+    wide = pieces(record, corners * [1.0, 3.0, 1.0], room)
+    assert wide[4]["max"][0] == pytest.approx(2.0 + 5.0 * 3.0)
+    assert pieces(record, corners * [1.0, 3.0, 1.0])[4]["max"][0] == pytest.approx(7.0)
+    upstream = pieces({**record, "direction": (-1.0, 0.0, 0.0)}, corners)
+    assert upstream[4]["min"][0] == pytest.approx(-5.0) and upstream[0]["max"][0] == 2.25
+    slanted = pieces({**record, "direction": (1.0, 1.0, 0.0)}, corners)
+    assert {p["shape"] for p in slanted} == {"cylinder"}
+    way = np.subtract(slanted[2]["point2"], slanted[2]["point1"])
+    assert way[0] == pytest.approx(way[1]) and way[2] == pytest.approx(0.0)
+    reach = bounds_of(slanted[0])
+    assert all(reach[i] <= 0.0 and reach[i + 3] >= corners[:, i].max() for i in range(3))
+
+
+def test_a_wake_follows_the_inlet_and_the_body(duct: tuple[Session, dict[str, str]]) -> None:
+    """The duct's walls stand for a body: the flow is the inlet's, and every mesher of volumes
+    writes the boxes, none of them past the outlet."""
+    from stokes.mesh.wakes import flow_direction
+
+    session, made = duct
+    inlet = next(
+        n
+        for n in session.require_project().nodes()
+        if n.type == "boundary" and n.params.get("tag") == made["inlet"]
+    )
+    assert inlet.params["kind"] == "velocity_inlet"
+    for values, way in (
+        ({"direction": "components", "velocity_x": "3 [m/s]", "velocity_y": "4 [m/s]"}, (0.6, 0.8)),
+        ({"direction": "vector", "direction_vector": [1, 0, 0]}, (1.0, 0.0)),
+        ({"direction": "normal"}, (1.0, 0.0)),
+    ):
+        session.execute("boundary.set", boundary=inlet.id, values=values)
+        assert flow_direction(session, made["walls"]) == pytest.approx((*way, 0.0))
+    assert flow_direction(session, made["inlet"]) is None, "the body itself is not asked"
+    with pytest.raises(StokesError, match="pass its boundary"):
+        session.execute("mesh.refine_add", shape="wake")
+    wake = session.execute("mesh.refine_add", shape="wake", tag=made["walls"], cell_size="1 [mm]")
+    assert wake["direction"] == pytest.approx((1.0, 0.0, 0.0)) and wake["tag_name"] == "walls"
+    assert len(wake["pieces"]) == 5 and wake["lengths"] == 5.0
+    regions = _snap(session).refinement_regions
+    assert [r["shape"] for r in regions] == ["box"], "behind the walls is outside the mesh"
+    session.execute("mesh.refine_set", refinement=wake["id"], direction=[-1, 0, 0], lengths=2)
+    assert len(session.execute("mesh.refine_list")["refinements"][0]["pieces"]) == 3
+    assert "refine_1_1" in _files(session)["system/snappyHexMeshDict"]
+    for mesher, file in (("cfmesh", "system/meshDict"),):
+        session.execute("mesh.configure", mesher=mesher)
+        assert "refine_1_1" in _files(session)[file]
+    for bad in ([0, 0, 0], [1, 0], ["x", 0, 0]):
+        with pytest.raises(StokesError, match="three numbers"):
+            session.execute("mesh.refine_set", refinement=wake["id"], direction=bad)
+    codes = {f["code"] for f in session.execute("mesh.precheck")["findings"]}
+    assert "mesh.refinement_outside" not in codes
+
+
 def test_idle_and_outside_regions_are_said(duct: tuple[Session, Any]) -> None:
     session, _ = duct
     session.execute("mesh.refine_add", shape="box", name="coarse", cell_size="3 [mm]")

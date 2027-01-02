@@ -7,6 +7,12 @@ assembled file against what the caller expected and against what the agent repor
 renames it onto ``target``. A reader of ``target`` therefore sees a complete, verified file or no
 file, never a part.
 
+**A dropped connection is resumed, not restarted** (ADR-0062 M7): ``artifact.get`` reads at any
+offset, so after a lost path, a timeout or an unavailable runner the runner's connection is rebuilt
+(``reconnect``, the same attach as the first time) and the fetch asks again from the byte it had
+reached, a bounded number of times. A reply that is WRONG (a size or digest mismatch, a malformed
+chunk) is never retried: that is an answer, not a dropped line.
+
 **Any mismatch leaves nothing behind.** Every failure after the ``.part`` file exists removes it
 before the error leaves this function, so a failed fetch costs no disk and a retry starts clean.
 """
@@ -15,12 +21,18 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from stokes.run.errors import RunError
+from stokes.errors import ProtocolError, StokesError
+from stokes.log import fields, get_logger
+from stokes.run.errors import RunError, RunnerUnavailable
 from stokes.run.runner import Runner
+
+if TYPE_CHECKING:  # pragma: no cover - typing only
+    from stokes.run.records import RunRecord
 
 #: The chunk size one ``artifact.get`` call asks for. The agent refuses more (``MAX_CHUNK``).
 CHUNK_BYTES = 8 * 1024 * 1024
@@ -29,11 +41,34 @@ CHUNK_BYTES = 8 * 1024 * 1024
 #: before any of it is written, so a hostile or broken host cannot fill the disk.
 MAX_ARTIFACT_BYTES = 2 * 1024 * 1024 * 1024
 
+#: How many times a chunk request that failed in transit is tried again, and the pause before each
+#: new try, growing with the count (seconds).
+RETRIES = 4
+PAUSE_S = 0.5
+
+log = get_logger(__name__)
+
 
 class ArtifactError(RunError):
     """An artifact did not arrive intact: a size or digest mismatch, or a malformed chunk."""
 
     code = "run.artifact"
+
+
+def extract_fields(runner: Runner, record: RunRecord, **options: Any) -> Any:  # Any: JSON
+    """Ask the run's host for its fields, on the patches of the mesh they were solved on.
+
+    The mesh job's surfaces are used where that host has the job, since they are already made. A
+    mesh made on another host is not there: the solve's own copy of it (`stokes.run.mesh_relay`)
+    has the same patches in the same order, so the host reads them from the solve.
+    """
+    mesh_job = record.mesh_job or record.job
+    try:
+        return runner.call("extract.fields", job=record.job, surfaces_job=mesh_job, **options)
+    except StokesError as exc:
+        if exc.code != "agent.not_found" or mesh_job == record.job:
+            raise
+    return runner.call("extract.fields", job=record.job, surfaces_job=record.job, **options)
 
 
 def fetch_artifact(
@@ -45,6 +80,8 @@ def fetch_artifact(
     expected_size: int | None,
     chunk: int = CHUNK_BYTES,
     on_bytes: Callable[[int, int], None] | None = None,
+    retries: int = RETRIES,
+    pause: float = PAUSE_S,
 ) -> Path:
     """Fetch ``name`` of ``job`` into ``target`` and return ``target``.
 
@@ -57,6 +94,9 @@ def fetch_artifact(
 
     ``on_bytes(received, total)`` is told after each chunk, for a progress line; an exception it
     raises stops the fetch like any other failure, which is how a cancel ends one.
+
+    A chunk request that fails in transit is tried again up to ``retries`` times from the same
+    offset, after the runner's ``reconnect()`` when it has one.
     """
     if chunk < 1:
         raise ArtifactError(f"chunk must be positive, got {chunk}")
@@ -69,7 +109,18 @@ def fetch_artifact(
         part.unlink()
     try:
         with part.open("xb") as handle:
-            _receive(runner, job, name, handle, expected_sha256, expected_size, chunk, on_bytes)
+            _receive(
+                runner,
+                job,
+                name,
+                handle,
+                expected_sha256,
+                expected_size,
+                chunk,
+                on_bytes,
+                retries,
+                pause,
+            )
         part.replace(target)
     except BaseException:
         with contextlib.suppress(OSError):
@@ -87,6 +138,8 @@ def _receive(
     expected_size: int | None,
     chunk: int,
     on_bytes: Callable[[int, int], None] | None = None,
+    retries: int = RETRIES,
+    pause: float = PAUSE_S,
 ) -> None:
     """Write every chunk to ``handle`` and verify the whole."""
     hasher = hashlib.sha256()
@@ -94,7 +147,7 @@ def _receive(
     size: int | None = None
     reported: str | None = None
     while size is None or offset < size:
-        reply = runner.call("artifact.get", job=job, name=name, offset=offset, length=chunk)
+        reply = _ask(runner, job, name, offset, chunk, retries, pause)
         data = reply.get("data") if isinstance(reply, dict) else None
         if not isinstance(data, (bytes, bytearray, memoryview)):
             raise ArtifactError(f"artifact {name!r}: the reply carries no bytes")
@@ -131,3 +184,40 @@ def _receive(
         raise ArtifactError(f"artifact {name!r}: the sha256 does not match the one expected")
     if reported is not None and actual != reported:
         raise ArtifactError(f"artifact {name!r}: the sha256 does not match the agent's")
+
+
+def _in_transit(exc: BaseException) -> bool:
+    """Whether a failed request is worth asking again: the path failed, not the answer."""
+    return isinstance(exc, ProtocolError | RunnerUnavailable | TimeoutError | ConnectionError)
+
+
+def _ask(
+    runner: Runner, job: str, name: str, offset: int, chunk: int, retries: int, pause: float
+) -> Any:
+    """One ``artifact.get``, tried again from the same offset when the connection drops."""
+    tries = 0
+    while True:
+        try:
+            return runner.call("artifact.get", job=job, name=name, offset=offset, length=chunk)
+        except Exception as exc:
+            if not _in_transit(exc) or tries >= retries:
+                raise
+            tries += 1
+            log.info(
+                "an artifact fetch was interrupted and is resumed",
+                extra=fields(
+                    job=job, name=name, offset=offset, attempt=tries, error=str(exc)[:160]
+                ),
+            )
+            if pause > 0:
+                time.sleep(pause * tries)
+            reconnect = getattr(runner, "reconnect", None)
+            if callable(reconnect):
+                try:
+                    reconnect()
+                except Exception as again:
+                    # A failure here is the next try's failure.
+                    log.info(
+                        "the host could not be reached again yet",
+                        extra=fields(error=str(again)[:160]),
+                    )

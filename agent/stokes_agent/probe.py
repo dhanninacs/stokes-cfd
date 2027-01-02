@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Mapping
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -279,6 +280,79 @@ def install_inventory(env: Mapping[str, str]) -> dict[str, Any]:
     }
 
 
+#: How long `nvidia-smi` may take to list the GPUs before the probe gives up on it.
+GPU_QUERY_TIMEOUT = 5.0
+#: The most GPUs one probe record lists.
+MAX_GPUS = 16
+_GPU_FIELDS = "name,memory.total,compute_cap,driver_version"
+#: Where WSL puts the Windows driver's `nvidia-smi`. WSL adds this folder to `PATH` for its own
+#: sessions only: an agent started over SSH into a WSL distribution does not have it (ADR-0062, the
+#: SSH run), and without this every card there was missed, the GPU lock included.
+WSL_NVIDIA_SMI = "/usr/lib/wsl/lib/nvidia-smi"
+
+
+def nvidia_smi() -> str | None:
+    """`nvidia-smi` on `PATH`, else WSL's own copy on Linux, else None."""
+    program = shutil.which("nvidia-smi")
+    if program is None and platform.system() == "Linux" and os.access(WSL_NVIDIA_SMI, os.X_OK):
+        program = WSL_NVIDIA_SMI
+    return program
+
+
+def parse_gpus(text: str) -> list[dict[str, Any]]:
+    """`nvidia-smi --query-gpu=name,memory.total,compute_cap,driver_version` CSV lines, checked.
+
+    A line that is not four fields, or whose memory is not a number of MiB, is skipped: the output
+    is untrusted input like any other, and one odd line must not lose the others.
+    """
+    gpus: list[dict[str, Any]] = []
+    for line in text.splitlines()[:MAX_GPUS]:
+        fields = [field.strip() for field in line.split(",")]
+        if len(fields) != 4 or not fields[1].replace(".", "", 1).isdigit():
+            continue
+        name, mib, capability, driver = fields
+        gpus.append(
+            {
+                "name": name[:120],
+                "memory_bytes": int(float(mib) * 1024 * 1024),
+                "compute_capability": capability[:8],
+                "driver": driver[:32],
+            }
+        )
+    return gpus
+
+
+@cache
+def gpus() -> list[dict[str, Any]]:
+    """The NVIDIA GPUs here (ADR-0060), or [] without `nvidia-smi` or when it does not answer.
+
+    **Asked once per agent process**: a GPU does not come and go while the agent runs, and
+    `nvidia-smi` takes a few hundred milliseconds that `host.list` should not pay every time.
+    The same `Popen` shape as `wsl_distros`, for the same reason: a child that does not answer in
+    time is killed and left.
+    """
+    program = nvidia_smi()
+    if program is None:
+        return []
+    argv = [program, f"--query-gpu={_GPU_FIELDS}", "--format=csv,noheader,nounits"]
+    try:
+        child = subprocess.Popen(  # noqa: S603 - a resolved program and a fixed argv
+            argv,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    try:
+        stdout, _ = child.communicate(timeout=GPU_QUERY_TIMEOUT)
+    except (OSError, subprocess.SubprocessError):
+        child.kill()
+        return []
+    return parse_gpus(stdout[:65536].decode("utf-8", errors="replace"))
+
+
 def probe_host() -> dict[str, Any]:
     return {
         "hostname": platform.node(),
@@ -288,6 +362,7 @@ def probe_host() -> dict[str, Any]:
         "python": platform.python_version(),
         "cpu_count": os.cpu_count(),
         "memory_bytes": memory_bytes(),
+        "gpus": gpus(),
         "tools": {tool: shutil.which(tool) for tool in TOOLS},
         "openfoam_candidates": openfoam_candidates(),
         "wsl_distros": wsl_distros(),

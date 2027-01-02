@@ -26,12 +26,13 @@ import ResidualPlot from "./ResidualPlot";
 import RunRescue from "./RunRescue";
 import RunQueue from "./RunQueue";
 import RunStart from "./RunStart";
+import RunElsewhere from "./RunElsewhere";
 import { isRunActive } from "./runApi";
 import SettingsNodeFields from "./SettingsNodeFields";
 import { SOLVER_LANDING_SECTION, findingsTouch } from "./settingsPresentation";
 import { showResults } from "./resultsControl";
 import { configureSolve, loadEngines, pressRun, resumeRun, useIterationLimit, useRunButton, useRunContext } from "./runControl";
-import { canResume, findSolverSettings, formatResidual, formatRunSeconds, paceLine, progressFraction, residualTarget, stateLine, type Tone } from "./runPanelModel";
+import { canResume, coarseLine, findSolverSettings, formatResidual, formatRunSeconds, paceLine, progressFraction, residualTarget, stateLine, type Tone } from "./runPanelModel";
 import "./runPanel.css";
 
 const TONE_ICON: Record<Tone, typeof CircleCheck> = { neutral: CircleHelp, busy: LoaderCircle, ok: CircleCheck, warn: CircleAlert, bad: CircleX };
@@ -64,6 +65,7 @@ export default function RunPanel({ section }: { section?: string } = {}) {
   const isCase = useMemo(() => readCase(tree) !== null, [tree]);
   const target = residualTarget(settings);
   const line = stateLine(run, limit);
+  const coarse = coarseLine(run);
   const pace = paceLine(run);
   const fraction = progressFraction(run, limit);
   const active = run !== null && isRunActive(run.state);
@@ -127,12 +129,18 @@ export default function RunPanel({ section }: { section?: string } = {}) {
         >
           <span style={{ width: `${Math.round((fraction ?? 0) * 100)}%` }} />
         </div>
+        {coarse !== "" && (
+          <p className="muted mesh-hint" data-ws="run-coarse">
+            {coarse}
+          </p>
+        )}
         {pace !== null && (
           <p className="muted mesh-hint" title={pace.tip} data-ws="run-pace">
             {pace.text}
           </p>
         )}
         {!isCase && <RunStart settings={settings} disabled={!connected || active} className="settings-fields__catalog-label" />}
+        {!isCase && <RunElsewhere />}
         <div className="mesh-actions">
           <Button
             variant={stopping ? "ghost" : "primary"}

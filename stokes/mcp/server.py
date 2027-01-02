@@ -90,6 +90,7 @@ JOB_ENDS = (
     "mesh.cancelled",
     "mesh.skipped",
     "run.finished",
+    "run.brought",
     "run.failed_extract",
     "geometry.part_ready",
     "geometry.import_failed",

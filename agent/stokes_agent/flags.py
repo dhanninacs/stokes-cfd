@@ -82,9 +82,6 @@ PINNED_ARGV: dict[str, tuple[str, ...]] = {
     # ADR-0022 addendum 2026-12-15: the potential flow a solve starts from, with the inlets'
     # conditions evaluated first; it reads only the case.
     "potentialFoam": ("-initialiseUBCs",),
-    # The same addendum: a finished run's fields onto another mesh. The source is the folder the
-    # `start_fields` action staged inside this job (`start_fields.SOURCE`), never another path.
-    "mapFieldsPar": ("startFrom", "-sourceTime", "latestTime", "-noLagrangian"),
     # ADR-0059: where each of two fluids is at the start. It reads only the case's own
     # `system/setFieldsDict`, so it is given nothing (`-dict` and `-region` name other files).
     "setFields": (),
@@ -110,11 +107,16 @@ _FILL_WITH = (
 )
 _FILL_SIZES = (
     rf" --largest {_NUM} --growth {_NUM} --rows [0-9]{{1,2}} "
-    rf"--cores [0-9]{{1,3}} --non-orthogonality {_NUM} --skewness {_NUM}"
+    rf"--cores [0-9]{{1,3}} --non-orthogonality {_NUM} --skewness {_NUM}( --filler (gmsh|own))?"
 )
 _ZONE = rf"{_NAME}=constant/geometry/{_NAME}\.stl"
 _POINT = rf"{_SIGNED},{_SIGNED},{_SIGNED}"
 _AXIS = r"(1,0,0|0,1,0|0,0,1)"
+#: Places with smaller cells, each with its size (#103).
+_FINER = (
+    rf"( --finer (box:{_POINT},{_POINT}|ball:{_POINT},{_NUM}|cylinder:{_POINT},{_POINT},{_NUM}"
+    rf"|near:{_NAME},{_NUM}) {_NUM}){{0,200}}"
+)
 
 #: Utilities whose whole argument list must match one of these patterns, joined by single spaces.
 #:
@@ -122,6 +124,10 @@ _AXIS = r"(1,0,0|0,1,0|0,0,1)"
 #: joined surface, every other value a plain number or the name of a patch, so neither program can
 #: be pointed at another file. The commands that take other cases or write exports are left out.
 ARGV_PATTERNS: dict[str, tuple[str, ...]] = {
+    # ADR-0022 addendum 2026-12-15: a finished run's fields onto another mesh. The source is the
+    # folder the `start_fields` action staged inside this job (`start_fields.SOURCE`), never
+    # another path. `nearest` gives each cell the value of the closest one.
+    "mapFieldsPar": (r"startFrom -sourceTime latestTime -noLagrangian( -mapMethod nearest)?",),
     # ADR-0057 addendum: the two patches at a rotor's edge, by name.
     "createNonConformalCouples": (rf"{_NAME} {_NAME}",),
     "stokesmesh": (
@@ -176,15 +182,17 @@ ARGV_PATTERNS: dict[str, tuple[str, ...]] = {
         rf"surface-remesh {_SURFACE} -o {_SURFACE} --length {_NUM} --angle {_NUM}",
         # ADR-0072: a surface mesh made of it, and the volume filled from that.
         rf"surface-remesh {_SURFACE} -o {_FILLED} --length {_NUM} --angle {_NUM}"
-        rf"( --bend {_NUM} --shortest {_NUM})?( --growth {_NUM}( --on {_NAME} {_NUM}){{1,200}})?",
+        rf"( --bend {_NUM} --shortest {_NUM})?"
+        rf"( --growth {_NUM}( --on {_NAME} {_NUM}){{0,200}}{_FINER})?",
         rf"surface-remesh {_SURFACE} -o {_FILLED} --length {_NUM} --angle {_NUM} --quads",
         rf"surface-check {_FILLED}",
         rf"fill \. --surface {_FILLED}( --walls {_NAMES})?( --symmetry {_NAMES})?"
         rf"( --cover unassigned)?( --only-surface| {_FILL_WITH}( --bare {_NAMES})?)?"
-        rf"( --square {_NAMES})?{_FILL_SIZES})",
+        rf"( --square {_NAMES})?{_FINER}{_FILL_SIZES})",
         # The same for bodies that share their faces.
         rf"fill-bodies \. --regions {_NAME}(,{_NAME}){{1,63}} --length {_NUM} --angle {_NUM}"
-        rf"( --bend {_NUM} --shortest {_NUM})?( --growth {_NUM}( --on {_OF_BODY} {_NUM}){{1,999}})?"
+        rf"( --bend {_NUM} --shortest {_NUM})?"
+        rf"( --growth {_NUM}( --on {_OF_BODY} {_NUM}){{0,999}}{_FINER})?"
         rf"( --walls {_OF_BODIES})?( --symmetry {_OF_BODIES})?"
         rf"( --only-surface| {_FILL_WITH}( --bare {_OF_BODIES})?)?{_FILL_SIZES})",
         rf"surface-wrap {_SURFACE} -o {_SURFACE} --size {_NUM} --gap {_NUM} "

@@ -25,6 +25,7 @@ from stokes.compile.of14 import fluid as fluid_writer
 from stokes.compile.of14 import radiation
 from stokes.compile.of14 import zones as zone_writer
 from stokes.compile.of14.control import stop_function
+from stokes.compile.of14.tolerance import linear_tolerance
 from stokes.compile.snapshot import (
     MULTI_REGION_ENGINE,
     PatchCondition,
@@ -257,7 +258,7 @@ def _solid_files(
                                 (
                                     Entry("solver", Word("GAMG")),
                                     Entry("smoother", Word("symGaussSeidel")),
-                                    Entry("tolerance", 1e-08),
+                                    Entry("tolerance", linear_tolerance(target, 1e-08)),
                                     Entry("relTol", 0.1),
                                 )
                             ),

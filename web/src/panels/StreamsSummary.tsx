@@ -24,6 +24,8 @@ export default function StreamsSummary({ run, variant = "table" }: { run: string
   const execute = useStore((s) => s.execute);
   const record = useStore((s) => (run === null ? undefined : s.run.runs.find((r) => r.id === run)));
   const transient = record?.transient === true;
+  // A run that has just started has no monitors yet, so its state asks again when it ends.
+  const state = record?.state;
   const shownTime = useStore((s) => (s.results.data !== null && s.results.data.run === run ? s.results.data.time : null));
   const lastTime = useStore((s) => {
     const times = s.results.data !== null && s.results.data.run === run ? (s.results.data.times ?? NO_TIMES) : NO_TIMES;
@@ -44,7 +46,7 @@ export default function StreamsSummary({ run, variant = "table" }: { run: string
     return () => {
       live = false;
     };
-  }, [run, time, execute]);
+  }, [run, state, time, execute]);
 
   if (answer === null || answer.streams.length === 0) return null;
   const line = balanceLine(answer.balance);

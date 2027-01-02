@@ -50,7 +50,7 @@ the handlers.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -93,6 +93,7 @@ from stokes.physics.conditions.profiles import kept_for_kind, varying_in
 
 if TYPE_CHECKING:
     from stokes.api.commands.selection import _Geometry
+    from stokes.geometry.selection import Member
     from stokes.model import Node, Project
 
 BOUNDARY = ParamDef(
@@ -439,6 +440,38 @@ def _onto_new(
     return Assigned(boundary_id, bname, tag_id, holder, uses, recoloured)
 
 
+def _unused_with(plan: Plan, raw: Any, tag_node_id: str | None) -> Node | None:  # Any: JSON
+    """The boundary tag that has exactly the faces of ``raw`` and no condition yet.
+
+    ``tag_node_id`` is a journal's and decides alone: the tag it used then, or a new one. One from
+    before this rule made a second tag over the faces, and what follows in it names that tag."""
+    if tag_node_id is not None:
+        before = plan.project.find(tag_node_id)
+        return before if before is not None and before.type == TAG_TYPE else None
+    group = plan.project.find(TAGS_PATH)
+    if group is None:
+        return None
+    from stokes.geometry.selection import load_members
+
+    wanted = _faces_of(load_members(picked(plan.ctx, raw)))
+    used = users_of(plan.project, (BOUNDARY_TYPE,))
+    for tag in group.children:
+        if tag.type != TAG_TYPE or tag.params.get("kind") != "boundary" or used.get(tag.id):
+            continue
+        try:
+            held = _faces_of(stored_members(tag))
+        except StokesError:  # a malformed tag is the check's to report
+            continue
+        if held == wanted:
+            return tag
+    return None
+
+
+def _faces_of(members: Sequence[Member]) -> set[tuple[Any, ...]]:  # Any: an id set or None
+    """What a tag covers, without the order its bodies were picked in."""
+    return {(m.part, m.basis, m.faces, m.edges, m.vertices) for m in members}
+
+
 def _parts_of(tag: Node | None, raw: Any) -> list[str]:  # Any: JSON members when tag is None
     """The bodies the faces of a new boundary are on, for choosing its region; empty when the
     members cannot be read (the assign then refuses them with its own message)."""
@@ -599,8 +632,9 @@ def boundary_assign(
     """Assign a condition kind and its values to a tag, a boundary, a plain-group boundary from
     before typed ones, or picked faces, as one undo step: makes the tags group, the tag, the
     region (with its tag and boundaries group) and the boundary when missing, and gives the tag
-    the kind's colour unless color is given. A second assign on a tag that has a boundary
-    changes that boundary."""
+    the kind's colour unless color is given. Faces that are exactly those of a boundary tag without
+    a condition are that tag. A second assign on a tag that has a boundary changes that
+    boundary."""
     spec = available(kind)
     paint = tag_color(color) if color is not None else spec.color
     given = dict(values or {})
@@ -608,6 +642,8 @@ def boundary_assign(
     if isinstance(target, dict) and "part" in target:
         target = [target]  # one member given bare, not in its list (ADR-0056)
     form, node = _target(plan.project, target)
+    if form == "members" and (same := _unused_with(plan, target, tag_node_id)) is not None:
+        form, node = "tag", same
     if form == "tag" and node is not None:
         used = users_of(plan.project, (BOUNDARY_TYPE,)).get(boundary_tag(node).id, [])
         if len(used) > 1:
